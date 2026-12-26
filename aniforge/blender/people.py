@@ -12,6 +12,7 @@ import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
 import moves
+from moves import tipped
 from look import STYLE, CLOTH_SHADE, INK, SKIN_SHADE, add_outline, flat, linear, mesh_object, move_points, tint, toon
 
 LEFT, FORWARD, UP = Vector((1, 0, 0)), Vector((0, -1, 0)), Vector((0, 0, 1))
@@ -105,8 +106,9 @@ class Body:
 
     def solve(self, pose, aim=None):
         """Bone turns and places in the character's own space. `aim` is the height for the striking limb: (limb, height)."""
+        self.pose = pose
         rest, leg, turns, places = self.rest, self.leg, {}, {}
-        root = turned(UP, pose["turn"]) @ turned(LEFT, pose["pitch"])
+        root = turned(UP, pose["turn"]) @ turned(FORWARD, -pose["tip"]) @ turned(LEFT, pose["pitch"]) @ turned(UP, pose["roll"])
         middle = UP * leg
         origin = middle + toward(pose["side"], 0, pose["up"] * leg)
 
@@ -127,6 +129,8 @@ class Body:
             heading = root @ turned(UP, sign * (10 + pose[out]) + pose["hip_yaw"] * .6)
             for limb, upper, end, parent, scale in ((hand, f"{side}UpperArm", f"{side}Hand", "chest", self.arm), (foot, f"{side}UpperLeg", f"{side}Foot", "hips", leg)):
                 child(upper, parent)
+                if parent == "chest" and pose["shrug"]:
+                    places[upper] = places[upper] + turns["chest"] @ UP * (.034 * pose["shrug"])
                 lower = CHILDREN[upper]
                 start, spot = places[upper], pose[limb]
                 offset = toward(spot[0] * sign, spot[1], spot[2]) * scale
@@ -155,7 +159,7 @@ class Body:
                 turns[end] = carried
                 if parent == "hips":
                     # On the ground the sole decides how the foot stands. In the air the foot belongs to the shin.
-                    free = min(1, max(0, (spot[2] - .03) / .22, abs(pose["pitch"]) / 40))
+                    free = min(1, max(0, (spot[2] - .03) / .22, tipped(pose) / 40))
                     turns[end] = (heading @ turned(LEFT, pose[toes])).slerp(carried @ turned(LEFT, pose[toes]), free * free * (3 - 2 * free))
         return turns, places
 

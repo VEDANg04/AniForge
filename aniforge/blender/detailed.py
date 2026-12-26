@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import look
 from features import Features
+from moves import tipped
 from look import STYLE, flat, linear, mesh_object, move_points, tint
 from paint import DARK_SHADE, HAIR_SHADE, SKIN_SHADE, WHITE_SHADE, line, paint, warm
 from people import FACES, MOUTHS, Body
@@ -194,10 +195,11 @@ class Detailed(Features, Body):
         """A tilted boot stands on its ball or on its heel, so the ankle has to be higher than for a flat one."""
         self.pose = pose
         pose = dict(pose)
-        if abs(pose["pitch"]) < 20:
+        if tipped(pose) < 20:
             for foot, toes in (("lf", "lt"), ("rf", "rt")):
                 x, y, z = pose[foot]
-                pose[foot] = (x, y, max(z, self.tiptoe(pose[toes]) / self.leg))
+                if pose[toes] < 86:  # beyond that the instep lies on the ground
+                    pose[foot] = (x, y, max(z, self.tiptoe(pose[toes]) / self.leg))
         return super().solve(pose, aim)
 
     def tiptoe(self, down):
@@ -597,10 +599,10 @@ class Detailed(Features, Body):
                 if style == "spiky":
                     self._locks("spikes", self._spikes())
             self._locks("fringe", still)
-            if self.design["mane"] == "beard":
-                self._locks("beard", self._beard())
             if loose:
                 self._swinging("loose hair", loose, "head", self.head_solids)
+        if self.design["mane"] == "beard":
+            self._locks("beard", self._beard())
         self._finish_face()
 
     def shell_path(self, controls, rows=26):
@@ -751,7 +753,7 @@ class Detailed(Features, Body):
             for k in np.linspace(-1, 1, count):
                 a = math.radians(k * 74)
                 way = np.array((math.sin(a), -math.cos(a), 0))
-                start = np.array((0, .02, high + .056 * abs(k) ** 1.6))
+                start = np.array((0, .02, high + .056 * abs(k) ** 1.6 - .016 * (high > .01) * max(0, 1 - 2.2 * abs(k))))  # room for a mouth that laughs
                 hit = surface.ray_cast(Vector(start + way * .3), Vector(-way), .4)
                 if hit[0] is None:
                     continue

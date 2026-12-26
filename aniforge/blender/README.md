@@ -7,7 +7,8 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `render_job.py` | Start, progress, errors, reuse of finished frames |
 | `shoot.py` | One shot: who stands where, when a hit lands, every frame |
 | `moves.py` | The 28 moves for people, ten temperaments, and the body of each voice direction. Plain Python |
-| `written.py` | Turns the moves that a model wrote for one film into poses for every kind of body. Plain Python |
+| `acting.py` | The movement for each of the 110 actions that a director can ask for, made by hand and checked by eye. Plain Python |
+| `framing.py` | Where the camera of a directed shot stands, so that nobody is cut off and the action stays in the picture |
 | `holding.py` | Objects made for one film: in the fist, on the palms, in front of the belly, on the ground, in flight. Hands on the floor, on an object or on another person |
 | `footing.py` | Feet that do not slide, head and arms that follow late. Plain Python |
 | `beasts.py` | The same 28 moves for bodies on four legs, birds and bodies without legs. Plain Python |
@@ -32,8 +33,12 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 - **A move takes over the speed of the one before it** (`Part._join` in `moves.py`), so nothing jerks where a new action starts. Whoever walks brakes before the next move.
 - **A foot stands or steps, but never slides.** `footing.py` goes over all poses of a shot before it is drawn, finds every shift of a foot on the ground and turns it into steps. The same file lets head and arms arrive late. Around a blow everything stays exact.
 - **Nobody freezes.** Breath, weight shifts, steps and feints on guard, a winner who lets the hands sink, somebody on the ground who tries to get up.
-- **A film brings its own moves and objects.** `written.py` turns described beats into poses and adds balance, flight and heel lift. `_rest` in `shoot.py` puts lying and rolling bodies exactly on the ground. A weapon is turned onto its target by the wrist, and the distance follows from its length.
-- **Nobody is filmed from the feet upwards** (`_decent` in `shoot.py`). Whoever lies, rolls or lifts a leg is seen from the side and from above. With a dress, and with children, a low camera also comes up. Falls and long ways of a single character are staged sideways.
+- **A model directs with words, never with limbs.** A project names an action and a few wishes, for example `help_up` with `to: partner`. `acting.py` has the poses. In December a model wrote the places of hands and feet itself. The numbers were valid and the films could not be understood, so this was taken out again.
+- **Acting is a layer.** Laughing, crying or waving only moves the upper body, so it works while somebody stands, kneels, sits or lies. Hands go to exact places on the own body, the other one or an object (`holding.py`). A hand that carries something is busy, and the other one acts.
+- **Bodies go on over the cut.** Whoever fell lies there in the next shot, crossed arms stay crossed, and a hug lasts until somebody lets go.
+- **A lying, kneeling or rolling body really touches the ground** (`_rest` in `shoot.py`). A weapon is turned onto its target by the wrist, and the distance follows from its length.
+- **The camera follows from the bodies** (`framing.py`). All poses are known before the camera is placed. A close camera shows the face, and goes back as far as needed when somebody falls, jumps or touches the other one.
+- **Nobody is filmed from the feet upwards.** Whoever lies or lifts a leg is seen from the side. With a dress the camera also comes up. Older shots without `begins` keep their rule in `_decent` in `shoot.py`.
 - **One action can run through several shots** (`take`). Every shot computes the whole action and draws its own part, so nobody jumps at the cut.
 - **A blow that meets nothing swings on**, and pulls the body with it.
 - **A pose says where hands and feet are**, not how joints bend. So one move fits every size, and also an imported character.

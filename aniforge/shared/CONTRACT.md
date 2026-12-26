@@ -33,10 +33,10 @@ job/
 | `shots[].detail` | Optional light or storyboard setting for previews and stills. Finals use full detail |
 | `shots[].eye_patches` | Visible changes resolved at story time. The job excludes the separate history and voice library |
 | `shots[].direction`, `strength` | Acting for the speaker. Look up face and body in `catalogue.json` |
-| `shots[].actions` | `who`, `move`, `start` in seconds from the start of the shot, `target` |
-| `moves`, `things` | Optional. Moves and objects written for this film, see below. An action may name an own move like one of the catalogue |
+| `shots[].actions` | `who`, `move`, `start` in seconds from the start of the shot, `target`, and in a directed shot `how` |
+| `shots[].begins` | Only in a directed shot, see below: the posture in which everybody in the picture starts |
 | `shots[].holds` | Which character has which own object in this shot |
-| `shots[].rests` | Who is still on the ground from an earlier shot: the move in whose last pose they start |
+| `things` | Optional. Objects written for this film, see below |
 | `shots[].take` | The shot is part of an action that runs through several shots: `frames` is the length of the whole action, `first` the frame of it at which this shot starts. `actions` then lists the whole action, counted from its beginning, and all its shots have the same seed. In the project this is `goes_on`: how many seconds of the shot before are shown again |
 | `shots[].audio` | `file` and `seconds`. It starts `line_start` seconds into the shot |
 | `shots[].mouth` | Starts at the same moment as the audio |
@@ -54,15 +54,17 @@ Silent films have an empty `lines` list. Their shots have null line, audio, mout
 
 A maker can carry a local `portrait` fit with bounded facial proportions, a shirt swatch and feature flags. Maker designs store the final slider values and optional sculpted details in the project. An optional `trouser_colour` separates trousers from the upper garment. Each detail has three control points in centimetres relative to its bone, a width, tip radius, thickness ratio, colour and mirror flag. The renderer never executes code from a design. Use the same renderer revision on both computers for these jobs.
 
-### Own moves and objects
+### Directed shots and own objects
 
-Both are optional lists in the project and in the job. Files without them are read as before.
+Both are optional. Files without them are read and drawn as before.
 
-An own move is checked by `check_move` in `motion.py`. It has `id` (starts with `own_`), `name`, `loop`, 3 to 16 `beats`, and optionally `strike`, `takes` and `release`. A beat is a whole pose at one time: height of the hips, way, rotation, lean and the named places of hands and feet. `HANDS`, `FLOOR`, `PARTNER`, `THING`, `STANDING` and `LIFTED` list the places. `strike` says in which beat what hits where and how hard. `takes` and `release` are the beats in which the object is picked up and let go. **The renderer adds what the description leaves out**: weight over the standing foot, flight, contact with the ground, the distance to the target.
+A shot with `begins` is directed: its actions come from the vocabulary of [motion.py](motion.py), about 110 words such as `duck`, `help_up` or `cry`, and not from the 28 moves of the catalogue. `begins` maps every visible character to a posture: `stand`, `guard`, `crouch`, `kneel`, `knees`, `sit`, `long_sit`, `fours`, `lie_back`, `lie_front` or `curl`. Every action has `how`, an object with only the wishes that matter: `to`, `manner`, `side`, `at`, `left_hand`, `right_hand`, `metres`, `seconds`, `mirror`, and `moving` for something that is already going on when the shot starts. `{}` is allowed. `check_how` refuses everything else. An action without `how` is one of the 28 old moves.
 
-An own object is checked by `check_thing` in `world.py`. It has `hold` (`fist`, `palm`, `body` or `ground`), the words of the idea it comes from in `because`, and 1 to 40 `forms` in centimetres around the place where it is held. `second` is the place of the other hand, `end` its far end.
+`ACTIONS` in `motion.py` holds what script, sound and pictures have to agree on: how long a word takes, when it touches, how far apart two people are then, and in which posture it ends. `aniforge/blender/acting.py` has the movement for every word, made by hand. **A model picks the words. It never says where an arm or a leg goes**, because it cannot see the result.
 
-`settle` puts small slips of a model right. Nothing in either list is ever run as code.
+An own object is checked by `check_thing` in `world.py`. It has `hold` (`weapon`, `fist`, `hang`, `palm`, `body` or `ground`), the words of the idea it comes from in `because`, and 1 to 40 `forms` in centimetres around the place where it is held. `second` is the place of the other hand, `end` its far end.
+
+No part of a project is ever run as code.
 
 ### Constructed actors
 

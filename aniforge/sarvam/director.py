@@ -12,8 +12,8 @@ import unicodedata
 
 from ..shared import formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
-from . import staging
 from .client import SarvamError, Unfinished
+from .staging import speaking_seconds
 
 
 class PlanError(ValueError):
@@ -30,7 +30,15 @@ def _menu(group):
 
 LOCATION_RULES = """- setting: design a unique 3D place from the idea. Invent a specific location if unspecified. Compose 4 to 9 complementary layers. NEVER choose a stock location. Mix architecture, nature and distant landmarks. Set base=0 for trees and buildings. Reserve the area behind the face for negative space. Sky is the top of a gradient to horizon. Give the ground a surface and colour. All colours are #rrggbb. Sun is lighting angle in degrees. Ink and shade are line and shadow multipliers around 1.
 - art: choose a custom outline colour, rim light colour, shadow threshold, saturation multiplier, bloom and animation cadence. Hold 1 frame unless the idea asks for limited or choppy animation, then 2 or 3. Use glow only where appropriate. Design a coherent palette with contrast between actors and background: sky, horizon and the layers behind the actors differ clearly in hue or brightness from the main colour of every actor. A red dragon needs a dark blue, pale or ash grey place, even in a burning valley, where only a few layers glow.
-- Camera faces +Y from (0,-5,1.3), actors at the origin. In metres x centres a row left/right, depth is Y, base is elevation. Height and width are for EACH object, count spreads evenly across span. At depth 6 the visible area is roughly 8m wide, 4m high. Include low details behind the actors, layers near 5-8 and far 12-23. For sky discs and clouds use elevated base. Use one viaduct layer for a rooftop or city pedestrian bridge with handrails, poles and suspended cables, width 14 to 20, depth 4, base 0, height 5. Place varied towers at depths 10 to 22 behind it. Use platform for a train station with overhead wires, width 12 to 20, depth 5 to 8. Use beams, walls, columns, signs and arches to build structures freely. Use kind=profile to sculpt original silhouettes e.g. intricate spires, alcoves, a vessel, or a fantasy mushroom. Give profile 2 to 12 width fractions .01 to 1 equally spaced from bottom to top, e.g. [.4,.3,.35,1,.84,.05]. Other kinds use profile=[]. Keep important landmarks near x=+/-.19*(depth+5). For sea use a broad water layer. Include the requested landmarks and avoid unrelated clutter. Avoid hiding distant details behind solid walls."""
+- Camera faces +Y from (0,-5,1.3), actors at the origin. In metres x centres a row left/right, depth is Y, base is elevation. Height and width are for EACH object, count spreads evenly across span. At depth 6 the visible area is roughly 8m wide, 4m high. Include low details behind the actors, layers near 5-8 and far 12-23. For sky discs and clouds use elevated base. 
+- What each kind draws. Use a kind only for what it is:
+  wall, column, beam: a plain box of the given width and height. Everything built comes from these: parapets, blackboards, windows, shelves, desks, fence posts, a goal, a thin roof edge. A box with base above 0 hangs on what is behind it.
+  house: a small house with a pitched roof and lit windows. tower: a modern block of flats with many lit windows, only for modern cities. pagoda: a temple tower with four roofs. arch: a gate of two posts and a beam. lighthouse, sailboat, sign (a shop sign with lit strokes), lantern (a glowing paper lantern).
+  platform: a complete modern train standing at a station, with overhead wires. Only for a railway station, width 12 to 20, depth 5 to 8. viaduct: an iron railing over the whole width with electricity poles, cables and street lamps, only for a modern street or bridge, depth 4, base 0, height 5.
+  peak: a mountain. tree, pine, bamboo, crystal, rock: groups of round boulders, also good for bushes and heaps of snow. water: a lake or the sea. cloud, sun, moon, stars.
+  profile: a round body turned like a vase, for domes, minarets, stupas, jars, lamps, mushrooms. Give profile 2 to 12 width fractions .01 to 1 equally spaced from bottom to top, e.g. a dome [1,1,.96,.86,.68,.42,.05] or a minaret [.5,.4,.4,.4,.7,.4,.1]. Other kinds use profile=[].
+- A roof: a low wall as parapet at depth 4 to 5, height .6 to .9, width 24, then domes, houses or towers of the city far behind, their feet hidden. A room: one wide wall, width 30, height 7, depth 6 to 7, closes the view. In front of it, .1 to .3 nearer, hang windows, boards and shelves with base .8 to 1.2 and height 1 to 1.8, because the picture ends 3 metres above the floor there. A blackboard is dark green and 3 to 4 wide, a window is bright and 1.2 wide. Furniture .7 to .9 high stands at depth 4.5 to 6 at both sides, not in the middle. A forest: two rows of trees at different depths. The colour of the ground is the floor on which the actors stand.
+- Keep important landmarks near x=+/-.19*(depth+5). For sea use a broad water layer. Include the requested landmarks and avoid unrelated clutter. Avoid hiding distant details behind solid walls."""
 
 WRITER_RULES = f"""You write original anime scenes for the screen in English. Respect the genre, setting and mood in the idea. Answer only in the given JSON format.
 
@@ -39,7 +47,8 @@ WRITER_RULES = f"""You write original anime scenes for the screen in English. Re
 - Give each character a distinct voice_brief in words: vocal age, texture, register, rhythm and accent as requested. Never imitate real people.
 - style is how the pictures are drawn. Follow requested art direction, otherwise pick the style that best expresses the story. Vary your palette and line weight with the genre.
 {chr(10).join(f"  - {name}: {style['label']}, {style['look']}" for name, style in CATALOGUE['styles'].items())}
-- characters: give each a fitting Indian first name. Never use names or designs from existing shows, games or films. description is how the character looks. For people it starts with "A man", "A woman", "A boy" or "A girl", then age, precise hair colour and silhouette, face and jaw shape, eye size and tilt, distinctive clothes and colours. When the idea names an animal, a dragon, a robot, a spirit or any other being, it stays exactly that: start with what it is, for example "A dragon", then body, covering, colours, markings, horns, wings and tail. End every description with one sentence about temperament. Vary proportions and silhouettes across the cast.
+- The idea can be a whole scene, written like a director's script, with names, looks, shots, actions and spoken words. Then keep all of it: the same names, place and mood, and the words in quotation marks as lines, in the same order and word for word. Do not add other lines. Copy every detail of the looks into the descriptions: hair, beard, clothes and all colours.
+- characters: keep the names of the idea. Give everybody without a name a fitting Indian first name. Never use names or designs from existing shows, games or films. description is how the character looks. For people it starts with "A man", "A woman", "A boy" or "A girl", then age, precise hair colour and silhouette, face and jaw shape, eye size and tilt, distinctive clothes and colours. When the idea names an animal, a dragon, a robot, a spirit or any other being, it stays exactly that: start with what it is, for example "A dragon", then body, covering, colours, markings, horns, wings and tail. End every description with one sentence about temperament. Vary proportions and silhouettes across the cast.
 - Objects that somebody holds, such as a sword, an umbrella or a guitar, belong into the story and not into the description of the looks. They are built separately. Creatures fight with claws, teeth, wings and tails.
 - lines: in the order they are spoken. who is the one-based character number in the supplied cast order. meaning is the spoken line in English.
 - Lines sound like real people under pressure: natural in the requested genre, at most 9 words. Never describe the action.
@@ -115,12 +124,12 @@ def _name_id(name, taken):
     return candidate
 
 
-def _shot(raw, shot_id, people, line=None, known=CATALOGUE["moves"], **more):
-    """The full shot: the app adds the ID, and the target of each attack is always the other character. known: every move of this film."""
+def _shot(raw, shot_id, people, line=None, **more):
+    """The full shot: the app adds the ID, and the target of each attack is always the other character."""
     actions = []
     for action in raw["actions"]:
         others = [p for p in people if p != action["who"]]
-        attack = known[action["move"]]["kind"] == "attack" or known[action["move"]].get("partner")
+        attack = CATALOGUE["moves"][action["move"]]["kind"] == "attack"
         actions.append({"who": action["who"], "move": action["move"], "start": round(action["start"], 2), "target": action.get("target") or (others[0] if attack and len(others) == 1 else None)})
     for field in formats.SHOT_FIELDS:
         if field in raw:
@@ -172,11 +181,6 @@ def _places(line_ids, fights, long):
     return slots
 
 
-def speaking_seconds(text):
-    """A first guess, until the real voice is made. The pilot clips took about 0.3 seconds for each word."""
-    return round(min(formats.MAX_SHOT, max(2.0, len(text.split()) * 0.4 + 1.2)), 2)
-
-
 def _fit(shots, max_seconds):
     """Shorten the shots without speech, evenly and never below 1.5 seconds, when the film is a little too long."""
     silent = [shot for shot in shots if not shot["line"]]
@@ -205,6 +209,12 @@ def _one_person(description):
     return re.split(r"(?<=[.;,]) +(?=An? (?:old |young )?(?:man|woman|boy|girl)\b)", description.strip())[0].rstrip(" ;,")
 
 
+def _own_words(idea, name):
+    """What the idea itself says about somebody: "Raghav, 52, a tall man with long white hair and a white beard." The words of the user are better than a retelling."""
+    found = re.search(rf"(?:^|[.:\n])\s*({re.escape(name)}\s*,[^.\n]{{40,420}})\.", idea)
+    return found[1].strip() if found else None
+
+
 BEINGS = ("robot", "android", "golem", "dragon", "ghost", "spirit", "dog", "puppy", "wolf", "fox", "cat", "kitten", "tiger", "lion", "leopard", "panther", "bear", "panda", "horse", "deer", "stag", "bull", "cow", "elephant", "rabbit",
           "monkey", "mouse", "eagle", "owl", "crow", "phoenix", "crane", "snake", "naga", "lizard", "dinosaur", "turtle", "frog", "fish", "shark", "whale", "dolphin", "octopus", "alien", "monster")
 HUMANS = re.compile(r"\b(?:man|woman|boy|girl|child|kid|lady|guy|grand\w+|mother|father|brother|sister|friend|thief|knight|king|queen|prince|princess|warrior|fighter|soldier|teacher|student|farmer|player|footballer|goalkeeper|singer|dancer|witch|wizard)\b", re.I)
@@ -229,11 +239,11 @@ def frame_gesture(shot):
         shot["camera"] = "pull_back_slow"
 
 
-def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, invent=None):
+def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, direct=None):
     """Story in English, then the words in one language at a time, then the shots.
 
     Asked for everything at once, 105B mixed up Hindi and Marathi and reused lines.
-    invent: choreographer.invent, which writes moves and objects for this film. Without it only the catalogue is used.
+    direct: choreographer.direct, which turns the scene into shots action by action and builds its objects. Without it the 28 simple moves are used.
     """
     studio = getattr(sarvam, "studio", False)
     roles = roles or {}
@@ -247,7 +257,14 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
     else:
         most = max(2, round(max_seconds / 6))
         fewest = max(1, most - 1)
+    quoted = [] if silent else re.findall(r"[\"“]([^\"“”]{2,160})[\"”]", idea)
+    if quoted:  # the user has written the words
+        fewest = most = len(quoted)
     line_count = "as many lines as the story needs" if most is None else f"{fewest} to {most} lines"
+
+    def described(person):
+        words, said = _own_words(idea, person["name"].strip()), _one_person(person["description"])
+        return f"{re.split(r'[.,;]', said)[0].strip()}. {words}." if words else said
 
     def build_story(answer):
         characters, lines = [], []
@@ -258,7 +275,7 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
                                    "voice_brief": actor.get("voice_brief") or person.get("voice_brief", "")})
                 continue
             characters.append({"id": _name_id(person["name"], [*(episode or {}).get("series_cast", []), *(c["id"] for c in [*roles.values(), *characters])]), "name": person["name"].strip(),
-                               "language": language, "description": _one_person(person["description"]), "voice_brief": person.get("voice_brief", "")})
+                               "language": language, "description": described(person), "voice_brief": person.get("voice_brief", "")})
         for number, line in enumerate(answer["lines"], 1):
             lines.append({"id": f"line_{number:02}", "who": characters[int(line["who"]) - 1]["id"], "direction": line["direction"],
                           "sound": line["sound"], "text": line["meaning"], "meaning": line["meaning"]})
@@ -268,7 +285,7 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         story = {"title": answer["title"], "story": answer["story"], "style": style, "characters": characters, "lines": lines}
         story["fight"] = answer.get("conflict", "fight") == "fight"
         if "setting" in answer:
-            story["setting"] = answer["setting"]
+            story["setting"] = soften(answer["setting"], style)
             errors = formats.check_setting(answer["setting"])
             if errors:
                 return None, errors
@@ -291,7 +308,7 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
     characters, lines = story["characters"], story["lines"]
     if studio:
         looks = " ".join(f"{c['name']}: {c.get('description', '')}" for c in characters)
-        story["setting"] = redesign_location(sarvam, f"{idea}\nArt direction: {story['style']}. Story: {story['story']}\nThe actors, who are not part of the set but must stand out against it: {looks}")
+        story["setting"] = soften(redesign_location(sarvam, f"{idea}\nArt direction: {story['style']}. Story: {story['story']}\nThe actors, who are not part of the set but must stand out against it: {looks}"), story["style"])
 
     for person in characters:
         own = [line for line in lines if line["who"] == person["id"]]
@@ -321,14 +338,13 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         slots.insert(1 + len(ids) // 2, "visual_turn")
         slots.append("visual_ending")
     by_id = {line["id"]: line for line in lines}
-    if invent:
-        room = None if max_seconds is None else max(3.0, max_seconds - sum(speaking_seconds(line["text"]) for line in lines) - OPENING)
+    if direct:
         try:
-            made = invent(sarvam, idea, story["story"], characters, lines, room)
+            made = direct(sarvam, idea, story["story"], characters, lines, max_seconds)
         except (PlanError, SarvamError) as error:
-            script["notes"] = [f"No moves of its own could be written for this film, so it uses the ready-made ones. {'' if isinstance(error, PlanError) else error}".strip()]
+            script["notes"] = [f"The scene could not be directed action by action, so the film uses the simple moves. {'' if isinstance(error, PlanError) else error}".strip()]
         else:
-            return _stage(sarvam, idea, story, script, people, made, max_seconds, silent)
+            return {**script, **{part: made[part] for part in ("shots", "things", "notes")}}
 
     aura = fighting or re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy.?glow)\b", idea, re.I)
 
@@ -374,72 +390,6 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         return _ask(sarvam, "shots", formats.shots_schema(people, slots), [
             {"role": "system", "content": DIRECTOR_RULES + "\nFor groups, choose visible actor IDs including all speakers and action participants. Set independent camera focus and explicit attack targets."},
             {"role": "user", "content": f"Idea: {idea}\nStory: {story['story']}\nLocation: {story.get('setting', {}).get('name', '')}\nCharacters: {', '.join(people)}\nPlaces in the film:\n{listing}"}], build_shots, max(2500, len(slots) * 220))
-    except PlanError as error:
-        raise PlanError(error.problems, error.plan or {**script, "shots": []}) from None
-
-
-OPENING = 2.2  # seconds
-OWN_MOVES = "\nMoves written for this film. Keep them unless the user asks for something else:\n"
-
-
-def _stage(sarvam, idea, story, script, people, made, max_seconds, silent):
-    """The shots of a film that has moves of its own. Those are fixed, the director adds cameras, effects and what the others do."""
-    lines, moves = {line["id"]: line for line in script["lines"]}, {move["id"]: move for move in made["moves"]}
-    known, notes = formats.menu(made["moves"]), list(made["notes"])
-    slots = [{"line": None, "actions": [], "what": "", "big": False, "until": 0}, *staging.arrange(made["guide"], made["moves"], script["lines"])]
-
-    def long(slot):
-        spoken = speaking_seconds(lines[slot["line"]]["text"]) if slot["line"] else OPENING if not slot["actions"] else 1.0
-        return min(formats.MAX_SHOT, round(max(spoken, slot["until"] + (.2 if slot["line"] else .35)), 2))
-    while max_seconds is not None and sum(map(long, slots)) > max_seconds:  # the longest of the small moments goes first
-        spare = [slot for slot in slots[1:] if not slot["line"] and not slot["big"]] or [slot for slot in slots[1:] if not slot["line"]][1:]
-        if not spare:
-            break
-        slots.remove(max(spare, key=long))
-    names, n = [], 0
-    for slot in slots:
-        n += bool(slot["actions"] and not slot["line"])
-        names.append(slot["line"] or (f"act_{n}" if slot["actions"] else "opening"))
-    rain = excludes_rain(idea)
-    aura = re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy.?glow)\b", idea, re.I)
-
-    def build(answer):
-        shots = []
-        for name, slot in zip(names, slots):
-            raw, busy = answer[name], {action["who"] for action in slot["actions"]}
-            others = [a for a in raw["actions"] if a["who"] not in busy and known[a["move"]]["kind"] not in ("attack", "reaction")]
-            shot = _shot({**raw, "actions": others}, "shot", people, slot["line"], known, seconds=long(slot))
-            shot["actions"] = sorted([*slot["actions"], *(a for a in shot["actions"] if a["start"] < shot["seconds"] - .3)], key=lambda a: a["start"])
-            shot["effects"] = [e for e in shot["effects"] if (e != "energy_glow" or aura) and (e not in ("rain", "rain_slow") or not rain)]
-            shot["things"] = slot.get("things", {})
-            before = shots[-1][0]["camera"] if shots else None
-            if any(staging.needs_room(action, moves) for action in slot["actions"]) and (shot["camera"] not in staging.WHOLE_BODY or shot["camera"] == before):
-                shot["camera"] = next(camera for camera in staging.WHOLE_BODY if camera != before)
-            if slot["actions"] and not slot["line"] and not any(a["target"] for a in slot["actions"]) and shot["camera"] not in staging.WHOLE_BODY:
-                shot["focus_on"] = slot["actions"][0]["who"]
-            shots.append((shot, slot["big"]))
-        shown = staging.lie_down(staging.hand_out([shot for shot, _ in shots], made["moves"], made["things"], made["owners"]), made["moves"])
-        shown = [staging.show_speaker(shot, lines[shot["line"]]["who"], made["moves"]) if shot["line"] else shot for shot in shown]
-        cut = [part for shot, (_, big) in zip(shown, shots) for part in (staging.cut_up(shot, made["moves"]) if big else [shot])]
-        cut = [{**shot, "id": f"shot_{number:02}"} for number, shot in enumerate(cut, 1)]
-        used = {a["move"] for shot in cut for a in shot["actions"]} | {move for shot in cut for move in shot.get("rests", {}).values()}
-        held = {thing for shot in cut for thing in shot.get("holds", {}).values()}
-        film = {**script, "shots": cut, "moves": [m for m in made["moves"] if m["id"] in used], "things": [t for t in made["things"] if t["id"] in held], "notes": notes}
-        return film, formats.check_shots(cut, list(lines), people, max_seconds, film["moves"], film["things"])
-
-    def told(name, slot):
-        words = [f"{name}: {lines[slot['line']]['who']} says, {lines[slot['line']]['direction']}: {lines[slot['line']]['meaning']}" if slot["line"] else name]
-        if slot["actions"]:
-            words.append(f"Fixed action, {slot['until']:.1f} s: {slot['what']}" + (" This is a big moment of the film." if slot["big"] else ""))
-        return " ".join(words)
-    rules = (DIRECTOR_RULES + "\nThis film has moves of its own. They are written as fixed actions and are already in their shots. Add only what the other characters do meanwhile, from the list, and never an attack. "
-             "An empty list of actions is fine. Choose camera, effects and strength for each shot. impact_frame, shock_ring, dust and shake belong to the big moments. Use visible actor IDs.")
-    listing = "\n".join(told(name, slot) for name, slot in zip(names, slots))
-    try:
-        return _ask(sarvam, "shots", formats.shots_schema(people, names), [
-            {"role": "system", "content": rules},
-            {"role": "user", "content": f"Idea: {idea}\nStory: {story['story']}\nLocation: {story.get('setting', {}).get('name', '')}\nCharacters: {', '.join(people)}\nPlaces in the film:\n{listing}"}],
-            build, max(2500, len(names) * 220))
     except PlanError as error:
         raise PlanError(error.problems, error.plan or {**script, "shots": []}) from None
 
@@ -529,10 +479,37 @@ def _translate_batch(sarvam, person, own, context):
         {"role": "user", "content": f"Speaker: {person['name']}\nPrivate perspective: {context}\nLines:\n{listing}"}], build, 600)
 
 
+# These only belong into some places. Without one of the words they are a mistake.
+ONLY_FOR = {"platform": r"train|railway|station|platform|metro|rail\b", "viaduct": r"street|bridge|city|traffic|road|station|platform|viaduct|town", "tower": r"city|town|tower|skyline|apartment|block|street|modern|building|metropolis|mumbai|delhi|tokyo",
+            "lantern": r"lantern|lamp|festival|diwali|temple|shrine|market|street|station|platform|alley|village|night", "sign": r"sign|shop|street|city|town|market|bar\b|hotel|station|platform|caf|restaurant|mall",
+            "lighthouse": r"lighthouse|coast|sea|harbou?r|beach|island", "sailboat": r"boat|sail|sea|harbou?r|lake|river", "pagoda": r"pagoda|temple|shrine|japan|china|tokyo|kyoto|monaster"}
+
+
 def redesign_location(sarvam, description):
-    return _ask(sarvam, "location", formats.setting_schema(), [
-        {"role": "system", "content": "Design a 3D anime set. Answer with the setting object only.\n" + LOCATION_RULES},
-        {"role": "user", "content": description}], lambda plan: (plan, formats.check_setting(plan)), 2300)
+    def build(plan):
+        wrong = sorted({layer["kind"] for layer in plan["layers"] if layer["kind"] in ONLY_FOR and not re.search(ONLY_FOR[layer["kind"]], description, re.I)})
+        return plan, formats.check_setting(plan) or [f"There is no {kind} in this place. Build what the scene describes from other kinds." for kind in wrong]
+    try:
+        return _ask(sarvam, "location", formats.setting_schema(), [
+            {"role": "system", "content": "Design a 3D anime set. Answer with the setting object only.\n" + LOCATION_RULES},
+            {"role": "user", "content": description}], build, 2600)
+    except PlanError as error:
+        kept = [layer for layer in (error.plan or {}).get("layers", []) if layer["kind"] not in ONLY_FOR or re.search(ONLY_FOR[layer["kind"]], description, re.I)]
+        if not kept or formats.check_setting({**error.plan, "layers": kept}):
+            raise
+        return {**error.plan, "layers": kept}
+
+
+def soften(setting, style):
+    """The vivid style makes every colour stronger. Large surfaces that are strong already would only glare, so they start calmer."""
+    if style != "vivid":
+        return setting
+
+    def calm(colour):
+        hue, strong, bright = colorsys.rgb_to_hsv(*(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+        return colour if strong * bright < .42 else "#" + "".join(f"{round(255 * c):02x}" for c in colorsys.hsv_to_rgb(hue, strong * .70, bright * .92))
+    return {**setting, **{part: calm(setting[part]) for part in ("sky", "horizon", "ground")},
+            "layers": [layer if layer["kind"] in ("lantern", "stars", "sun", "moon", "sign") else {**layer, "colour": calm(layer["colour"])} for layer in setting["layers"]]}
 
 
 def stand_out(setting, colours):
@@ -570,7 +547,7 @@ def apply_script(project, script, idea):
     style = script.get("style") or project.get("style", formats.DEFAULT_STYLE)
     if "setting" in script:
         project = {**project, "setting": script["setting"]}
-    project = {**{name: value for name, value in project.items() if name not in ("moves", "things")}, **{name: script[name] for name in ("moves", "things") if script.get(name)}}
+    project = {**{name: value for name, value in project.items() if name != "things"}, **({"things": script["things"]} if script.get("things") else {})}
     return {**project, "title": script["title"], "style": style, "idea": idea, "characters": characters, "lines": script["lines"], "shots": script["shots"]}
 
 
@@ -611,27 +588,60 @@ def review_still(sarvam, picture):
     return {k: v.strip() for k, v in answer.items()}
 
 
+def _redirect(sarvam, project, shot, line, wish):
+    """The same for a shot that was directed action by action. The words of the line change only if the user talks about them."""
+    from . import choreographer
+    new_line = None
+    if line and re.search(r"\b(line|says?|words?|voice|speaks?|angr\w+|quiet\w*|loud\w*|whisper\w*|shout\w*|sad\w*|happ\w+)\b", wish, re.I):
+        new_line = _new_line(sarvam, project, shot, line, wish)
+    summary, new = choreographer.redirect(sarvam, project, shot, wish)
+    edit = {"summary": summary, "shot": full_shot(new), "new_line": new_line}
+    after = apply_edit(project, edit)
+    # Whoever ends up somewhere else in this shot also starts there in the next one.
+    problems = formats.check_shots(after["shots"], [l["id"] for l in after["lines"]], [c["id"] for c in project["characters"]], None, project.get("things", ()))
+    if problems:
+        raise PlanError(problems, edit)
+    return edit
+
+
+def _new_line(sarvam, project, shot, line, wish):
+    """The line as the user wants it, or None if it stays as it is."""
+    spoken = {k: line[k] for k in ("direction", "sound", "meaning", "text")}
+    language = formats.LANGUAGES[next(c["language"] for c in project["characters"] if c["id"] == line["who"])]
+    schema = formats._object(**formats._acting(), meaning=formats._TEXT, text=formats._TEXT)
+
+    def build(answer):
+        new = {**line, **answer}
+        return answer, formats.check_lines([new], [line["who"]])
+    answer = _ask(sarvam, "edit", schema, [
+        {"role": "system", "content": f"You change the acting of one spoken line as the user asks. direction is how it is spoken: {', '.join(CATALOGUE['directions'])}. sound is {' or '.join(CATALOGUE['sounds'])} or null. The words stay the same unless the user asks for other words. text stays in {language}, meaning is the English of it."},
+        {"role": "user", "content": f"The line now: {json.dumps(spoken, ensure_ascii=False)}\nThe user asks: {wish}"}], build, 400)
+    return answer if answer != spoken else None
+
+
 def propose_edit(sarvam, project, shot_id, wish):
     """{"summary", "shot", "new_line"} for one shot. Nothing is applied until the user approves."""
     shot = full_shot(next(s for s in project["shots"] if s["id"] == shot_id))
     line = next((l for l in project["lines"] if l["id"] == shot["line"]), None)
-    people, own = [c["id"] for c in project["characters"]], project.get("moves", ())
+    people = [c["id"] for c in project["characters"]]
+    if any("how" in action for action in shot["actions"]) or "begins" in shot:
+        return _redirect(sarvam, project, shot, line, wish)
 
     def build(answer):
         new = {k: answer["line"][k] for k in spoken} if line else None
-        edit = {"summary": answer["summary"], "shot": {**shot, **_shot(answer["shot"], shot_id, people, shot["line"], formats.menu(own), line_start=shot["line_start"])}, "new_line": new if new != spoken else None}
+        edit = {"summary": answer["summary"], "shot": {**shot, **_shot(answer["shot"], shot_id, people, shot["line"], line_start=shot["line_start"])}, "new_line": new if new != spoken else None}
         if edit["shot"] == shot and not edit["new_line"]:
             return edit, ["Nothing has changed. Apply what the user asks to the shot or to its line."]
         after = apply_edit(project, edit)
         return edit, (formats.check_lines(after["lines"], people)
-                      + formats.check_shots(after["shots"], [l["id"] for l in after["lines"]], people, project["max_seconds"], own, project.get("things", ())))
+                      + formats.check_shots(after["shots"], [l["id"] for l in after["lines"]], people, project["max_seconds"], project.get("things", ())))
 
     now = {k: v for k, v in shot.items() if k not in ("id", "line", "line_start")}
     spoken = {k: line[k] for k in ("direction", "sound", "meaning", "text")} if line else None
     language = next((formats.LANGUAGES[c["language"]] for c in project["characters"] if line and c["id"] == line["who"]), None)
     perspective = continuity.knowledge(project, line["who"], continuity.time_of(project, shot)) if line else []
-    return _ask(sarvam, "edit", formats.edit_schema(people, line is not None, own), [
-        {"role": "system", "content": f"{EDIT_RULES}\n\n{DIRECTOR_RULES}\n{OWN_MOVES if own else ''}{chr(10).join(f'- {move['id']}: {move['name']}' for move in own)}\n\nDirections for a line: {', '.join(CATALOGUE['directions'])}"},
+    return _ask(sarvam, "edit", formats.edit_schema(people, line is not None), [
+        {"role": "system", "content": f"{EDIT_RULES}\n\n{DIRECTOR_RULES}\n\nDirections for a line: {', '.join(CATALOGUE['directions'])}"},
         {"role": "user", "content": f"Speaker perspective only, preserve lies and uncertainties: {json.dumps(perspective, ensure_ascii=False)}\nCharacters: {', '.join(people)}\nThe shot now: {json.dumps(now, ensure_ascii=False)}\n"
          f"Its line now{', spoken by ' + line['who'] if line else ''}: {json.dumps(spoken, ensure_ascii=False)}" + (f" The words must stay in {language}." if language else "") + f"\nThe user asks: {wish}"}], build, 700)
 

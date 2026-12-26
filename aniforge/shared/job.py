@@ -40,10 +40,10 @@ def design_inputs(project):
     return []
 
 
-def made_for(project, actions, shot):
-    """The film's own moves and objects that a shot uses. If one of them changes, the shot is drawn again."""
-    used, held = {a["move"] for a in actions} | set(shot.get("rests", {}).values()), set(shot.get("holds", {}).values())
-    return [one for one in project.get("moves", []) if one["id"] in used] + [one for one in project.get("things", []) if one["id"] in held]
+def made_for(project, shot):
+    """The film's own objects that a shot shows. If one of them changes, the shot is drawn again."""
+    held = set(shot.get("holds", {}).values())
+    return [one for one in project.get("things", []) if one["id"] in held]
 
 
 def takes(shots):
@@ -213,7 +213,7 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         # The key covers everything that changes the pictures. Same key: the finished frames are reused.
         if detail.get(shot["id"], "full") != "full":
             entry["detail"] = detail[shot["id"]]
-        inputs = design_inputs({**project, "shots": [shot]}) + made_for(project, entry["actions"], shot)
+        inputs = design_inputs({**project, "shots": [shot]}) + made_for(project, shot)
         # An explicit shot look already lives in the entry and overrides the project look.
         styled = [] if "look" in shot or style == DEFAULT_STYLE else [style]
         def frame_key(candidate):
@@ -239,7 +239,7 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
     job = {"format": "aniforge.job", "version": 1, "title": project["title"], "mode": mode, "style": style, "fps": FPS,
            "resolution": list(MODES[mode]), "frames": first_frame, "characters": characters,
            "shots": job_shots, "render": wanted, "output": "out"}
-    for part in ("setting", "moves", "things"):
+    for part in ("setting", "things"):
         if project.get(part):
             job[part] = project[part]
     job_dir.mkdir(parents=True, exist_ok=True)

@@ -1,27 +1,28 @@
 # Status
 
-Updated 26 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+Updated 27 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
-## Film quality, stage 2: own moves, objects and one action over several shots, Mac side, 26 December
+## Film quality, stage 2: bodies that act, objects, and a camera that shows it, Mac side, 27 December
 
-A film no longer consists of the 28 ready-made moves. GLM-5.3 Flash plans the action of the idea and writes the moves and the objects for this one film. They are data, checked by `shared/motion.py` and `shared/world.py`, and never code. The ready-made moves remain for small acting and as the safety net.
+**The first version of this stage was bad, and an owner rejected it.** On 26 December a language model wrote where hands and feet go at every moment of a film. It cannot see a body. Its numbers were valid and the movement made no sense: a man lay folded on his head, a goalkeeper squatted for no reason, a fox stood still for a whole film. **All tests passed, because they only measured geometry:** nobody in the ground, every blow touches, the sword stays in the hand. No test asked whether anybody understands the film, and only one picture in 18 had been looked at. That code is gone.
+
+Now the model only directs with words. It gets the whole scene and picks from 112 actions, such as `duck`, `hug`, `help_up` or `cry`, with their order, manner and direction. The movement of every action was made by hand and checked picture by picture. The app works out the timing, the distances, who still lies on the ground in the next shot, and where the camera has to stand.
 
 | Item | Result |
 |---|---|
-| Eight ideas through the app window, from the idea to the preview | Works, 8 of 8 without an error: duel, flower field, station, guitar, dragon, kitchen, robot and fox, football. 16 to 26 seconds each |
-| Moves written by the model | 6 to 9 for each film, such as an overhead kick, a sweep kick, a tumbling roll, a dragon that lowers its head |
-| Objects | Swords, an electric guitar, a football, a rolling pin and a crooked roti, a dragon's egg. A goal net could not be built in a trial and was left out with a note |
-| Time and cost of this step | About 20 seconds and 0.7 credits for each film |
-| Drawing time | 144 seconds for a duel of 512 frames with nothing else running. Before stage 1 a duel of 500 frames took 140 seconds |
-| Measured in Blender with people, a child against a tall man, a wolf and a robot | Works, also for a character from the maker. Workshop characters run, but have no hands to hold anything. Nobody more than 5 cm in the ground. Blows and cuts of people and robots within 3 cm. A held object never leaves the hand before it is let go. At a cut in the middle of an action everybody is in the same place |
+| Five complete scenes, written like a director with place, people and 7 or 8 shots, typed into the app window | Works, 5 of 5: sword duel, farewell at a station, football, robot and fox, guitar. 22 to 38 seconds each. Every shot was looked at in steps of 8 to 10 frames |
+| **New: a blind viewer.** A model that has not read the scene says what it sees, and another one compares that with the scene (`python -m aniforge.lab.viewer PROJECT`) | Events understood, first version of this stage: duel 0 %, football 33 %, guitar 0 %, robot 17 %. Now: station 91 %, duel 69 %, football 60 %, robot 60 %, guitar 50 %. **The judge is strict and not steady:** two drawings of nearly the same duel got 66 % and 46 %, and it missed a bow that is plain to see. It finds nonsense, but it does not replace an owner |
+| Every action with five bodies, in the real Blender | Works, no problem in 9,771 frames each for a woman, a child, a robot and a figure from the character maker, and 2,726 for a fox. The test asks for meaning: who cries has the hands on the face, who is swept lies on the back, a kicked ball is gone, whoever leaps over somebody does not go through them |
+| Whole films as a viewer sees them, measured without drawing | Works for the five films: heads and the parts that matter are in the picture, no cut in the middle of a fall, no two people in each other, nobody filmed from the feet upwards |
+| Objects | Swords, a football, a suitcase that hangs from the hand, an electric guitar. An instrument that the model builds lying on its back is turned to the audience |
+| Cost and time | About 0.8 to 1.4 credits for a film with its script, looks, place and objects, in 13 to 24 seconds. Watching a film with the blind viewer costs about 0.7 |
+| Drawing time, nothing else running | 240 seconds for a duel of 723 frames, which is 0.33 seconds for a picture. Before stage 1 it was 0.28. The films with a dark, soft look take longer, up to 6 minutes with a second film drawn at the same time |
 
-**How somebody stays on the ground:** who falls is still there in the next shot, until a move brings them up again.
+**What was wrong on the way, and is fixed:** animals did not move at all when they sneaked, and their hind legs came out through the back when they lay down. A real fox was designed as a boy with fox ears. The camera looked down at the floor whenever a child crouched. Two people hugged a suitcase that was between them. A laughing old man was only hair and beard. Old films briefly got the new moves, which a test of the old films found.
 
-**Problems found and fixed:** a character from the workshop that strikes somebody stopped the renderer, because it has no elbows. A low camera looked up at somebody who had fallen, from the feet. Now everybody on the ground is seen from the side and from above, and a test measures this for every camera. The story model turned a robot and a fox into an old man and a young woman. The app now asks again if a being of the idea has no role.
+**Still weak:** the places. Walls are plain boxes, a paper lantern may hang where none belongs, and the end of the platform is empty. There is no plain shirt or jersey, so a football shirt becomes an open jacket. Long coats and robes cut through a knee when somebody kneels. Two swords can cross in front of two people who only stand there. These belong to the stages for places and for characters.
 
-**Not solved yet:** in a chase both still face each other, because every pair is placed face to face. Close cameras lose somebody who moves far. The set still has lanterns in a flower field and a train in a classroom. These are the stages camera and places.
-
-**Untested:** Windows. The look was judged only by the agent that made it.
+**Untested:** Windows. Hindi and Marathi films with the new directing. No owner has seen these films yet.
 
 ## Film quality, stage 1: smooth movement, Mac side, 26 December
 

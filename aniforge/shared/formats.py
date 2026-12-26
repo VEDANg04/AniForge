@@ -62,9 +62,9 @@ def full_shot(shot):
     return {**json.loads(json.dumps(SHOT_DEFAULTS)), **shot}
 
 
-def menu(moves=()):
-    """Every move that a film can use: the catalogue, and what was written for this film."""
-    return {**CATALOGUE["moves"], **{move["id"]: motion.about(move) for move in moves}}
+def menu():
+    """Every action that a film can use: the moves of the catalogue, and the words of motion.py."""
+    return {**{name: motion.about(name) for name in motion.ACTIONS}, **CATALOGUE["moves"]}
 
 
 def _known(value, group, where, problems):
@@ -116,7 +116,7 @@ def _check_action(action, where, seconds, characters, problems, known, room):
     if not isinstance(action, dict):
         problems.append(f"{where}: every action must be an object.")
         return
-    _only(action, ("who", "move", "start", "target"), where, problems)
+    _only(action, ("who", "move", "start", "target", "how"), where, problems)
     who, target = action.get("who"), action.get("target")
     if who not in characters:
         problems.append(f"{where}: {who!r} is not a character.")
@@ -127,9 +127,13 @@ def _check_action(action, where, seconds, characters, problems, known, room):
         problems.append(f"{where}: start must be between 0 and the shot length.")
         start = None
     if not isinstance(action.get("move"), str) or action["move"] not in known:
-        problems.append(f"{where} move: {action.get('move')!r} is not in the catalogue and was not written for this film. Use one of: {', '.join(known)}.")
+        problems.append(f"{where} move: {action.get('move')!r} is not in the catalogue. Use one of: {', '.join(known)}.")
     else:
         move = known[action["move"]]
+        if "how" in action:
+            problems += [f"{where}: {problem}" for problem in motion.check_how(action["move"], action["how"])]
+        elif action["move"] not in CATALOGUE["moves"]:
+            problems.append(f"{where}: {action['move']} needs `how`, the wishes of the director. An empty one is fine.")
         if move["kind"] == "attack":
             if target is None:
                 problems.append(f"{where}: {action['move']} is an attack and needs a target.")
@@ -137,14 +141,14 @@ def _check_action(action, where, seconds, characters, problems, known, room):
                 problems.append(f"{where}: {action['move']} would land after the shot has ended.")
 
 
-SHOT_FIELDS = ("visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "rests")
+SHOT_FIELDS = ("visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins")
 
 
 def visible_ids(shot, characters):
     return shot.get("visible", [c["id"] for c in characters])
 
 
-def _check_stage(shot, characters, problems, things=(), known=CATALOGUE["moves"]):
+def _check_stage(shot, characters, problems, things=()):
     where = shot["id"] if "id" in shot else "Shot"
     cast = shot.get("visible", list(characters))
     if (not isinstance(cast, list) or not cast or any(not is_id(i) or i not in characters for i in cast)
@@ -180,18 +184,18 @@ def _check_stage(shot, characters, problems, things=(), known=CATALOGUE["moves"]
     holds = shot.get("holds", {})
     if not isinstance(holds, dict) or any(who not in cast or not isinstance(thing, str) or thing not in things for who, thing in holds.items()):
         problems.append(f"{where}: somebody who is not in the shot holds something, or it holds something that was not made for this film.")
-    rests = shot.get("rests", {})
-    if not isinstance(rests, dict) or any(who not in cast or not isinstance(move, str) or move not in known for who, move in rests.items()):
-        problems.append(f"{where}: somebody rests in the last pose of a move that does not exist.")
+    begins = shot.get("begins", {})
+    if not isinstance(begins, dict) or any(who not in cast or posture not in motion.POSTURES for who, posture in begins.items()):
+        problems.append(f"{where}: begins says how somebody in the picture is at the start: {', '.join(motion.POSTURES)}.")
     again = shot.get("goes_on")
     if again is not None and (not is_number(again) or not 0 <= again <= 1):
         problems.append(f"{where}: goes_on must be 0 to 1: how many seconds of the shot before are shown again.")
     return cast
 
 
-def check_shots(shots, line_ids, characters, max_seconds=DEFAULT_MAX_SECONDS, moves=(), things=()):
-    """moves, things: what was made for this film. A shot that `goes_on` shows the action of the shot before from another place."""
-    problems, known, things = [], menu(moves), {thing["id"] for thing in things}
+def check_shots(shots, line_ids, characters, max_seconds=DEFAULT_MAX_SECONDS, things=()):
+    """things: the objects that were made for this film. A shot that `goes_on` shows the action of the shot before from another place."""
+    problems, known, things = [], menu(), {thing["id"] for thing in things}
     if not isinstance(shots, list) or not shots or not all(isinstance(shot, dict) for shot in shots):
         return ["There must be at least one shot, and every shot must be an object."]
     _unique(shots, "Shot", problems)
@@ -199,7 +203,7 @@ def check_shots(shots, line_ids, characters, max_seconds=DEFAULT_MAX_SECONDS, mo
     for number, raw in enumerate(shots, 1):
         where, shot = raw.get("id"), full_shot(raw)
         _only(raw, ("id", "seconds", "camera", *SHOT_FIELDS, *SHOT_DEFAULTS), where, problems)
-        visible = _check_stage(shot, characters, problems, things, known)
+        visible = _check_stage(shot, characters, problems, things)
         if shot.get("goes_on") is not None and (before is None or set(before) != set(visible)):
             problems.append(f"{where}: it can only go on with the action of a shot before it that shows the same people.")
         before = visible
@@ -370,10 +374,10 @@ def check_project(project):
     if not isinstance(project.get("lines"), list):
         return problems
     line_ids = [line.get("id") for line in project["lines"] if isinstance(line, dict)]
-    own = motion.check_moves(project.get("moves", [])) + world.check_things(project.get("things", []))
+    own = world.check_things(project.get("things", []))
     if own:
         return problems + own
-    problems += check_shots(project.get("shots"), line_ids, people, project.get("max_seconds", DEFAULT_MAX_SECONDS), project.get("moves", ()), project.get("things", ()))
+    problems += check_shots(project.get("shots"), line_ids, people, project.get("max_seconds", DEFAULT_MAX_SECONDS), project.get("things", ()))
     if not problems:
         speakers = {line["id"]: line["who"] for line in project["lines"]}
         for shot in project["shots"]:
@@ -501,14 +505,14 @@ def words_schema(line_ids, language):
     return _object(**{line: _object(english=_TEXT, **{language.lower(): _TEXT}) for line in line_ids})
 
 
-def _shot(people, own=()):
+def _shot(people):
     """Every shot has the same fields in the same order, and no list in it needs a minimum.
 
     When the format forbids what 105B wants to write next, it writes blank space until it is cut off.
     So the format stays easy to follow, and the app checks the rest afterwards.
     """
     # Alone on screen there is nobody to hit.
-    moves = [name for name, move in menu(own).items() if len(people) > 1 or move["kind"] != "attack"]
+    moves = [name for name, move in CATALOGUE["moves"].items() if len(people) > 1 or move["kind"] != "attack"]
     action = _object(who=_one_of(people), move=_one_of(moves), start=_number(0, MAX_SHOT))
     stage = {}
     if len(people) > 2:
@@ -523,10 +527,10 @@ def shots_schema(people, slots):
     return _object(**{slot: _shot(people) for slot in slots})
 
 
-def edit_schema(people, has_line, own=()):
+def edit_schema(people, has_line):
     """The line is always sent back in full. Given the choice, 105B says "no change" even when there is one."""
     line = {"line": _object(**_acting(), meaning=_TEXT, text=_TEXT)} if has_line else {}
-    return _object(summary=_TEXT, **line, shot=_shot(people, own))
+    return _object(summary=_TEXT, **line, shot=_shot(people))
 
 
 def parts_schema():

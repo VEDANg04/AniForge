@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinB
 
 from .. import config
 from ..sarvam import director
-from ..shared import formats
+from ..shared import formats, motion
 from ..shared.formats import CATALOGUE, full_shot
 from ..voice.takes import make_take, said
 from .build import image_png
@@ -40,7 +40,7 @@ def names(group):
 
 
 def title_of(group, key):
-    return CATALOGUE[group].get(key, {}).get("label", str(key))
+    return (formats.menu() if group == "moves" else CATALOGUE[group]).get(key, {}).get("label", str(key))
 
 
 def spin(low, high, changed):
@@ -297,13 +297,19 @@ class ShotsPage(Page):
 
     def add_action(self):
         people = formats.visible_ids(self.shot, self.app.store.project["characters"])
-        self.after(self.app.store.change_shot(self.selected, actions=[*self.shot["actions"], {"who": people[0], "move": "guard", "start": 0, "target": None}]))
+        directed = {"how": {}} if "begins" in self.shot else {}
+        self.after(self.app.store.change_shot(self.selected, actions=[*self.shot["actions"], {"who": people[0], "move": "look" if directed else "guard", "start": 0, "target": None, **directed}]))
 
     def change_action(self, number, **values):
         actions = [dict(a) for a in self.shot["actions"]]
+        manner = values.pop("manner", None)
+        if manner is not None:
+            values["how"] = {**{k: v for k, v in actions[number]["how"].items() if k != "manner"}, **({"manner": manner} if manner else {})}
+        elif "move" in values and "how" in actions[number]:  # another action takes its own time and goes its own way
+            values["how"] = {k: v for k, v in actions[number]["how"].items() if k in ("manner", "to")}
         actions[number].update(values)
         others = [i for i in formats.visible_ids(self.shot, self.app.store.project["characters"]) if i != actions[number]["who"]]
-        aimed = _aimed(self.app.store.project, actions[number]["move"])
+        aimed = _aimed(actions[number]["move"])
         if actions[number].get("target") not in others or not aimed:
             actions[number]["target"] = others[0] if aimed and others else None
         self.after(self.app.store.change_shot(self.selected, actions=actions))
@@ -535,7 +541,8 @@ class ShotsPage(Page):
             who = combo(people)
             choose(who, action["who"])
             who.activated.connect(lambda _, n=number, w=who: self.change_action(n, who=w.currentData()))
-            move = combo([(key, item["label"]) for key, item in sorted(formats.menu(project.get("moves", ())).items(), key=lambda pair: not pair[0].startswith("own_"))])
+            words = formats.menu() if "how" in action else formats.CATALOGUE["moves"]
+            move = combo(sorted(((key, item["label"]) for key, item in words.items()), key=lambda pair: pair[1]))
             choose(move, action["move"])
             move.activated.connect(lambda _, n=number, m=move: self.change_action(n, move=m.currentData()))
             start = spin(0, formats.MAX_SHOT, lambda: None)
@@ -548,7 +555,13 @@ class ShotsPage(Page):
             remove.setAccessibleName(f"Remove action {number + 1}")
             remove.setFixedWidth(36)
             self.actions.addWidget(row(who, move, start, remove, stretch=move))
-            if _aimed(project, action["move"]) or action.get("target"):
+            if "how" in action:
+                manner = combo([("", "As usual"), *((name, name.capitalize()) for name in motion.MANNERS)])
+                choose(manner, action["how"].get("manner", ""))
+                manner.activated.connect(lambda _, n=number, w=manner: self.change_action(n, manner=w.currentData()))
+                manner.setAccessibleName(f"How, action {number + 1}")
+                self.actions.addWidget(row(label("How"), manner, stretch=manner))
+            if _aimed(action["move"]) or action.get("target"):
                 partner = combo([(i, name) for i, name in people if i != action["who"]])
                 choose(partner, action.get("target"))
                 partner.activated.connect(lambda _, n=number, w=partner: self.change_action(n, target=w.currentData()))
@@ -577,9 +590,9 @@ class ShotsPage(Page):
             self.too_long.setText(f"This version needs {short:.1f} s, but the shot is {round(self.shot['seconds'], 1):g} s long. Use another version, or make the shot longer.")
 
 
-def _aimed(project, move):
-    """True for a move that is meant for somebody: an attack, or one of the film's own moves that touches another person."""
-    found = formats.menu(project.get("moves", ())).get(move, {})
+def _aimed(move):
+    """True for an action that is meant for somebody: an attack, or one that touches another person."""
+    found = formats.menu().get(move, {})
     return found.get("kind") == "attack" or bool(found.get("partner"))
 
 

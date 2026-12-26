@@ -49,7 +49,7 @@ def small(path, _changed, high):
 
 def clips(store):
     project, made = store.project, []
-    people, known = {c["id"]: c["name"] for c in project["characters"]}, menu(project.get("moves", ()))
+    people, known = {c["id"]: c["name"] for c in project["characters"]}, menu()
     for number, shot in enumerate(map(full_shot, project["shots"]), 1):
         line = store.line(shot["line"]) if shot["line"] else None
         take, voice = chosen_take(line) if line else None, None

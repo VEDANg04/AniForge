@@ -12,7 +12,7 @@ import math
 from functools import lru_cache
 
 FPS = 24
-VERSION = 4  # one more whenever the moves look different, so drafts are drawn again
+VERSION = 5  # one more whenever the moves look different, so drafts are drawn again
 REST = {
     "turn": 0, "pitch": 0, "fwd": 0, "up": 0, "side": 0,  # the whole body
     "hips": (0, 0, 0), "hip_yaw": 0, "lean": 2, "twist": 0, "bend": 0, "nod": 0, "look": 0, "tilt": 0,
@@ -21,6 +21,9 @@ REST = {
     "lk": (.18, 1, .15), "rk": (.18, 1, .15), "ly": 0, "ry": 0,  # where the knee points, seen from the foot, and how far the foot is turned out
     "step": 0,  # how much of the way to the target is done
     "aim": 0,   # how strongly the striking hand or foot goes for its target's height
+    "roll": 0, "tip": 0,  # the whole body about its own long axis, and over to its left side as in a cartwheel
+    "shrug": 0,  # 1: both shoulders are pulled up
+    "blade": (.02, .62, .55),  # where a long thing in the right fist points
 }
 
 
@@ -83,8 +86,8 @@ MOVES = {
     "idle": {"seconds": 2.6, "keys": [(0, REST), (1.3, pose(hips=(0, 0, -.006), lean=3)), (2.6, REST)], "loop": True},
     "guard": {"seconds": 1.2, "keys": [(0, GUARD), (.34, pose(GUARD, hips=(0, .05, -.135), lean=13, twist=-11, lh=(-.02, .60, -.04), rh=(-.12, .38, .01), rt=27)),
                                        (.76, pose(GUARD, hips=(0, -.03, -.115), lean=10, twist=-17, lh=(-.02, .63, .03), rh=(-.12, .34, -.05), rt=18)), (1.2, GUARD)], "loop": True},
-    "walk": {"seconds": 1.1, "gait": (.30, .10, 5, .30)},  # stride, foot lift, lean, arm swing
-    "run": {"seconds": .56, "gait": (.52, .30, 20, .62)},
+    "walk": {"seconds": 1.04, "gait": True},  # see GAITS
+    "run": {"seconds": .66, "gait": True},
     "jump": {"seconds": 1.1, "keys": [(0, GUARD), (.22, pose(GUARD, hips=(0, -.02, -.34), lean=32, nod=2, lh=(.24, -.50, -.62), rh=(.24, -.54, -.62), lt=16, rt=26)),
                                       (.36, pose(GUARD, up=.42, lean=8, hip_yaw=-10, lh=(.30, .52, .40), rh=(.30, .44, .44), lf=(.10, .06, .02), rf=(.12, -.10, .02), lt=52, rt=52)),
                                       (.56, pose(GUARD, up=.78, lean=16, nod=8, lh=(.52, .20, .30), rh=(.52, .10, .30), lf=(.12, .30, .46), rf=(.15, -.02, .40), lt=30, rt=40)),
@@ -160,6 +163,10 @@ MOVES = {
                                           (1.1, pose(hips=(0, 0, -.15), lean=-7, nod=-6, lh=(.40, -.16, -.62), rh=(.40, -.16, -.62), lf=(.27, .12, 0), rf=(.27, -.16, 0)))], "stay": True, "tremble": .006},
 }
 ATTACKS = [name for name, move in MOVES.items() if "contact" in move]
+for _name, _move in MOVES.items():
+    _move["name"] = _name
+    if _name in ATTACKS:
+        _move["ends"] = "guard"
 
 # What the voice direction adds to the body of the speaker, at full strength.
 BODIES = {
@@ -304,42 +311,84 @@ def flying(flight, t):
     return low + rise * t - rise * rise / (4 * top) * t * t
 
 
-def gait(name, t, manner=None):
-    """A foot on the ground moves back exactly as fast as the body moves forward, so feet do not slide."""
-    move, own = MOVES[name], MANNERS[manner or "steady"]
-    stride, lift, lean, swing = move["gait"]
+# How people go: seconds for two steps, the share of it for which a foot is on the ground, and how far that foot reaches ahead and behind, in leg lengths.
+GAITS = {"walk": dict(seconds=1.04, duty=.61, ahead=.37, behind=.43), "run": dict(seconds=.66, duty=.37, ahead=.36, behind=.60),
+         "sneak": dict(seconds=1.70, duty=.66, ahead=.36, behind=.34), "stagger": dict(seconds=1.24, duty=.64, ahead=.26, behind=.28)}
+_WALK_ARM = (.15, .05, -.93), (.06, .36, -.83), (.19, -.25, -.90)  # the hand beside the body, in front of it, behind it
+_RUN_ARM = (.13, .12, -.64), (-.05, .58, -.16), (.22, -.32, -.52)
+
+
+def _hermite(a, b, u, v, f):
+    """From a to b with the speeds u and v at the ends."""
+    return a * (1 + 2 * f) * (1 - f) ** 2 + b * f * f * (3 - 2 * f) + u * f * (1 - f) ** 2 - v * f * f * (1 - f)
+
+
+def _swung(places, s):
+    """A hand that swings through three places. s: 1 in front, -1 behind."""
+    middle, front, back = places
+    return tuple(m + (f - b) / 2 * s + ((f + b) / 2 - m) * s * s for m, f, b in zip(middle, front, back))
+
+
+def stride(name, phase, manner=None, much=1.0):
+    """One moment of a walk or a run. phase: 0 to 1 for two steps. A foot on the ground moves back exactly as fast as the body goes on.
+
+    much: how fast somebody is compared with full speed. Who starts or stops takes small steps."""
+    kind, own = GAITS[name], MANNERS[manner or "steady"]
     longer, higher, bounce, roll, arms = own.get("gait", (1, 1, 1, 1, 1))
-    stride, lift, swing = stride * longer, lift * higher, swing * arms
-    phase = t * own.get("tempo", 1) / move["seconds"]
-    run = name == "run"
+    size = longer * (.30 + .70 * much)
+    duty, ahead, behind, run = kind["duty"], kind["ahead"] * size, kind["behind"] * size, name == "run"
+    pull = -(ahead + behind) / duty * (1 - duty)  # the speed of a standing foot, for the time that a foot is in the air
+    way = higher * (.25 + .75 * much)
 
     def foot(p):
+        """(forwards, up, toes down)"""
         p %= 1
-        if p < .5:  # on the ground: the heel lands, the sole rolls over, the ball pushes off
-            return stride * (1 - 4 * p), 0.0, (-16 * max(0, 1 - p / .09) if not run else 0) + 34 * ease((p - .32) / .18)
-        q = (p - .5) * 2
-        return stride * (2 * ease(q) - 1), lift * math.sin(math.pi * q ** .8), 34 * (1 - q) ** 2 + (18 if run else 10) * math.sin(math.pi * q) - (0 if run else 16 * q ** 4)
-    (lx, lz, lt), (rx, rz, rt) = foot(phase), foot(phase + .5)
-    bent = .35 if run else .05
-    turn = math.cos(2 * math.pi * phase)
-    arm = swing * turn
-    beat = math.sin(2 * math.pi * phase)
-    return pose(hips=(.016 * (roll - 1) * beat, 0, -.05 - .025 * bounce * math.cos(4 * math.pi * phase) - .03 * run), hip_yaw=-9 * turn, hip_roll=(5 if run else 3.5) * roll * beat,
-                lean=lean, nod=lean * .4, twist=(24 if run else 15) * turn, tilt=1.5 * math.sin(2 * math.pi * phase),
-                lh=(.10, -arm * .7 + bent * .6, -.90 + bent + .10 * max(0, -turn)), rh=(.10, arm * .7 + bent * .6, -.90 + bent + .10 * max(0, turn)), lf=(.08, lx, lz), rf=(.08, rx, rz), lt=lt, rt=rt)
+        if p < duty:  # the heel or the ball lands, the sole rolls over, the ball pushes off
+            f = p / duty
+            heel = (-17 if not run else -4) * max(0, 1 - f / .16)
+            return ahead - (ahead + behind) * f, 0.0, heel * much + (38 if not run else 44) * ease((f - (.58 if not run else .50)) / (1 - (.58 if not run else .50))) * (.4 + .6 * much)
+        q = (p - duty) / (1 - duty)
+        if run:  # the heel comes up behind, the knee drives forward, the foot drops under it
+            z = .52 * math.sin(math.pi * min(1, q ** .72)) ** 1.35 + .05 * math.sin(math.pi * q)
+            return _hermite(-behind, ahead, pull * .35, pull * .30, q), z * way, (44 + 22 * math.sin(math.pi * min(1, q / .5)) if q < .5 else 44 - 50 * ease((q - .5) / .42)) * (.4 + .6 * much)
+        z = (.125 if name == "walk" else .23 if name == "sneak" else .07) * math.sin(math.pi * q ** .82)
+        return _hermite(-behind, ahead, pull * .8, pull * .8, q), z * way, (38 * (1 - ease(q / .55)) + 16 * math.sin(math.pi * min(1, q / .4)) - 17 * ease((q - .5) / .4)) * (.4 + .6 * much)
+    (ly, lz, lt), (ry, rz, rt) = foot(phase), foot(phase + .5)
+    whole, beat = 2 * math.pi, much * (.3 + .7 * much)
+    turn, sway = math.cos(whole * phase), math.sin(whole * (phase - .05))
+    swing = min(1.25, arms) * much
+    left, right = -math.cos(whole * (phase - .03)) * swing, math.cos(whole * (phase - .03)) * swing
+    if run:
+        ready = ease(much / .5)
+        lh, rh = (tuple(a + (b - a) * ready for a, b in zip(_swung(_WALK_ARM, s), _swung(_RUN_ARM, s))) for s in (left, right))
+        return pose(hips=(.010 * sway, .03 * much, -.045 - .035 * much - .040 * bounce * beat * math.cos(2 * whole * (phase - .16))), hip_yaw=-11 * turn * much, hip_roll=-4 * roll * sway * much, lean=4 + 13 * much, nod=2 + 3 * much,
+                    twist=25 * turn * swing, tilt=1.0 * sway, lh=lh, rh=rh, lf=(.075, ly, lz), rf=(.075, ry, rz), lt=lt, rt=rt)
+    if name == "sneak":
+        return pose(hips=(.016 * sway, .02, -.24 + .012 * math.cos(2 * whole * phase)), hip_yaw=-6 * turn, lean=30, nod=-4, twist=8 * turn, look=14 * math.sin(whole * phase * .5), lh=(.10, .46 + .08 * left, -.36), rh=(.10, .46 + .08 * right, -.40),
+                    lf=(.10, ly, lz), rf=(.10, ry, rz), lt=lt * .6, rt=rt * .6)
+    if name == "stagger":  # the body falls from one leg onto the other
+        return pose(hips=(.075 * sway, 0, -.10 + .02 * math.cos(2 * whole * phase)), hip_roll=-6 * sway, hip_yaw=-8 * turn, lean=17 + 7 * math.sin(whole * (phase + .2)), bend=-11 * sway, nod=16 + 6 * math.sin(whole * phase), tilt=9 * sway, twist=10 * turn,
+                    lh=(.24 + .06 * sway, .24 + .16 * left, -.80), rh=(-.20, .32, -.50), lf=(.15, ly, lz), rf=(.15, ry, rz), lt=lt, rt=rt)
+    return pose(hips=(.021 * sway * (1 + .6 * (roll - 1)), 0, -.040 - .021 * bounce * beat * math.cos(2 * whole * (phase - .04))), hip_yaw=-8 * turn * much, hip_roll=-3.2 * roll * sway * much, lean=2 + 2.5 * much, nod=1.5, twist=15 * turn * swing, tilt=.8 * sway,
+                lh=_swung(_WALK_ARM, left), rh=_swung(_WALK_ARM, right), lf=(.085, ly, lz), rf=(.085, ry, rz), lt=lt, rt=rt)
+
+
+def cycle(name, leg, manner=None, much=1.0):
+    """How many metres two steps take."""
+    kind = GAITS[name]
+    return (kind["ahead"] + kind["behind"]) * MANNERS[manner or "steady"].get("gait", (1,))[0] * (.30 + .70 * much) * leg / kind["duty"]
 
 
 def speed(name, leg, manner=None):
     """Metres each second for a body with this leg length."""
-    own = MANNERS[manner or "steady"]
-    return 4 * MOVES[name]["gait"][0] * own.get("gait", (1,))[0] * leg * own.get("tempo", 1) / MOVES[name]["seconds"]
+    return cycle(name, leg, manner) * MANNERS[manner or "steady"].get("tempo", 1) / GAITS[name]["seconds"]
 
 
 def sample(name, t, manner=None):
     """The pose at second t of a move. Temperament colours everything but blows and falls: those obey the target."""
     move, own = MOVES[name], MANNERS[manner or "steady"]
     if "gait" in move:
-        return coloured(gait(name, t, manner), own, 1)
+        return coloured(stride(name, t * own.get("tempo", 1) / move["seconds"], manner), own, 1)
     if name == "idle" and "idle" in own:
         return _read("idle", t % own["idle"]["seconds"], {}, manner)
     if manner == "mechanical" and (move.get("gesture") or name == "guard"):  # a machine goes from stop to stop
@@ -396,7 +445,7 @@ def freeze(t, stops):
 
 
 # What controls a blow, and what keeps count of the way. A join between two moves leaves it alone.
-_NOT_JOINED = {"step", "aim", "fwd"}
+_NOT_JOINED = {"step", "aim", "fwd", "side"}
 _FASTEST = 420.0, 7.0  # degrees, and arm or leg lengths, in each second: what a join may carry over from the move before
 
 
@@ -410,56 +459,180 @@ def carried(gap, pace, t, long):
     return ((((a * t + b) * t + c) * t) * t + pace) * t + gap
 
 
+LIBRARY = {}  # what acting.py adds: name -> function(how, posture, armed) that builds the entry
+POSTURES = {"stand": REST, "guard": GUARD}  # in what somebody stays when nothing else is asked. acting.py adds kneeling, sitting and lying
+_BUILT = {}
+
+
+def look_up(name, how=None, posture="stand", armed=None):
+    """What a body does in an action: one that acting.py builds from the wishes of the director, or a ready-made move. Without wishes it is the ready-made one."""
+    if name not in LIBRARY or how is None and name in MOVES:
+        return MOVES[name]
+    key = name, tuple(sorted((how or {}).items())), posture, armed
+    if key not in _BUILT:
+        _BUILT[key] = {"name": name, **LIBRARY[name](how or {}, posture, armed)}
+    return _BUILT[key]
+
+
+def play(entry, t, manner=None):
+    """The pose at second t of an entry that is no walk. Temperament colours everything but blows and falls: those obey the target."""
+    own = MANNERS[manner or "steady"]
+    if entry.get("library"):
+        if "track" not in entry:
+            entry["track"] = line_up(entry["keys"], entry.get("contact"), entry.get("snaps", ()))
+        t = t % entry["seconds"] if entry.get("loop") else min(max(t, 0), entry["seconds"])
+        now = read(entry["track"], REST, t, entry)
+        return now if not own or "contact" in entry or entry.get("face") or not entry.get("calm") else coloured(now, own, .5)
+    return sample(entry["name"], t, manner)
+
+
+def tipped(pose):
+    """How far a body is from upright, in degrees."""
+    return math.degrees(math.acos(max(-1, min(1, math.cos(math.radians(pose["pitch"])) * math.cos(math.radians(pose.get("tip", 0)))))))
+
+
+def _round_turn(angle):
+    """The part of a rotation that can be seen: a full turn is none."""
+    return (angle + 180) % 360 - 180
+
+
+_TURNS = ("turn", "pitch", "roll", "tip")
+
+
 class Part:
-    """Everything one character does in one shot."""
+    """Everything one character does in one shot.
 
-    def __init__(self, base, leg, length, moves=None, manner=None, phase=0.0):
-        """moves: whatever knows how this kind of body moves: something with `sample` and `speed`. People, if nothing is given.
-        phase: where in a breath this character starts, so two of them never breathe as one."""
-        self.base, self.leg, self.length, self.acts, self.start_fwd, self.phase = base, leg, length, [], 0.0, phase
-        self.sample = lambda name, t: (moves.sample if moves else sample)(name, t, manner)
-        self.speed = lambda name: (moves.speed if moves else speed)(name, leg, manner)
-        self.person, self.manner = moves is None or moves.MOVES is MOVES, manner
-        self.lying = None  # the move whose last pose somebody still rests in when the shot starts
+    Each action starts where the one before has left the body: at that place, in that posture and with that speed.
+    """
+
+    def __init__(self, base, leg, length, moves=None, manner=None, phase=0.0, wide=1.0, armed=None):
+        """base: the posture at the start, or "idle", which means standing. moves: whatever knows how this kind of body moves: something with
+        `sample`, `speed`, `look_up` and `postures`. People, if nothing is given. phase: where in a breath this character starts, so two of
+        them never breathe as one. wide: metres of one unit of `side`. armed: what the right hand holds: "one" or "two" for a weapon that takes
+        so many hands, "full" for anything else, None if it is free."""
+        self.posture = "stand" if base == "idle" else base
+        self.leg, self.length, self.acts, self.start_fwd, self.phase, self.wide, self.armed = leg, length, [], 0.0, phase, wide, armed
+        self.person, self.manner = moves is None or getattr(moves, "MOVES", None) is MOVES, manner
+        self.body = None if self.person else moves
         self.relax = None  # from here on nobody has to be on guard any more
-        self._joins = {}
+        self._joins, self._paths = {}, {}
 
-    def add(self, name, start, **more):
-        self.acts.append({"move": name, "start": start, "lunge": 0.0, "rise": 0.0, "dip": 0.0, "back": 0.0, "push": 1.0, **more})
+    @property
+    def base(self):
+        return "idle" if self.posture == "stand" else self.posture
+
+    def sample(self, name, t):
+        return (self.body.sample if self.body else sample)(name, t, self.manner)
+
+    def _look_up(self, *wishes):
+        return (self.body.look_up if self.body else look_up)(*wishes)
+
+    def _play(self, entry, t):
+        return (self.body.play if self.body else play)(entry, t, self.manner)
+
+    def _posed(self, posture):
+        return dict((self.body.postures if self.body else POSTURES)[posture])
+
+    def add(self, name, start, how=None, **more):
+        """more: lunge (metres on the way to the target), face (the direction in which the body turns, in degrees from where it stood at first),
+        metres (how far a walk goes)."""
+        self.acts.append({"move": name, "how": how or {}, "wishes": how, "start": start, "lunge": 0.0, "rise": 0.0, "dip": 0.0, "bow": 0.0, "back": 0.0, "push": 1.0, "face": None, "metres": None, **more})
         self.acts.sort(key=lambda act: act["start"])
+        posture = self.posture
+        for act in self.acts:
+            act["entry"], act["from"] = self._look_up(act["move"], act["wishes"], posture, self.armed), posture
+            if self.body and "gait" in act["entry"] and act["metres"] and act.get("seconds"):  # short legs have to trot where others walk
+                for faster in ("trot", "run"):
+                    if faster in self.body.MOVES and act["metres"] / act["seconds"] > 1.5 * self.body.speed(act["entry"]["name"], self.leg, self.manner):
+                        act["entry"] = {**self.body.MOVES[faster], **{k: act["entry"][k] for k in ("low", "weak", "natural") if k in act["entry"]}}
+            before = self.acts[self.acts.index(act) - 1] if self.acts.index(act) else None
+            if self.person and before and act["move"] in ("look", "nod", "shake_head") and before["entry"].get("stay") and before["entry"].get("library") and not before["entry"].get("contact") and before["entry"]["ends"] == posture:
+                last, arms = before["entry"]["keys"][-1][1], ("lh", "rh", "blade", "shrug")  # only the head moves: the arms stay where they were
+                held = before["entry"].get("places")
+                act["entry"] = {**act["entry"], "keys": [(t, {**one, **{part: last[part] for part in arms}}) for t, one in act["entry"]["keys"]], **({"places": [(0, *held[-1][1:]), (act["entry"]["seconds"], *held[-1][1:])], "stay": True} if held else {"stay": True})}
+                act["entry"].pop("track", None)
+            posture = self._ends(act)
+        self._joins.clear()
+        return next(act for act in self.acts if act["move"] == name and act["start"] == start)
+
+    @staticmethod
+    def _ends(act):
+        entry = act["entry"]
+        return entry.get("ends") or ("lie_back" if entry.get("face") and entry.get("stay") else act["from"])
 
     def settle(self):
         """Whoever walks in arrives at their place, so they have to start further back."""
-        self.start_fwd = -sum(self._walked(n, self.length) for n in range(len(self.acts)))
+        self.start_fwd = -sum(self._walked(n, self.length) for n in range(len(self.acts)) if self.acts[n]["metres"] is None)
+        self._joins.clear()
 
     def _until(self, n):
-        return self.acts[n + 1]["start"] if n + 1 < len(self.acts) else self.length
+        """When the next action starts, or this walk has reached its end."""
+        act = self.acts[n]
+        after = self.acts[n + 1]["start"] if n + 1 < len(self.acts) else self.length
+        return min(after, act["start"] + act["seconds"]) if act.get("seconds") else after
 
-    def _going(self, n, t):
-        """How long somebody has walked at full speed to get as far as after `t` seconds: they start slowly and brake before the next move."""
-        move, whole = MOVES[self.acts[n]["move"]], self._until(n) - self.acts[n]["start"]
-        before = MOVES[self.acts[n - 1]["move"]] if n else {}
-        after = MOVES[self.acts[n + 1]["move"]] if n + 1 < len(self.acts) else {"gait": 1}  # at a cut nobody stops
-        begin = min(.35, whole * .4) if self.acts[n]["start"] > 0 and "gait" not in before else 0
-        brake = min(move["seconds"] * .6, whole * .4) if "gait" not in after else 0
-        t = min(max(t, 0), whole)
-        gone = t
-        if begin:  # from a quarter of the speed to all of it
-            f = min(1, t / begin)
-            gone -= .75 * begin * (f - f * f / 2)
-        if brake and t > whole - brake:
-            f = (t - whole + brake) / brake
-            gone -= .85 * brake * f * f / 2
-        return gone
+    def _pace(self, n, t):
+        """How fast somebody walks `t` seconds after the start of a walk, compared with full speed: they start slowly and brake before the next move."""
+        act, whole = self.acts[n], self._until(n) - self.acts[n]["start"]
+        before = self.acts[n - 1]["entry"] if n else {}
+        ends = act.get("seconds") and act["start"] + act["seconds"] < (self.acts[n + 1]["start"] if n + 1 < len(self.acts) else self.length) + .02
+        after = self.acts[n + 1]["entry"] if n + 1 < len(self.acts) else {} if ends else {"gait": 1}  # at a cut nobody stops
+        begin = min(.40, whole * .4) if (act["start"] > 0 or act.get("seconds")) and "gait" not in before and not act.get("moving") else 0
+        brake = min(act["entry"]["seconds"] * .6, whole * .4) if "gait" not in after else 0
+        t, whole = t - act.get("wait", 0), whole - act.get("wait", 0)  # somebody who turns round first
+        if not 0 <= t <= whole:
+            return 0.0
+        return min(.25 + .75 * ease(t / begin) if begin and t < begin else 1.0, .12 + .88 * ease((whole - t) / brake) if brake and t > whole - brake else 1.0)
+
+    def _path(self, n):
+        """(metres gone, share of a cycle, speed) at every 96th of a second of a walk."""
+        act = self.acts[n]
+        whole = max(0.0, self._until(n) - act["start"])
+        key = n, act["start"], whole, act["metres"], act.get("seconds"), len(self.acts)
+        if key in self._paths:
+            return self._paths[key]
+        entry, body = act["entry"], self.body
+        name, manner = entry.get("gait_of", act["move"]) if self.person else entry["name"], entry.get("manner") or self.manner
+        full = (body.speed if body else speed)(name, self.leg, manner)
+        paces = [self._pace(n, i / 96) for i in range(int(whole * 96) + 2)]
+        gone = [0.0]
+        for a, b in zip(paces, paces[1:]):
+            gone.append(gone[-1] + full * (a + b) / 192)
+        much = act["metres"] / gone[-1] if act["metres"] is not None and gone[-1] > 1e-6 else 1.0
+        turns, out = act.get("phase", self.phase if act.get("moving") else 0.0 if not act["start"] and act["metres"] is None else .30), []  # from a stand: one foot stays, the other one goes
+        for i, (pace, way) in enumerate(zip(paces, gone)):
+            if i:
+                step = (cycle if self.person else body.cycle)(name, self.leg, manner, pace)
+                turns += abs(way - gone[i - 1]) * abs(much) / max(.05, step) if abs(much) < 1.7 else abs(way - gone[i - 1]) * 1.7 / max(.05, step)
+            out.append((way * much, turns, pace))
+        self._paths[key] = out
+        return out
+
+    def _walk(self, n, local):
+        path = self._path(n)
+        i = min(max(local, 0) * 96, len(path) - 1.0001) if len(path) > 1 else 0
+        k = int(i)
+        return tuple(a + (b - a) * (i - k) for a, b in zip(path[k], path[min(k + 1, len(path) - 1)]))
 
     def _walked(self, n, t):
         act = self.acts[n]
-        return self.speed(act["move"]) * self._going(n, min(t, self._until(n)) - act["start"]) if "gait" in MOVES[act["move"]] else 0.0
+        return self._walk(n, min(t, self._until(n)) - act["start"])[0] if "gait" in act["entry"] else 0.0
 
-    def _ground(self, t):
+    def _ground(self, t, posture=None):
         """What the body does when it is not asked to do anything."""
-        now = self.sample(self.base, t)
-        if self.base == "guard" and self.person and self.manner != "mechanical":
+        posture = posture or self.posture
+        if posture not in ("stand", "guard"):
+            return self._posed(posture)
+        if posture == "guard" and self.armed in ("one", "two") and self.person:
+            now = self._posed("armed")
+            beat = math.sin(2 * math.pi * (.62 * t + self.phase))
+            x, y, z = now["hips"]
+            now["hips"], now["twist"] = (x + .012 * math.sin(2 * math.pi * (.23 * t + self.phase)), y + .012 * beat, z + .010 * beat), now["twist"] + 2 * beat
+            a, b, c = now["blade"]
+            now["blade"] = (a + .05 * math.sin(2 * math.pi * (.31 * t + self.phase)), b, c + .05 * beat)
+            return now if self.relax is None or t <= self.relax else mix(now, self.sample("idle", t), ease((t - self.relax) / 1.0))
+        now = self.sample("idle" if posture == "stand" else posture, t)
+        if posture == "guard" and self.person and self.manner != "mechanical":
             # On the balls of the feet: a small bounce, a step in and a step out, and now and then a feint.
             whole = 2 * math.pi
             beat = math.sin(whole * (1.7 * t + self.phase))
@@ -478,51 +651,49 @@ class Part:
                 side = 1 if chance < .77 else -1
                 x, now["bend"], now["tilt"] = x + side * .03 * fake, now["bend"] - side * 10 * fake, now["tilt"] - side * 5 * fake
             now["hips"] = (x + .012 * math.sin(whole * (.62 * t + self.phase)), y, z + .013 * beat)
-        if self.relax is not None and t > self.relax and self.base == "guard":
+        if self.relax is not None and t > self.relax and posture == "guard":
             now = mix(now, self.sample("idle", t), ease((t - self.relax) / 1.0))
         return now
 
-    def _before(self, t):
-        """What the body does until its first move."""
-        if not self.lying:
-            return self._ground(t)
-        now = self.sample(self.lying, MOVES[self.lying]["seconds"])
-        now.update(fwd=0, side=0, turn=0, step=0, aim=0, pitch=(now["pitch"] + 180) % 360 - 180)
-        return now
-
     def _alone(self, n, t):
-        """One move and what follows it, without what was before. `fwd` counts from where the move started."""
+        """One action and what follows it, seen from the place and the direction in which it started."""
         act = self.acts[n]
-        move, local = MOVES[act["move"]], t - act["start"]
-        now = self.sample(act["move"], self._going(n, local) if "gait" in move else local)
-        if self.person and self.base == "idle" and move.get("keys") and move["keys"][0][1] == GUARD and not move.get("face"):
+        move, local, posture = act["entry"], t - act["start"], self._ends(act)
+        if "gait" in move:
+            gone, phase, pace = self._walk(n, min(t, self._until(n)) - act["start"])
+            now = self.body.walk(move, act["move"], phase, pace, self.manner) if self.body else go(move, act["move"], phase, pace, self.manner)
+            now["fwd"] += gone * (-1 if move.get("backwards") else 1)
+        else:
+            now = self._play(move, local)
+        if self.person and act["from"] == "stand" and move.get("keys") and move["keys"][0][1] == GUARD and not move.get("face"):
             # Written for fighters. Somebody who jumps for joy starts and ends without raised fists.
             fists = 1 - ease(min(local, move["seconds"] - local) / .2)
             if fists:
-                now = mix(now, {**self._ground(t), **{k: now[k] for k in ("fwd", "side", "up", "turn", "step", "aim")}}, fists)
+                now = mix(now, {**self._ground(t, "stand"), **{k: now[k] for k in ("fwd", "side", "up", "turn", "step", "aim")}}, fists)
         if move.get("face"):
             now["fwd"] *= act["push"]
-        now["fwd"] += now["step"] * act["lunge"] + self._walked(n, t)
+        now["fwd"] += now["step"] * act["lunge"]
         if act["back"]:  # out from under a large body, once the blow has landed
             now["fwd"] -= act["back"] * ease((local - move["contact"] - .12) / .45)
         now["up"] += now["aim"] * act["rise"]
+        now["lean"] += now["step"] * act["bow"]
         if act["dip"]:
             now["hips"] = (*now["hips"][:2], max(-.7, now["hips"][2] - now["aim"] * act["dip"]))
         if act.get("missed") and move["contact"] < local < move["contact"] + .45:
             # Nothing stops this blow. It pulls the whole body on, and only then comes back.
-            for part, pair in self._swept(act["move"]).items():
+            for part, pair in self._swept(act).items():
                 if isinstance(pair, list):
                     now[part] = tuple(v + carried(0.0, pace, local - move["contact"], .45) for v, pace in zip(now[part], pair))
                 else:
                     now[part] += carried(0.0, pair, local - move["contact"], .45)
-        end = move["seconds"]
-        if local > end and not move.get("loop") and not move.get("stay") and "gait" not in move:
-            rest = self._ground(t)
+        end = self._until(n) - act["start"] if "gait" in move else move["seconds"]
+        if local > end and not move.get("loop") and not move.get("stay") and ("gait" not in move or act.get("seconds")):
+            rest = self._ground(t, posture)
             # Nobody stays within reach after a blow: some of the way in is taken back.
-            out = .55 * now["step"] * act["lunge"] if act["lunge"] > 0 and self.person else 0
-            rest.update(fwd=now["fwd"] + rest["fwd"] - out * ease((local - end) / .8), side=now["side"] + rest["side"], turn=now["turn"] + rest["turn"], pitch=360 * round(now["pitch"] / 360))
+            out = .55 * now["step"] * act["lunge"] if act["lunge"] > 0 and self.person and move.get("contact") and not move.get("touch") else 0
+            rest.update(fwd=now["fwd"] + rest["fwd"] - out * ease((local - end) / .8), side=now["side"] + rest["side"], **{k: now[k] - _round_turn(now[k]) + rest[k] for k in _TURNS[1:] if k in now}, turn=now["turn"] + rest["turn"])
             now = mix(now, rest, ease((local - end) / .45))
-        elif move.get("stay") and move.get("face") and self.person:
+        elif move.get("stay") and move.get("face") and self.person and posture == "lie_back":
             # On the ground, but not switched off: the chest heaves, and the head tries to come up.
             tried = ease((local - end - .15) / .7) * (.55 + .45 * math.sin(2.3 * (local - end)))
             now["lean"] += 13 * tried
@@ -531,69 +702,80 @@ class Part:
             now["lf"] = (now["lf"][0], now["lf"][1] - .10 * tried, now["lf"][2] + .05 * tried)
         return now
 
-    def _swept(self, name):
+    def _swept(self, act):
         """The speed of every part at the moment a blow would land."""
-        if name not in self._joins:
-            contact, step = MOVES[name]["contact"], 1 / 240
-            a, b = self.sample(name, contact - step), self.sample(name, contact)
+        entry = act["entry"]
+        key = "swept", id(entry)
+        if key not in self._joins:
+            contact, step = entry["contact"], 1 / 240
+            a, b = self._play(entry, contact - step), self._play(entry, contact)
             slow = lambda x, y, most: max(-most, min(most, (y - x) / step))
-            self._joins[name] = {part: [slow(x, y, 4.0) for x, y in zip(a[part], b[part])] if isinstance(b[part], tuple) else slow(a[part], b[part], 4.0 if part in ("up", "side") else 260.0)
-                                 for part in b if part not in _NOT_JOINED}
-        return self._joins[name]
+            self._joins[key] = {part: [slow(x, y, 4.0) for x, y in zip(a[part], b[part])] if isinstance(b[part], tuple) else slow(a[part], b[part], 4.0 if part in ("up", "side") else 260.0)
+                                for part in b if part not in _NOT_JOINED}
+        return self._joins[key]
+
+    def _heading(self, n):
+        """The direction in which the body faces once action n has begun, without the turns that belong to the action itself."""
+        for act in reversed(self.acts[:n + 1]):
+            if act["face"] is not None:
+                return act["face"]
+        return 0.0
 
     def _join(self, n):
-        """Difference in place and speed between the end of what was before and the start of move n."""
-        key = (n, *((a["start"], a["lunge"], a["rise"], a["back"], a["push"]) for a in self.acts[:n + 1]), self.relax)
+        """Where the body was at the start of action n, and what else was different, with its speed."""
+        key = (n, *((a["start"], a["lunge"], a["rise"], a["bow"], a["back"], a["push"], a["face"], a["metres"]) for a in self.acts[:n + 1]), self.relax, self.start_fwd)
         if key not in self._joins:
-            start, step = self.acts[n]["start"], 1 / 240
+            start, step, heading = self.acts[n]["start"], 1 / 240, self._heading(n)
             before, earlier, first, second = self.at(start, n), self.at(start - step, n), self._alone(n, start), self._alone(n, start + step)
             join = {}
             for part, value in first.items():
                 if part in _NOT_JOINED:
                     continue
                 many = isinstance(value, tuple)
-                fastest = _FASTEST[many or part in ("up", "side")]
+                fastest = _FASTEST[many or part in ("up", "shrug")]
                 rows = zip(*(x[part] if many else (x[part],) for x in (before, earlier, first, second)))
                 pairs = []
                 for a, b, c, d in rows:
-                    gap = a - c
-                    if part in ("turn", "pitch"):  # a full turn is no difference
-                        gap = (gap + 180) % 360 - 180
+                    gap = a - c - (heading if part == "turn" else 0)
+                    if part in _TURNS:  # a full turn is no difference
+                        gap = _round_turn(gap)
                     pairs.append((gap, max(-fastest, min(fastest, ((a - b) - (d - c)) / step))))
                 join[part] = pairs if many else pairs[0]
-            self._joins[key] = before["fwd"], join
+            self._joins[key] = before["fwd"], before["side"], first["fwd"], first["side"], join
         return self._joins[key]
 
     def at(self, t, count=None):
-        """The pose at body time t. `fwd` is the distance from the character's place."""
+        """The pose at body time t. `fwd` and `side` are the way from the character's place, `turn` is the turn from its first direction."""
         n = next((i for i in reversed(range(len(self.acts) if count is None else count)) if self.acts[i]["start"] <= t), None)
         if n is None:
-            now = self._before(t)
+            now = self._ground(t)
             now["fwd"] += self.start_fwd
             return now
         act = self.acts[n]
-        move, local, now = MOVES[act["move"]], t - act["start"], self._alone(n, t)
-        if act["start"] <= 0 and not self.lying:
-            now["fwd"] += self.start_fwd
-            return now
-        where, join = self._join(n)
-        now["fwd"] += where
+        move, local, now, heading = act["entry"], t - act["start"], self._alone(n, t), self._heading(n)
+        first = act["start"] <= 0 and (act["from"] in ("stand", "guard") and not move.get("library") or act.get("moving"))  # nothing was before
+        ahead, aside, gone, off, join = (self.start_fwd, 0.0, 0.0, 0.0, {}) if first else self._join(n)
+        way, gone, off = math.radians(heading), now["fwd"] - gone, now["side"] - off
+        now["fwd"] = ahead + gone * math.cos(way) - off * self.wide * math.sin(way)
+        now["side"] = aside + (gone * math.sin(way) / self.wide + off * math.cos(way))
+        now["turn"] += heading
         # A blow is ready long before it lands. A hit throws the body at once.
-        long = min(.30, move["contact"] * .75) if "contact" in move else .10 if move.get("face") else .32
-        before = MOVES[self.acts[n - 1]["move"]] if n else {"stay": bool(self.lying)}
-        if before.get("stay") and "contact" not in move:
+        long = min(.30, move["contact"] * .75) if "contact" in move else .10 if move.get("face") else move.get("begin", .32)
+        if (self.acts[n - 1]["entry"].get("stay") if n else act["from"] not in ("stand", "guard")) and "contact" not in move and not move.get("library"):
             long = .6  # getting up from the ground takes a while
-        if local < long:
-            for part, pair in join.items():
+        turning = max(long, min(.75, abs(join["turn"][0]) / 260)) if join else long
+        for part, pair in join.items():
+            time = turning if part == "turn" else long
+            if local < time:
                 if isinstance(pair, list):
-                    now[part] = tuple(v + carried(gap, pace, local, long) for v, (gap, pace) in zip(now[part], pair))
+                    now[part] = tuple(v + carried(gap, pace, local, time) for v, (gap, pace) in zip(now[part], pair))
                 else:
-                    now[part] += carried(*pair, local, long)
+                    now[part] += carried(*pair, local, time)
         return now
 
     def tired(self, t):
         """0 to 1: how hard somebody breathes after blows and falls."""
-        return max((1 - ease((t - a["start"]) / 5) for a in self.acts if a["start"] <= t and ("contact" in MOVES[a["move"]] or MOVES[a["move"]].get("face") or a["move"] in ("run", "jump"))), default=0.0)
+        return max((1 - ease((t - a["start"]) / 5) for a in self.acts if a["start"] <= t and ("contact" in a["entry"] and not a["entry"].get("touch") or a["entry"].get("face") or a["move"] in ("run", "jump") or a["entry"].get("hard"))), default=0.0)
 
     def alive(self, now, t):
         """Adds breath and small shifts of weight. Nobody who lives is ever quite still. Around a blow there is none."""
@@ -605,41 +787,63 @@ class Part:
         sway = math.sin(whole * .11 * t + own * 1.7) + .5 * math.sin(whole * .19 * t + own * 2.3)
         glance = math.sin(whole * .083 * t + own * 3.1) * math.sin(whole * .21 * t + own)
         x, y, z = now["hips"]
-        stands = 1 if abs(now["pitch"]) < 30 else 0
+        stands = 1 if tipped(now) < 30 else 0
         now["hips"] = (x + .009 * sway * stands * still, y, z + .0025 * breath * still)
         for part, amount in (("lean", .75 * breath), ("nod", -.55 * breath + .8 * glance), ("hip_roll", 1.0 * sway * stands), ("look", 2.4 * glance), ("tilt", 1.0 * glance - .5 * sway)):
             now[part] += amount * still
         if self.person:
+            now["shrug"] += .10 * breath * still
             for hand in ("lh", "rh"):
                 x, y, z = now[hand]
                 now[hand] = (x + .004 * breath * still, y + .003 * sway * still, z + .010 * breath * still)
         return now
 
+    def act_at(self, t):
+        """The last action that has begun, or None."""
+        return next((a for a in reversed(self.acts) if a["start"] <= t), None)
+
     def doing(self, t):
-        act = next((a for a in reversed(self.acts) if a["start"] <= t), None)
-        return act if act and (t - act["start"] <= MOVES[act["move"]]["seconds"] or MOVES[act["move"]].get("stay") or MOVES[act["move"]].get("loop") or "gait" in MOVES[act["move"]]) else None
+        """The action that goes on at this moment, or None if the body only stays in its posture."""
+        act = self.act_at(t)
+        entry = act["entry"] if act else {}
+        return act if act and (t - act["start"] <= (act.get("seconds") or entry["seconds"]) or entry.get("stay") or entry.get("loop") or "gait" in entry and not act.get("seconds")) else None
+
+
+def go(entry, name, phase, pace, manner=None):
+    """A person who walks or runs: one moment of it."""
+    manner = entry.get("manner") or manner
+    if entry.get("backwards"):  # the same steps the other way round
+        phase = -phase
+    now = coloured(stride(entry.get("gait_of", name), phase, manner, pace), MANNERS[manner or "steady"], 1)
+    return entry["shape"](now, phase, pace) if entry.get("shape") else now
+
+
+def entry_of(action):
+    return look_up(action["move"], action.get("how"))
 
 
 def in_order(actions):
     """The same actions, but nobody falls before the blow has landed: a hurt that was planned for the start of an attack waits for its contact."""
     out = [dict(action) for action in actions]
     for blow in actions:
-        move = MOVES[blow["move"]]
-        if "contact" in move and blow.get("target"):
+        move = entry_of(blow)
+        if "contact" in move and not move.get("touch") and blow.get("target"):
             for hurt in out:
-                if hurt["who"] == blow["target"] and MOVES[hurt["move"]].get("face") and blow["start"] - .2 <= hurt["start"] < blow["start"] + move["contact"]:
+                if hurt["who"] == blow["target"] and entry_of(hurt).get("face") and blow["start"] - .2 <= hurt["start"] < blow["start"] + move["contact"]:
                     hurt["start"] = blow["start"] + move["contact"]
     return out
 
 
-def escapes(name, local, target):
-    """True if the film's own move has taken this part of the body out of the way of a blow by then."""
-    now = sample(name, min(local, MOVES[name]["seconds"]))
-    if abs(now["side"]) > .34 or now["fwd"] < -.45:
+def escapes(entry, local, target):
+    """True if an action has taken this part of the body out of the way of a blow by then."""
+    if "gait" in entry:
+        return False
+    now, first = (play(entry, min(t, entry["seconds"])) for t in (local, 0))
+    if abs(now["side"] - first["side"]) > .30 or now["fwd"] - first["fwd"] < -.45:
         return True
     if target == "knee":
         return now["up"] > .25
-    return now["up"] + now["hips"][2] < -.27 or abs((now["pitch"] + 180) % 360 - 180) > 50
+    return now["up"] + now["hips"][2] < -.27 or tipped(now) > 50
 
 
 def fight(shot, reactions):
@@ -652,35 +856,36 @@ def fight(shot, reactions):
     """
     take = shot.get("take") or {"frames": shot["frames"], "first": 0}
     length, late, parts, stops, blows, actions = take["frames"] / FPS, take["first"] / FPS, {}, [], [], in_order(shot["actions"])
+    begins = shot.get("begins", {})
     for action in actions:
         for name in filter(None, (action["who"], action.get("target"))):
-            parts.setdefault(name, Part("guard", 1, length))
-        parts[action["who"]].add(action["move"], action["start"])
+            parts.setdefault(name, Part(begins.get(name, "guard"), 1, length))
+        parts[action["who"]].add(action["move"], action["start"], action.get("how"))
 
     def film(moment):
         return moment + sum(seconds for start, seconds in stops if start < moment)
 
-    order = sorted((a["start"] + MOVES[a["move"]]["contact"], n, a) for n, a in enumerate(actions) if a["move"] in ATTACKS and a.get("target"))
+    order = sorted((a["start"] + entry_of(a)["contact"], n, a) for n, a in enumerate(actions) if "contact" in entry_of(a) and not entry_of(a).get("touch") and a.get("target"))
     for moment, _, action in order:
         if moment >= length or action["who"] == action["target"]:
             continue
-        defender = parts[action["target"]]
-        answer = defender.doing(moment)
-        answer = answer["move"] if answer else None
-        away = answer in ("dodge", "jump") or answer and MOVES[answer].get("own") and escapes(answer, moment - defender.doing(moment)["start"], MOVES[action["move"]]["target"])
-        blow = {"action": action, "moment": moment, "answer": answer, "hit": not away, "reaction": None,
+        move, defender = entry_of(action), parts[action["target"]]
+        doing = defender.doing(moment)
+        answer = doing["move"] if doing else None
+        away = answer in ("dodge", "jump") or doing and doing["entry"].get("library") and escapes(doing["entry"], moment - doing["start"], move["target"])
+        blow = {"action": action, "moment": moment, "answer": "block" if answer == "parry" else answer, "hit": not away, "reaction": None,
                 "time": math.ceil(round((moment + sum(seconds for _, seconds in stops)) * FPS, 4)) / FPS - late}
         blows.append(blow)
         if blow["hit"]:
-            stops.append((moment, MOVES[action["move"]]["stop"] / FPS))
-            planned = any(a["who"] == action["target"] and abs(a["start"] - moment) < .4 and MOVES[a["move"]].get("face") for a in actions)
-            if answer != "block" and not planned:
-                blow["reaction"] = reactions.get(action["move"]) or MOVES[action["move"]]["reaction"]
+            stops.append((moment, move["stop"] / FPS))
+            planned = any(a["who"] == action["target"] and abs(a["start"] - moment) < .4 and entry_of(a).get("face") for a in actions)
+            if blow["answer"] != "block" and not planned:
+                blow["reaction"] = move["reaction"] if move.get("library") else reactions.get(action["move"]) or move["reaction"]
                 defender.add(blow["reaction"], moment)
     falls = []
     for part in parts.values():
         for act, after in zip(part.acts, [*part.acts[1:], None]):
-            ground = act["start"] + MOVES[act["move"]].get("lands", math.inf)
+            ground = act["start"] + act["entry"].get("lands", math.inf)
             if ground < length and (not after or after["start"] > ground):
                 falls.append(film(ground) - late)
     return blows, sorted(falls)

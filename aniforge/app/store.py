@@ -42,7 +42,7 @@ _PARTS = {"portrait?": formats.valid_portrait, "sculpt?": lambda value: not form
           **{f"{name}?": _number for name in _MENU["sliders"]}, **{f"{name}?": _colour for name in _MENU["colours"]}}
 _SOURCE = {"type": _text, "plan?": lambda p: not formats.check_build(p), "parts?": _PARTS, "file?": _file, "name?": (_text,), "licence?": [[_text]], "missing_faces?": [_text]}
 _TAKE = {"id": _text, "file": _file, "mouth": _file, "seconds": _number, "check?": ({},)}
-_ACTION = {"who": is_id, "move": _text, "start": _number, "target?": (is_id,)}
+_ACTION = {"who": is_id, "move": _text, "start": _number, "target?": (is_id,), "how?": lambda how: isinstance(how, dict) and not motion.check_how("", how)}
 _CAST = {"key": _text, "speaker": _text, "pitch": lambda n: _number(n) and -.25 <= n <= .25,
          "pace": lambda n: _number(n) and .75 <= n <= 1.25, "language?": _text, "model?": _text}
 PROJECT = {
@@ -65,8 +65,8 @@ PROJECT = {
                    for i, m in marks.items()),
                "cinematic?": lambda value: type(value) is bool, "look?": _text, "expressions?": {},
                "exchange?": ({"giver": is_id, "receiver": is_id},), "focus_on?": (_text,), "story_time?": _number,
-               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), **dict.fromkeys(("holds?", "rests?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
-    "moves?": lambda moves: not motion.check_moves(moves), "things?": lambda things: not world.check_things(things),
+               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
+    "things?": lambda things: not world.check_things(things),
 }
 
 
@@ -290,7 +290,7 @@ class Store:
         design = [[continuity.actor_for_shot(project, shot, {"id": i, "source": cast.get(i, {}).get("source")})
                    for i in formats.visible_ids(shot, project["characters"])] for shot in shots]
         style = project.get("style", formats.DEFAULT_STYLE) if any("look" not in s for s in shots) else formats.DEFAULT_STYLE
-        made = [made_for(project, shot.get("actions", []), shot) for shot in shots]
+        made = [made_for(project, shot) for shot in shots]
         if any(shot.get("goes_on") is not None for shot in project["shots"]):  # one action over several shots
             played = takes([formats.full_shot(shot) for shot in project["shots"]])
             made.append([played[shot["id"]] for shot in shots])

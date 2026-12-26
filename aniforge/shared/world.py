@@ -11,9 +11,11 @@ OWN = re.compile(r"own_[a-z0-9_]{1,27}")
 SHAPES = ("ellipsoid", "box", "sweep", "mesh")
 FINISHES = ("cel", "facet", "metal", "light")
 HOLDS = {
-    "fist": "in one closed hand, like a sword, a torch, an umbrella or a mug",
+    "weapon": "a long weapon or tool that is swung with one or both hands, like a sword, a staff, an axe, a spear, a cricket bat or a broom",
+    "fist": "in one closed hand and carried upright, like a torch, an umbrella, a mug or a flag",
+    "hang": "hangs from one hand beside the leg by its handle, like a suitcase, a bag, a bucket or a lantern",
     "palm": "on the open hand or between both hands, like a letter, a ball, a book or a bread",
-    "body": "hangs in front of the belly on a strap or on both arms, and the hands play or carry it, like a guitar, a drum or a basket",
+    "body": "hangs in front of the belly on a strap, and both hands play or carry it, like a guitar, a drum or a big box",
     "ground": "stands or lies on the ground right in front of the person, like a stove, a low table or a football",
 }
 MAX_FORMS, MAX_COPIES, FARTHEST = 40, 24, 300  # centimetres

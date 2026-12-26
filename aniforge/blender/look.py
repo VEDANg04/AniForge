@@ -15,7 +15,7 @@ FOG = (.105, .140, .235, 1)
 CEL = {"line": 1, "ink": INK, "lit": .30, "shade": 1, "colour": 1, "gain": (1, 1, 1), "lift": (0, 0, 0), "bloom": 0, "dots": False}
 STYLES = {
     "cel": {},
-    "pastel": {"line": .7, "ink": (.16, .07, .14, 1), "lit": .20, "shade": .45, "colour": 1.55, "gain": (.66, .62, .62), "lift": (.38, .37, .40), "bloom": .08},
+    "pastel": {"line": .7, "ink": (.16, .07, .14, 1), "lit": .20, "shade": .45, "colour": 1.35, "gain": (.86, .82, .82), "lift": (.13, .125, .15), "bloom": .08},
     "retro": {"line": 1.3, "lit": .42, "colour": .62, "gain": (1.22, 1.06, .84), "lift": (-.05, -.06, -.02)},
     "manga": {"line": 2.2, "ink": (0, 0, 0, 1), "colour": 0, "gain": (1.45, 1.45, 1.45), "lift": (-.06, -.06, -.06), "dots": True},
     "vivid": {"line": 1.9, "ink": (0, 0, 0, 1), "lit": .34, "colour": 1.4, "gain": (1.32, 1.32, 1.32), "lift": (-.07, -.07, -.07)},

@@ -10,7 +10,9 @@ from aniforge.shared.formats import CATALOGUE
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "aniforge" / "blender"))
 from footing import apart, drag, plant  # noqa: E402
-from moves import ATTACKS, BODIES, MANNERS, MOVES, REST, Part, freeze, sample, speak, speed  # noqa: E402
+import acting  # noqa: E402, F401
+import motion  # noqa: E402
+from moves import ATTACKS, BODIES, LIBRARY, MANNERS, MOVES, POSTURES, REST, Part, freeze, go, look_up, play, sample, speak, speed  # noqa: E402
 
 
 def test_every_move_and_direction_of_the_catalogue_exists():
@@ -39,8 +41,9 @@ def test_feet_do_not_slide(name, manner):
 
 
 def test_every_temperament_stands_differently_but_strikes_the_same():
-    looks = [tuple(sample("idle", t, manner)["lh"] for t in (0, 1)) for manner in MANNERS]
-    assert len(set(looks)) == len(MANNERS)
+    from aniforge.shared.design import CHOICES
+    looks = [tuple(sample("idle", t, manner)["lh"] for t in (0, 1)) for manner in CHOICES["manner"]]
+    assert len(set(looks)) == len(CHOICES["manner"])  # sad and scared are moods of one action, nobody is like that all the time
     for manner in MANNERS:
         for name in MOVES:
             for step in range(40):
@@ -175,12 +178,16 @@ def test_two_people_never_stand_in_the_same_place():
     times = [min(n, 20) / 24 + max(0, n - 24) / 24 for n in range(41)]  # time stands still for 4 frames
     far = lambda: [1.7 - a["fwd"] - b["fwd"] for a, b in zip(one, two)]
     assert min(far()) < .3
-    apart(one, two, times, far(), .54)
+
+    def give_way(blows=()):
+        for a, b, much in zip(one, two, apart(one, two, times, far(), .54, blows)):
+            a["fwd"], b["fwd"] = a["fwd"] - much / 2, b["fwd"] - much / 2
+    give_way()
     assert min(far()) > .53 and one[0]["fwd"] == pytest.approx(0, abs=.001)
     ways = [b["fwd"] - a["fwd"] for a, b in zip(one, one[1:])]
     assert max(abs(b - a) for a, b in zip(ways, ways[1:])) < .03
     one, two = ([pose_of(fwd=.75) for _ in times] for _ in range(2))
-    apart(one, two, times, far(), .54, blows=[times[20]])
+    give_way([times[20]])
     assert [p["fwd"] for p in one[20:25]] == [.75] * 5 and one[5]["fwd"] < .6  # a hit stays as it is, also while it freezes
 
 
@@ -189,12 +196,48 @@ def pose_of(**changes):
 
 
 def test_who_lies_stays_down_until_a_move_brings_them_up():
-    part = Part("idle", .9, 4.0)
-    part.lying = "thrown_back"
-    part.add("wave", 1.5)
+    part = Part("lie_back", .9, 6.0)
+    part.add("laugh", .5, {})
+    part.add("rise", 3.0, {"seconds": 2.75})
     part.settle()
-    down = MOVES["thrown_back"]["keys"][-1][1]
-    assert part.at(0)["pitch"] == part.at(1.4)["pitch"] == down["pitch"] and part.at(0)["fwd"] == 0
-    assert part.at(1.8)["pitch"] > down["pitch"] and part.at(2.4)["pitch"] == pytest.approx(0, abs=1e-6)
-    pitches = [part.at(1.4 + n / 48)["pitch"] for n in range(48)]
+    down = POSTURES["lie_back"]["pitch"]
+    assert part.at(0)["pitch"] == part.at(2.9)["pitch"] == down and part.at(0)["fwd"] == 0  # laughs where the body lies
+    assert part.at(3.6)["pitch"] > down and part.at(5.9)["pitch"] == pytest.approx(0, abs=1e-6)
+    pitches = [part.at(3 + n / 48)["pitch"] for n in range(140)]
     assert max(abs(b - a) for a, b in zip(pitches, pitches[1:])) < 8  # getting up is no jump
+
+
+def test_the_next_action_starts_where_the_body_is_and_goes_where_it_looks():
+    part = Part("stand", .9, 8.0)
+    part.add("walk", 0, {"metres": 2, "seconds": 2}, metres=2.0, seconds=2.0)
+    part.add("turn", 2.2, {}, face=180.0)
+    part.add("walk", 3.2, {"metres": 1, "seconds": 1.4}, metres=1.0, seconds=1.4)
+    part.settle()
+    assert part.at(2.1)["fwd"] == pytest.approx(2, abs=.02) and part.at(5.5)["fwd"] == pytest.approx(1, abs=.03)  # there and half of the way back
+    assert part.at(3.1)["turn"] == pytest.approx(180, abs=2)
+    ways = [part.at(n / 48)["fwd"] for n in range(300)]
+    assert max(abs(b - a) for a, b in zip(ways, ways[1:])) < .06
+
+
+def test_every_word_has_a_movement_with_the_same_timing():
+    """The app plans with the seconds of motion.py, the renderer plays the poses of acting.py."""
+    assert set(motion.ACTIONS) <= {*LIBRARY, *MOVES} and set(LIBRARY) <= set(motion.ACTIONS)
+    assert set(motion.POSTURES) <= set(POSTURES) and set(motion.NEAREST.values()) <= set(motion.ANIMAL) <= set(motion.ACTIONS)
+    for name, word in motion.ACTIONS.items():
+        for how in ({}, {"manner": "slow"}, {"manner": "hard"}, {"seconds": 2.0}):
+            entry = look_up(name, how, "stand", "two" if word.get("armed") else None)
+            assert set(play(entry, .3)) == set(REST) if "gait" not in entry else True
+            if "contact" in word:
+                assert entry["contact"] == pytest.approx(word["contact"] * (1 if entry.get("exact") and how.get("seconds") else motion.pace(name, how)), abs=.011), name
+            if name not in motion.SPEED and not word.get("stays") and name not in ("rise", "crawl", "turn"):
+                assert entry["seconds"] == pytest.approx(motion.seconds(name, how), abs=.02) or how.get("seconds") and word["kind"] in ("attack", "defence", "reaction"), (name, how)
+            hurt = entry.get("reaction") or CATALOGUE["moves"].get(name, {}).get("reaction")  # the catalogue knows what the simple blows do
+            assert motion.reaction(name, how) == (hurt if word["kind"] == "attack" else None), (name, how)
+        after = look_up(name, {}, "stand").get("ends")
+        assert name in MOVES and name not in LIBRARY or {"guard": "guard", "stand": "stand"}.get(motion.ends(name, "stand"), motion.ends(name, "stand")) == after, name
+
+
+def test_a_hand_that_the_director_places_stays_there_while_somebody_runs():
+    entry = look_up("run", {"right_hand": "forward"})
+    hands = [go(entry, "run", n / 20, 1)["rh"] for n in range(20)]
+    assert len(set(hands)) == 1 and hands[0][1] > .9

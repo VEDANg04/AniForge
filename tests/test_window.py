@@ -586,7 +586,7 @@ def test_silent_script_keeps_manual_look_and_resets_on_new_project(qt, window, m
     page = window.pages["Idea"]
     window.show_page("Idea")
     film = window.store.project
-    def write(api, idea, seconds, languages, silent, roles, invent):
+    def write(api, idea, seconds, languages, silent, roles, direct):
         assert roles[0]['id'] == film['characters'][0]['id']
         assert silent and "Required visual style: pastel" in idea
         return {**film, "style": "manga", "lines": [], "shots": [{**film["shots"][0], "line": None}]}

@@ -330,7 +330,7 @@ class IdeaPage(Page):
 
         def write(tell):
             try:
-                script = director.write_script(self.app.sarvam(), brief, seconds, languages, invent=choreographer.invent, **options)
+                script = director.write_script(self.app.sarvam(), brief, seconds, languages, direct=choreographer.direct, **options)
             except director.PlanError as error:
                 if "shots" not in (error.plan or {}):  # it failed before there was a film to correct
                     raise RuntimeError("Sarvam 105B could not turn this idea into a script. Try again, or describe it differently.") from None
@@ -374,8 +374,9 @@ class IdeaPage(Page):
             if error and not isinstance(error, director.PlanError):
                 return self.app.fail(f"Script saved. Finish the designs on Characters. {error}")
             chosen = f" Base look: {CATALOGUE['styles'][script['style']]['label']}." if script.get("style") else ""
-            if script.get("moves"):
-                chosen += f" {len(script['moves'])} moves" + (f" and {len(script['things'])} objects" if script.get("things") else "") + " were written for this film."
+            directed = sum(len(shot["actions"]) for shot in script["shots"] if "begins" in shot)
+            if directed:
+                chosen += f" {len(script['shots'])} shots with {directed} actions" + (f" and {len(script['things'])} objects" if script.get("things") else "") + "."
             if script.get("notes"):
                 chosen += " " + " ".join(script["notes"])
             if script.get("proposals"):

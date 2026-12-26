@@ -10,15 +10,18 @@ from mathutils import Matrix, Vector
 
 from look import flat, glow, linear, mesh_object, move_points, STYLE, no_notes, render_path, set_impact, use_style
 from footing import apart, drag, plant
-from holding import Holder, Thing
-from moves import ATTACKS, MANNERS, MOVES, Part, fight, freeze, in_order
+from holding import Holder, Thing, has_hands
+import acting
+from framing import Framing
+import motion
+from motion import ACTIONS
+from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, fight, freeze, in_order, tipped
 from people import Person
-from written import in_flight, lowness
 from stage import box, FPS, Effects, camera_plan, courtyard, location, look_from, shake
 
 GAP = 1.7  # metres between the two characters
 # How far in front of the bone the surface is: of what gets hit, and of the fist or foot that hits it.
-DEPTH = {"head": .09, "chest": .12, "knee": .05, "guard": .02}
+DEPTH = {"head": .09, "chest": .12, "knee": .05, "ankle": .05, "guard": .02}
 TIP = {"lh": .07, "rh": .07, "rf": .06, "lf": .06}
 LINE_WIDTH = .0019  # of the picture's width
 UP = Vector((0, 0, 1))
@@ -37,15 +40,47 @@ def smooth(track, seconds):
 class Actor:
     """One character during one shot."""
 
-    def __init__(self, person, side, base, length, phase=0.0):
+    def __init__(self, person, side, base, length, phase=0.0, thing=None):
         self.person, self.size = person, getattr(person, "face_size", person.scale)  # cameras measure with the face
         self.room = getattr(person, "room", 0)  # how much more space than a person it needs
         reach = max(0, getattr(person, "front", 0) - .15)  # a long body stands farther back, so the faces are as far apart as ever
         self.place, self.ahead, self.facing = Vector((side * (GAP / 2 + reach), 0, 0)), Vector((-side, 0, 0)), -90 * side
-        self.part = Part(base, person.leg * person.scale, length, person.moves, person.manner, phase)
+        self.holder = Holder(self, thing)
+        self.part = Part(base, person.leg * person.scale, length, person.moves, person.manner, phase, person.scale, self.holder.busy())
+        if not self.part.person:
+            self.part.wide = 1.0
         self.poses, self.first = [], 0  # a pose for each frame, once `follow` has run, and the frame at which the shot starts
         self.aims = []  # (from, to, limb, height) in body time
-        self.holder = Holder(self)
+        self.gaze = []  # (from this moment on, at what)
+
+    def ground(self, pose):
+        """The place on the ground below the body, in the world."""
+        return self.place + self.ahead * pose["fwd"] + UP.cross(self.ahead) * (pose["side"] * self.part.wide)
+
+    def posture_now(self):
+        """The posture after everything that is planned by now."""
+        return self.part._ends(self.part.acts[-1]) if self.part.acts else self.part.posture
+
+    def room_in_front(self):
+        """Metres that a knee or the crossed legs need in front of somebody who is down there."""
+        return {"kneel": .30, "knees": .22, "sit": .30, "crouch": .16}.get(self.posture_now(), 0) * self.size if self.part.person else 0.0
+
+    def where(self, body):
+        """(place, direction in degrees) at a moment of body time, as far as the shot is planned by now."""
+        pose = self.part.at(body)
+        return self.ground(pose), self.facing + self.part._heading(len(self.part.acts) - 1)
+
+    def toward(self, direction, body):
+        """What `face` has to be so that the body turns there the short way. direction: a vector in the world."""
+        now = self.part._heading(len(self.part.acts) - 1)
+        wanted = math.degrees(math.atan2(direction.x, -direction.y)) - self.facing
+        return now + (wanted - now + 180) % 360 - 180
+
+    def heading(self, body):
+        """The direction in which it goes and strikes at this moment."""
+        acts = [n for n, act in enumerate(self.part.acts) if act["start"] <= body]
+        angle = math.radians(self.facing + (self.part._heading(acts[-1]) if acts else 0))
+        return Vector((math.sin(angle), -math.cos(angle), 0))
 
     def tip(self, limb, with_thing=False):
         """The place that strikes, in the world: hand, foot, teeth, or most of the way to the end of what is in the hand."""
@@ -77,9 +112,11 @@ class Actor:
         if name == "head":
             return self.person.head_point(), deep
         if name == "guard":
+            if self.holder.thing and self.holder.weapon():  # steel stops steel
+                return self.holder.carried() @ (self.holder.thing.end * .55), .01
             hands = [self.person.point(hand) for hand in ("leftHand", "rightHand")]
             return max(hands, key=lambda hand: hand.dot(self.ahead)), deep
-        return self.person.point({"chest": "chest", "knee": "leftLowerLeg"}[name]), deep
+        return self.person.point({"chest": "chest", "knee": "leftLowerLeg", "ankle": "leftFoot"}[name]), deep
 
     def act(self, times, blows):
         """Works out the pose of every frame, with what follows late. times: the body time of every frame. blows: the moments at which something touches."""
@@ -90,35 +127,76 @@ class Actor:
     # How thick the body is around its joints: what touches the ground when somebody lies, sits or rolls.
     ROUND = {"head": .10, "chest": .115, "spine": .10, "hips": .105, "LowerLeg": .055, "LowerArm": .045, "UpperArm": .06, "Hand": .035}
 
-    def _rest(self, times):
-        """In the film's own moves nobody sinks into the ground, and whoever sits or lies really touches it."""
+    def _heights(self, pose, turns, places, over):
+        """How high the lowest part of the body and the lower foot are above the ground, with flesh, shoes and head."""
         person = self.person
+        if not self.part.person or "leftFoot" not in places:
+            low = min((place.z for name, place in places.items() if not name.startswith("tail")), default=.03) - .03
+            return low, low
+        parts, feet = [places[name].z - next(r for part, r in self.ROUND.items() if name.endswith(part)) for name in places if name.endswith(tuple(self.ROUND))], []
+        for foot, toes in (("leftFoot", "lt"), ("rightFoot", "rt")):
+            tiptoe = person.tiptoe(pose[toes]) if hasattr(person, "tiptoe") and over < .2 and 0 < pose[toes] < 86 else 0
+            feet.append(places[foot].z - (person.ankle * (1 - over) + .05 * over) - tiptoe)
+        if hasattr(person, "head_centre"):
+            big = getattr(person, "big", 1.0)
+            parts.append((places["head"] + turns["head"] @ ((Vector(person.head_centre) - person.rest["head"]) * big)).z - .125 * big)
+        return min(parts), min(feet)
+
+    def _rest(self, times):
+        """Nobody sinks into the ground, and whoever sits, lies or rolls really touches it."""
+        person, moves = self.person, []  # moves: (the whole body, the hips, in the air) for every frame, in leg lengths
         for body, pose in zip(times, self.poses):
-            act = next((a for a in reversed(self.part.acts) if a["start"] <= body), None)
-            tilt = abs((pose["pitch"] + 180) % 360 - 180)
-            if act is None and self.part.lying:
-                act = {"move": self.part.lying, "start": body - MOVES[self.part.lying]["seconds"]}
-            if act and MOVES[act["move"]].get("own"):
-                move, local = MOVES[act["move"]], body - act["start"]
-                ended = 1 - min(1, max(0, (local - move["seconds"]) / .45)) if not move.get("stay") else 1
-                low, tipped = lowness(move, local) * ended, max(0, min(1, (tilt - 14) / 26))
+            act = self.part.act_at(body)
+            entry, local = (act["entry"], body - act["start"]) if act else ({}, 0.0)
+            low = acting.lowness(self.part, act, local)
+            if not low and not (entry.get("library") and entry.get("ground")):
+                moves.append((0.0, 0.0, False))
+                continue
+            over, flies = max(0, min(1, (tipped(pose) - 14) / 26)), acting.flies(entry, local)
+            person.clock = body
+            flesh, foot = self._heights(pose, *person.solve(pose), over)
+            ground = entry.get("ground")
+            lowest = min(flesh, foot)
+            much = 1 if lowest < 0 else 0 if flies or ground == "above" else 1 if ground == "touch" else max(low, over)
+            # Whoever is tipped over moves as a whole. Whoever sits or kneels upright has the feet on the ground already, and only the hips move.
+            hips = (flesh if flesh < 0 else flesh * low) * (1 - over) * (0 if flies or ground == "above" else 1) if foot > -.02 else 0.0
+            whole = min(flesh - hips, foot) * much * (over if ground != "touch" and foot >= -.01 else 1)
+            moves.append((whole / person.leg, hips / person.leg, flies))
+        if not self.part.person and hasattr(person, "mark"):  # an animal that lies there keeps its nose out of the ground
+            for body, pose in zip(times, self.poses):
                 person.clock = body
-                _, places = person.solve(pose)
-                if self.part.person:
-                    thick = {**self.ROUND, "Foot": .05} if tipped else self.ROUND
-                    lowest = min((places[name].z - next(r for part, r in thick.items() if name.endswith(part)) for name in places if name.endswith(tuple(thick))), default=0)
-                else:
-                    lowest = min((place.z for name, place in places.items() if not name.startswith("tail")), default=.03) - .03
-                if in_flight(move, local):
-                    much = 1 if lowest < 0 else 0
-                else:
-                    much = 1 if lowest < 0 else max(low, tipped)
-                down = lowest / person.leg * much
-                if tipped > low or lowest < 0:
-                    pose["up"] -= down
-                else:
-                    pose["hips"] = (*pose["hips"][:2], pose["hips"][2] - down)
-            pose["pitch"] = (pose["pitch"] + 180) % 360 - 180
+                for _ in range(6):
+                    turns, places = person.solve(pose)
+                    if min(places[getattr(person, "head", "head")].z - .05, person._mouth_point(turns, places).z - .02) > 0:
+                        break
+                    pose["crane"], pose["nod"] = pose["crane"] + 7, pose["nod"] - 4
+        if any(any(move[:2]) for move in moves):
+            for first in range(len(moves)):  # a jump starts and ends where the body really is
+                if moves[first][2] and (first == 0 or not moves[first - 1][2]):
+                    last = next((n for n in range(first, len(moves)) if not moves[n][2]), len(moves) - 1)
+                    a, b = moves[max(0, first - 1)], moves[last]
+                    for n in range(first, last):
+                        f = (n - first + 1) / (last - first + 1)
+                        moves[n] = (min(moves[n][0], a[0] + (b[0] - a[0]) * f), a[1] + (b[1] - a[1]) * f, True)
+            even = smooth(np.array([move[:2] for move in moves]), .035)
+            for body, pose, (whole, hips), (_, _, flies) in zip(times, self.poses, even, moves):
+                pose["up"] -= float(whole)
+                pose["hips"] = (*pose["hips"][:2], pose["hips"][2] - float(hips))
+                person.clock = body
+                for _ in range(7 if self.part.person else 3):  # a bent knee comes up less than the hips, so a little is left
+                    over, (turns, places) = max(0, min(1, (tipped(pose) - 14) / 26)), person.solve(pose)
+                    under = min(0.0, self._heights(pose, turns, places, over)[0]) / person.leg
+                    if under > -.012 or flies:
+                        break
+                    for knee, leg in (("lk", "leftLowerLeg"), ("rk", "rightLowerLeg")):  # and a knee that swings round does it above the ground
+                        if knee in pose and leg in places and over < .5 and places[leg].z < self.ROUND["LowerLeg"] - .012:
+                            pose[knee] = (*pose[knee][:2], pose[knee][2] + .5)
+                    pose["up"] -= under * over
+                    pose["hips"] = (*pose["hips"][:2], pose["hips"][2] - (1.5 if self.part.person else 1) * under * (1 - over))
+        for pose in self.poses:
+            for part in ("pitch", "tip"):
+                if part in pose:
+                    pose[part] = (pose[part] + 180) % 360 - 180
 
     def follow(self, times):
         """Puts the feet on the ground, and finds the smooth paths that the camera follows."""
@@ -126,16 +204,49 @@ class Actor:
         leg = person.leg * person.scale
         if person.feet:
             plant(self.poses, times, leg, person.scale if self.part.person else 1.0, person.feet)
-        high = []
+        high, self.points = [], []  # points: for every frame the outline of the face, of the upper body and of the whole body
         for body, pose in zip(times, self.poses):
             self.stand(body, pose)
             high.append([self.person.point("chest").z])
+            self.points.append(self.outline(body))
             heads.append(self.person.head_point())
-            roots.append(self.person.world.translation.copy())
+            roots.append(self.ground(pose))
         self.high = smooth(np.array(high), .35)[:, 0]
         # How far the body is from standing upright, and how high a leg is lifted. Cameras keep a decent distance from both.
-        self.tilted = np.array([[max(0.0, min(1.0, (abs(pose["pitch"]) - 15) / 30)), max(0.0, min(1.0, (max(pose["lf"][2], pose["rf"][2]) - .45) / .25))] for pose in self.poses])
+        self.tilted = np.array([[max(0.0, min(1.0, (tipped(pose) - 15) / 30)), max(0.0, min(1.0, (max(pose["lf"][2], pose["rf"][2]) - .45) / .25))] for pose in self.poses])
         self.tracks = {"still": smooth(np.array(heads), 1.6), "head": smooth(np.array(heads), .35), "root": smooth(np.array(roots), .22)}
+
+    def outline(self, body):
+        """Points around the face, around the upper body and around everything, with what is in the hands. The camera keeps them in the picture."""
+        person, size = self.person, self.size
+        head, big = person.head_point(), getattr(person, "big", 1.0) * size
+        face = [head + UP * .15 * big, head - UP * .17 * big, head + Vector((.13, 0, 0)) * big, head - Vector((.13, 0, 0)) * big]
+        if self.part.person and "hips" in person.rest:  # a body from the workshop has bones of its own
+            chest, down = person.point("chest"), tipped(person.pose) > 50
+            half, arms = [*face, chest, person.point("spine" if down else "hips")], []
+            for side in ("left", "right"):
+                hand, elbow = person.point(f"{side}Hand"), person.point(f"{side}LowerArm")
+                tip = hand + (hand - elbow).normalized() * .16 * size
+                arms += [elbow, tip]
+                # An arm that only lies there needs no room in a close picture.
+                half += [chest, chest] if down and (tip - chest).length > .42 * size else [elbow, tip]
+            whole = [*half, *arms, person.point("hips"), *(person.point(f"{side}{part}") for side in ("left", "right") for part in ("LowerLeg", "Foot"))]
+            whole += [person.point(f"{side}Foot") + Vector((0, 0, -.09 * size)) for side in ("left", "right")]
+            whole += [person.point(f"{side}Foot", (0, -.15, -.04)) for side in ("left", "right")]
+        else:
+            whole = [*face, *(person.world @ place for name, place in person.places.items())]
+            tail = getattr(getattr(person, "frame", None), "tail", None) or []
+            if tail and tail[-1] in person.rest and "hips" in person.rest and not self.part.person and person.stance != "serpent":  # it swings on its own, so only about here
+                whole.append(person.point("hips", (person.rest[tail[-1]] - person.rest["hips"]) * 1.1))
+            half = whole
+        thing = self.holder.thing
+        if thing is not None:
+            matrix = self.holder.carried() if self.holder._flight(body) is None else None  # nobody follows what was thrown
+            ends = [matrix @ Vector([(thing.low, thing.high)[i][n] for n, i in enumerate(which)]) if matrix else person.point("chest") for which in ((0, 0, 0), (1, 1, 1), (0, 1, 1), (1, 0, 0))]
+            whole = whole + ends
+            if thing.hold != "ground" and not self.holder.weapon():
+                half = half + ends
+        return tuple(np.array([tuple(p) for p in part]) for part in (face, half, whole))
 
     def _track(self, name, t):
         return Vector(self.tracks[name][min(len(self.tracks[name]) - 1, max(0, round(t * FPS) + self.first))])
@@ -210,7 +321,7 @@ class Studio:
             location(self.scenery, self.setting, wet=wet)
         else:
             courtyard(self.scenery)
-        articulated = STYLE["directed"] or bool(self.setting) or any(MOVES[a["move"]].get("gesture")
+        articulated = STYLE["directed"] or bool(self.setting) or any(a.get("how") is not None or MOVES.get(a["move"], {}).get("gesture")
                                                  for shot in job.get("shots", []) for a in shot["actions"])
         light = shot.get("detail") in ("light", "storyboard") and job["mode"] != "final"
         if light:
@@ -305,14 +416,14 @@ class Shot:
         self.actors = {}
         for number, (name, who) in enumerate(studio.people.items()):
             who.restart()
-            self.actors[name] = Actor(who, 1 if number % 2 else -1, "guard" if fight else "idle", self.whole / FPS, (shot["seed"] % 97) / 97 + number * .37)
+            thing = studio.things.get(shot.get("holds", {}).get(name))
+            self.actors[name] = Actor(who, 1 if number % 2 else -1, shot["begins"].get(name, "stand") if "begins" in shot else "guard" if fight else "idle", self.whole / FPS, (shot["seed"] % 97) / 97 + number * .37,
+                                      Thing(thing, self.where) if thing else None)
         if (studio.setting or any(hasattr(p, "span") for p in studio.people.values())) and len(self.actors) == 1:
             solo = next(iter(self.actors.values()))
             solo.place, solo.ahead, solo.facing = Vector((0, 0, 0)), Vector((.342, -.94, 0)), 20
-            if any(self._sideways(move) for move in (*(a["move"] for a in shot["actions"]), *shot.get("rests", {}).values())):
-                # Falls, rolls and long ways are seen from the side. A kick is made with the right leg, which is then the far one.
-                kicks = any(MOVES[a["move"]].get("limb") == "rf" for a in shot["actions"])
-                solo.facing = -84 if kicks else 68
+            if "begins" in shot:  # half from the side, so that both the face and the movement can be read
+                solo.facing = 42
                 solo.ahead = Vector((math.sin(math.radians(solo.facing)), -math.cos(math.radians(solo.facing)), 0))
         for index, (name, actor) in enumerate(self.actors.items()):
             mark = shot.get("marks", {}).get(name)
@@ -323,32 +434,16 @@ class Shot:
                 actor.place = Vector(((index - (len(self.actors) - 1) / 2) * .92, 0, 0))
                 actor.facing = -22 if actor.place.x > 0 else 22
             actor.ahead = Vector((math.sin(math.radians(actor.facing)), -math.cos(math.radians(actor.facing)), 0))
-        for name, move in shot.get("rests", {}).items():
-            if name in self.actors:
-                self.actors[name].part.lying = move
         for action in shot["actions"]:
-            if action["move"] in ATTACKS and len(self.actors) > 2:
+            if action["move"] in ATTACKS and len(self.actors) > 2 and not shot.get("begins"):
                 attacker = self.actors[action["who"]]
                 delta = self.actors[action["target"]].place - attacker.place
                 if delta.length > .001:
                     attacker.ahead = delta.normalized()
                     attacker.facing = math.degrees(math.atan2(delta.x, -delta.y))
-        for action in shot["actions"]:
-            self.actors[action["who"]].part.add(action["move"], action["start"])
-        for actor in self.actors.values():
-            actor.part.settle()
-        for name, thing in shot.get("holds", {}).items():
-            if name in self.actors and thing in studio.things:
-                self.actors[name].holder.thing = Thing(studio.things[thing], self.where)
-        self._land(catalogue)
-        for action in self.shot["actions"]:  # whatever is thrown flies to the one it is meant for
-            if action.get("target") and "release" in MOVES[action["move"]]:
-                other = self.actors[action["target"]]
-                other.stand(action["start"] + MOVES[action["move"]]["release"] + .25)
-                act = next(a for a in self.actors[action["who"]].part.acts if a["move"] == action["move"] and a["start"] == action["start"])
-                act["goal"] = other.person.point("chest")
+        self._stage(catalogue)
         self.times = times = [freeze(n / FPS, self.stops) for n in range(self.whole)]
-        for _ in range(3 if not any(move.get("own") for move in (MOVES[a["move"]] for a in self.shot["actions"])) else 7):
+        for _ in range(3 if "begins" not in shot else 6):
             for actor in self.actors.values():
                 actor.act(times, self.touches)
             self._apart(times)
@@ -356,6 +451,8 @@ class Shot:
                 actor.follow(times)
             if not self._correct(times):
                 break
+        if "begins" in shot:
+            self._look(times)
         for actor in self.actors.values():
             actor.first = self.first
         self.speaker = self.actors[shot.get("speaker", shot["focus"][0])] if shot["line"] else None
@@ -378,27 +475,27 @@ class Shot:
                 self.letters.append(paper)
         moment = self.hits[0][0] if self.hits else shot["line_start"]
         self.jolts = [hit[0] for hit in self.hits] or [moment]
-        self.look = camera_plan(shot["camera"], self.actors, shot["focus"], self.length, moment, bool(studio.setting) or hasattr(self.actors[shot["focus"][0]].person, "span"))
+        if "begins" in shot:
+            render = studio.scene.render
+            for actor in self.actors.values():
+                actor.points = []
+            for n, body in enumerate(times):  # once more, as they will be drawn: the heads have turned, and the hands hold something
+                self._stand(body, {name: dict(actor.poses[n]) for name, actor in self.actors.items()})
+                for actor in self.actors.values():
+                    actor.points.append(actor.outline(body))
+            self.look = Framing(shot, self.actors, shot["focus"], moment, render.resolution_x / render.resolution_y, lambda move: ACTIONS[move]["kind"])
+        else:
+            self.look = camera_plan(shot["camera"], self.actors, shot["focus"], self.length, moment, bool(studio.setting) or hasattr(self.actors[shot["focus"][0]].person, "span"))
         lead = self.actors[shot["focus"][0]]
         powered = next((a for a in shot["actions"] if a["move"] == "power_up"), None)
         # The light comes over the camera's shoulder, and in a talking shot from the side the speaker looks at.
         studio.sun.rotation_euler = (math.radians(50), 0, math.radians(studio.setting["sun"] if studio.setting else (34 * lead.ahead.x if shot["line"] else -10)))
         self.glow = (self.actors[powered["who"]], powered["start"] + .35 - self.first / FPS) if powered else (lead, shot["line_start"] if shot["line"] else 0)
-        self.effects = Effects(shot, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)), self.glow[0].person, studio.camera)
+        self.effects = Effects(shot, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)), self.glow[0].person, studio.camera, studio.setting["ground"] if studio.setting and "begins" in shot else None)
         chance = random.Random(shot["seed"])
         self.blinks = {name: [t for t in np.cumsum([chance.uniform(1.2, 3.8) for _ in range(12)])] for name in self.actors}
         for number in range(-min(self.first, 14), 0):  # hair and cloth are already in motion when this shot starts
             self.frame(number)
-
-    @staticmethod
-    def _sideways(name):
-        """True for a move that brings the body to the ground, turns it over or carries it far."""
-        move = MOVES[name]
-        if move.get("lands"):
-            return True
-        if any(pose["lf"][2] > .6 or pose["rf"][2] > .6 for _, pose in move.get("keys", ())):
-            return True
-        return bool(move.get("own")) and (move.get("stay") or any(abs(pose["pitch"]) > 30 or abs(pose["fwd"]) > .7 for _, pose in move["keys"]))
 
     def _envelope(self, paper, number):
         from people import ball, join, tube
@@ -472,58 +569,153 @@ class Shot:
             paper.location = first.lerp(last, f) + Vector((0, -.048, .018))
             paper.rotation_euler.y = (.22 - .44 * f) * (1 - 2 * i)
 
-    def _land(self, catalogue):
-        """Moves each attacker forward so far that the blow really touches, and lets the other one react at that moment."""
+    def _stage(self, catalogue):
+        """Adds every action at its moment. Whoever goes to somebody, touches or strikes them first has to know where they are by then."""
         self.stops, self.hits, self.arcs, self.touches, self.aimed = [], [], [], [], []
         blows, _ = fight(self.shot, {name: move.get("reaction") for name, move in catalogue["moves"].items()})
-        for blow in blows:
-            action, moment, answer = blow["action"], blow["moment"], blow["answer"]
-            attacker, defender = self.actors[action["who"]], self.actors[action["target"]]
-            move = attacker.person.moves.MOVES[action["move"]]
-            armed = bool(move.get("with_thing") and attacker.holder.thing and not attacker.holder.mouth)
-            tip = lambda limb, attacker=attacker, armed=armed: attacker.tip(limb, armed)
-            aimed = "guard" if answer == "block" and move["target"] != "knee" else move["target"]
-            defender.stand(moment, {**defender.pose(moment), "side": 0} if answer != "dodge" else {**defender.part.sample("guard", 0), "fwd": 0})
-            spot, deep = defender.target(aimed)
-            limb = move["limb"]
-            blunt = 0 if armed else TIP.get(limb, 0) * attacker.person.scale
-            if armed:
-                attacker.holder.marks.append((moment, spot))
-            attacker.stand(moment)
-            above_hand = tip(limb).z - attacker.person.tip(limb).z if armed else 0
+        events = [(blow["moment"], 0, n, blow) for n, blow in enumerate(blows)] + [(action["start"], 1, n, action) for n, action in enumerate(self.shot["actions"])]
+        for _, kind, _, what in sorted(events, key=lambda event: event[:3]):
+            self._begin(what) if kind else self._strike(what, blows)
+        for actor in self.actors.values():
+            actor.part.settle()
+
+    def _partner(self, action):
+        """The other one, if the action needs somebody: its target, or whoever is nearest."""
+        mine, wish = self.actors[action["who"]], (action.get("how") or {}).get("to")
+        if action.get("target"):
+            return self.actors[action["target"]]
+        others = [actor for actor in self.actors.values() if actor is not mine]
+        needed = wish in ("partner", "away", "out") or entry_of(action).get("close")
+        return min(others, key=lambda other: (other.place - mine.place).length) if others and needed else None
+
+    def _begin(self, action):
+        """One action, with the direction and the distance that it needs."""
+        actor, how, start = self.actors[action["who"]], action.get("how") or {}, action["start"]
+        entry, to, other, more = entry_of(action), how.get("to"), self._partner(action), {}
+        here, facing = actor.where(start)
+        size = actor.person.leg * actor.person.scale / .895
+        fronts = sum(max(0, getattr(one.person, "front", 0) - .15) for one in (actor, other) if one)  # a long body stays farther away
+        way = there = None
+        if other:
+            there = other.where(start + (how.get("seconds") or 0) * .5)[0]
+            way = there - here
+            if to in ("away", "out"):
+                way = -way
+        if to in ("camera", "left", "right", "back"):
+            turned = math.radians(facing)
+            side = -.95 if ACTIONS.get(action["move"], {}).get("kind") == "acting" else 0  # who only acts still shows the face
+            way = {"camera": Vector((.45 * math.copysign(1, math.sin(turned) or 1), -1, 0)), "left": Vector((-1, side, 0)), "right": Vector((1, side, 0)), "back": Vector((-math.sin(turned), math.cos(turned), 0))}[to]
+        if way is not None and way.length > .05 and (not entry.get("face") and entry.get("turns", True)):
+            more["face"] = actor.toward(way, start)
+            if "gait" in entry:
+                more["wait"] = min(.45, abs(more["face"] - actor.part._heading(len(actor.part.acts) - 1)) / 420)
+        if "gait" in entry:
+            far = how.get("metres")
+            if other and to == "partner":
+                after = next((motion.apart(a["move"]) for a in self.shot["actions"] if a["who"] == action["who"] and a["start"] > start), None)
+                far = max(0.0, (there - here).length - (after or 1.0) * (size + other.person.leg * other.person.scale / .895) / 2 - fronts - other.room_in_front())
+            if how:
+                more |= {"seconds": how.get("seconds") or entry.get("natural", 1.6), "metres": far}
+                more["moving"] = to == "in" and start < .1 or bool(how.get("moving"))
+                if to == "out" or how.get("moving"):  # it is still going on when the picture changes
+                    more["seconds"] = None if start + more["seconds"] >= actor.part.length - .15 else more["seconds"]
+        elif entry.get("close") and other:
+            # Two who hug each other both go half of the way.
+            both = next((a for a in self.shot["actions"] if a["who"] != action["who"] and self.actors[a["who"]] is other and entry_of(a).get("close") and abs(a["start"] - start) < .7), None)
+            if both:
+                early = min(start, both["start"])
+                here, there = actor.where(early)[0], other.where(early)[0]
+            gap = (there - here).length - entry["close"] * (size + other.person.leg * other.person.scale / .895) / 2 - fronts
+            gap -= other.room_in_front()
+            more["lunge"] = 0.0 if acting.LOW.get(actor.posture_now(), 0) else max(-.5, min(1.2, gap)) * (.5 if both else 1)  # nobody slides over the ground on a knee
+        if how.get("moving"):
+            more["moving"] = True
+        wishes = action.get("how")  # without any it is one of the old moves
+        if action["move"] in ("reach", "point", "pat") and to in ("partner", None) and other and wishes is not None:
+            other.stand(start)
+            low = actor.person.leg * actor.person.scale * {"kneel": .95, "knees": .85, "sit": .55}.get(actor.posture_now(), 1.45) - other.person.head_point().z
+            if low > .45 * size:  # a hand for a small animal, or for somebody on the ground, goes down to them
+                wishes = {**how, "to": "down"}
+        act = actor.part.add(action["move"], start, wishes, **more)
+        if to == "in" and act["metres"]:
+            actor.place = actor.place - actor.ahead * act["metres"] if len(actor.part.acts) == 1 else actor.place
+        if other and entry.get("touch") and entry.get("places") and has_hands(actor.person) and (action["move"] != "hug" or other.person.leg * other.person.scale < .75 * actor.person.leg * actor.person.scale or acting.LOW.get(other.posture_now())):
+            self._bow(actor, other, act, start + entry.get("contact", 0))
+        if other and "release" in entry:  # whatever is thrown or given goes to the one it is meant for
+            act["goal"] = other
+
+    def _bow(self, actor, other, act, moment):
+        """Whoever touches somebody small bends down until the hand gets there."""
+        beat = min(act["entry"]["places"], key=lambda one: abs(one[0] - moment + act["start"]))
+        side, place = ("right", beat[2]) if beat[2] else ("left", beat[1])
+        if not place:
+            return
+        rest, best = actor.person.rest, None
+        long = ((rest[f"{side}LowerArm"] - rest[f"{side}UpperArm"]).length + (rest[f"{side}Hand"] - rest[f"{side}LowerArm"]).length) * actor.person.scale
+        other.stand(moment)
+        for much in range(0, 56, 8):
+            act["bow"] = float(much)
+            actor.stand(moment)
+            goal = actor.holder._goal(place, side, [other], False)
+            away = (goal[0] - actor.person.point(f"{side}UpperArm")).length if goal else 0
+            if best is not None and away >= best[0]:
+                break
+            best = away, float(much)
+            if away < long:
+                break
+        act["bow"] = best[1]
+
+    def _strike(self, blow, blows):
+        """Moves the attacker forward so far that the blow really touches, and lets the other one react at that moment."""
+        action, moment, answer = blow["action"], blow["moment"], blow["answer"]
+        attacker, defender = self.actors[action["who"]], self.actors[action["target"]]
+        act = next(a for a in attacker.part.acts if a["move"] == action["move"] and a["start"] == action["start"])
+        move = act["entry"]
+        ahead = attacker.heading(moment)
+        armed = bool(move.get("with_thing") and attacker.holder.thing and not attacker.holder.mouth)
+        tip = lambda limb: attacker.tip(limb, armed)
+        aimed = "guard" if answer == "block" and move["target"] != "knee" else move["target"]
+        defender.stand(moment, {**defender.pose(moment), "side": 0} if answer != "dodge" else {**defender.part.sample("guard", 0), "fwd": defender.part.at(action["start"])["fwd"]})
+        spot, deep = defender.target(aimed)
+        limb = move["limb"]
+        blunt = 0 if armed else TIP.get(limb, 0) * attacker.person.scale
+        if armed:
+            attacker.holder.marks.append((moment, spot))
+        attacker.stand(moment)
+        above_hand = tip(limb).z - attacker.person.tip(limb).z if armed else 0
+        if blow["hit"] or not move.get("library"):
             attacker.aims.append((action["start"], action["start"] + move["seconds"], limb, spot.z - above_hand))
+        attacker.stand(moment)
+        act["own"] = bool(move.get("library"))
+        short = spot.z - tip(limb).z
+        above = 0.0  # how far a creature in the air can come down to its target
+        if hasattr(attacker.person, "mark"):
+            above = max(0.0, attacker.part.at(moment)["up"]) + (.6 if attacker.person.stance in ("floating", "swimmer") else 0)
+        if blow["hit"] and (short > .005 or above and short < -.005):  # too small to reach that high, so the blow becomes a leap
+            act["rise"] = max(short / attacker.part.leg, -above)
             attacker.stand(moment)
-            act = next(a for a in attacker.part.acts if a["move"] == action["move"] and a["start"] == action["start"])
-            act["own"] = bool(move.get("own"))
-            short = spot.z - tip(limb).z
-            above = 0.0  # how far a creature in the air can come down to its target
-            if hasattr(attacker.person, "mark"):
-                above = max(0.0, attacker.part.at(moment)["up"]) + (.6 if attacker.person.stance in ("floating", "swimmer") else 0)
-            if short > .005 or above and short < -.005:  # too small to reach that high, so the blow becomes a leap
-                act["rise"] = max(short / attacker.part.leg, -above)
-                attacker.stand(moment)
-            gap = (spot - tip(limb)).dot(attacker.ahead) - deep - blunt
-            act["lunge"] = max(-2.5 if move.get("own") else -.4, gap)
-            if hasattr(attacker.person, "mark") or hasattr(defender.person, "mark"):
-                attacker.stand(moment)
-                bodies = sum(getattr(one.person, "front", 0) for one in (attacker, defender)) + .5
-                act["back"] = max(0.0, bodies - (defender.person.world.translation - attacker.person.world.translation).dot(attacker.ahead))
-            if limb != "jaw":  # teeth leave no trace in the air
-                self.arcs.append((moment, blow["time"], attacker, limb, armed))
-            if not blow["hit"]:
-                act["missed"] = True
-                continue
-            self.touches.append(moment)
-            self.stops.append((moment, move["stop"] / FPS))
+        gap = (spot - tip(limb)).dot(ahead) - deep - blunt
+        act["lunge"] = max(-2.5 if act["own"] else -.4, gap)
+        if hasattr(attacker.person, "mark") or hasattr(defender.person, "mark"):
             attacker.stand(moment)
-            self.hits.append((blow["time"], tip(limb) + attacker.ahead * blunt))
-            self.aimed.append((round(blow["time"] * FPS) + self.first, attacker, defender, aimed, limb, blunt, act, len(attacker.aims) - 1, armed))
-            if blow["reaction"]:
-                heavier = attacker.person.leg * attacker.person.scale / (defender.person.leg * defender.person.scale)
-                defender.part.add(blow["reaction"], moment, push=max(.75, min(1.3, heavier)))
-            fell = blow["reaction"] or next((a["move"] for a in self.shot["actions"] if a["who"] == action["target"] and abs(a["start"] - moment) < .05), "idle")
-            if MOVES[fell].get("lands") and not any(other["moment"] > moment for other in blows):
-                attacker.part.relax = moment + .8  # it is over, and the winner lets the hands sink
+            bodies = sum(getattr(one.person, "front", 0) for one in (attacker, defender)) + .5
+            act["back"] = max(0.0, bodies - (defender.person.world.translation - attacker.person.world.translation).dot(ahead))
+        if limb != "jaw":  # teeth leave no trace in the air
+            self.arcs.append((moment, blow["time"], attacker, limb, armed))
+        if not blow["hit"]:
+            act["missed"] = True
+            return
+        self.touches.append(moment)
+        self.stops.append((moment, move["stop"] / FPS))
+        attacker.stand(moment)
+        self.hits.append((blow["time"], tip(limb) + ahead * blunt))
+        self.aimed.append((round(blow["time"] * FPS) + self.first, attacker, defender, aimed, limb, blunt, act, len(attacker.aims) - 1, armed))
+        if blow["reaction"]:
+            heavier = attacker.person.leg * attacker.person.scale / (defender.person.leg * defender.person.scale)
+            defender.part.add(blow["reaction"], moment, push=max(.75, min(1.3, heavier)), face=defender.toward(-ahead, moment))
+        fell = blow["reaction"] or next((a["move"] for a in self.shot["actions"] if a["who"] == action["target"] and abs(a["start"] - moment) < .05), "idle")
+        if entry_of({"move": fell}).get("lands") and "begins" not in self.shot and not any(other["moment"] > moment for other in blows):
+            attacker.part.relax = moment + .8  # it is over, and the winner lets the hands sink
 
     def _decent(self, t, at, target):
         """Nobody is filmed from the feet upwards. Whoever lies, rolls or lifts a leg is seen from the side and from above."""
@@ -550,16 +742,73 @@ class Shot:
             at = Vector((at.x, at.y, at.z + (1.1 * who.size - at.z) * lifted))
         return at, target
 
+    # Where somebody looks who is told to: turned to the left, chin down, in degrees.
+    AWAY = {"up": (0, -30), "down": (0, 32), "left": (52, 2), "right": (-52, 2), "forward": (0, 0)}
+
+    def _look(self, times):
+        """Everybody looks at the other one, or where the director says. The head goes first, and never farther than a neck can turn."""
+        for actor in self.actors.values():
+            other = min((one for one in self.actors.values() if one is not actor), key=lambda one: (one.place - actor.place).length, default=None)
+            wanted, at = [], None
+            for n, (body, pose) in enumerate(zip(times, actor.poses)):
+                act = actor.part.act_at(body)
+                entry = act["entry"] if act else {}
+                if act and (act["move"] in ("look", "point", "reach") or "gait" in entry):
+                    at = act["how"].get("to") if act["move"] != "turn" else None
+                    at = "forward" if "gait" in entry and at != "partner" else at
+                much = entry.get("gaze", 1) * max(0.0, 1 - tipped(pose) / 35) if act and body - act["start"] < entry["seconds"] + .2 or entry.get("stay") or entry.get("loop") else max(0.0, 1 - tipped(pose) / 35)
+                if entry.get("hard") or "contact" in entry and not entry.get("touch"):
+                    much *= .5
+                yaw, chin = self.AWAY.get(at, (0, 0))
+                if at == "around":
+                    yaw, chin = 50 * math.sin(2 * math.pi * .45 * (body - act["start"])), 0
+                elif at == "camera":
+                    yaw = (-(actor.facing + pose["turn"]) + 180) % 360 - 180
+                elif at not in self.AWAY and other:
+                    way = Vector(other.tracks["head"][n]) - Vector(actor.tracks["head"][n])
+                    yaw = (math.degrees(math.atan2(way.x, -way.y)) - actor.facing - pose["turn"] + 180) % 360 - 180
+                    chin = math.degrees(math.atan2(-way.z, max(.25, math.hypot(way.x, way.y))))
+                    much *= max(0.0, min(1.0, (125 - abs(yaw)) / 35))
+                    if at == "away":
+                        yaw, chin = yaw - math.copysign(58, yaw or 1), 10
+                wanted.append((much * max(-62, min(62, yaw)), much * max(-34, min(44, chin))))
+            for pose, (yaw, chin) in zip(actor.poses, smooth(np.array(wanted), .16)):
+                pose["look"] += float(yaw)
+                pose["nod"] += float(chin)
+
     def _apart(self, times):
         """Keeps two people who go at each other from walking through each other."""
         people = [actor for actor in self.actors.values() if actor.part.person]
         for number, one in enumerate(people):
             for two in people[number + 1:]:
-                if one.ahead.dot(two.ahead) > -.7 or one.ahead.dot(two.place - one.place) <= 0:
+                ways = [two.ground(b) - one.ground(a) for a, b in zip(one.poses, two.poses)]
+                if ways[0].dot(ways[-1]) < 0 and min(way.length for way in ways) < .5:
+                    self._pass(one, two, ways, .34 * sum(p.person.leg * p.person.scale for p in (one, two)))
                     continue
-                far = [((two.place + two.ahead * b["fwd"]) - (one.place + one.ahead * a["fwd"])).dot(one.ahead) for a, b in zip(one.poses, two.poses)]
+                least = .30 * sum(p.person.leg * p.person.scale for p in (one, two))
+                near = [min([least, *(.9 * act["entry"]["close"] * least / .54 for actor in (one, two) for act in [actor.part.act_at(body)] if act and act["entry"].get("close"))]) for body in times]
                 hits = [times[frame] for frame, attacker, defender, *_ in self.aimed if frame < len(times) and {attacker, defender} == {one, two}]
-                apart(one.poses, two.poses, times, far, .30 * sum(p.person.leg * p.person.scale for p in (one, two)), hits)
+                push = apart(one.poses, two.poses, times, [way.length for way in ways], near, hits)
+                for actor, sign in ((one, -.5), (two, .5)):
+                    left = UP.cross(actor.ahead)
+                    for pose, way, much in zip(actor.poses, ways, push):
+                        if much and way.length > 1e-4:
+                            move = way.normalized() * (much * sign)
+                            pose["fwd"] += move.dot(actor.ahead)
+                            pose["side"] += move.dot(left) / actor.part.wide
+
+    def _pass(self, one, two, ways, least):
+        """Whoever goes past somebody makes a small bow around them, on the side of the camera. Nobody has to who leaps over them."""
+        aside = UP.cross(ways[0].normalized())
+        aside = -aside if aside.y > 0 else aside
+        goer = max((one, two), key=lambda actor: (actor.ground(actor.poses[-1]) - actor.ground(actor.poses[0])).length)
+        free = [tipped(a) > 40 or tipped(b) > 40 or max(a["up"], b["up"]) > .25 for a, b in zip(one.poses, two.poses)]
+        room = np.array([[0.0 if over else math.sqrt(max(0.0, least ** 2 - way.dot(ways[0].normalized()) ** 2)) - min(least, abs(way.dot(aside)))] for way, over in zip(ways, free)])
+        room = smooth(np.maximum(room, 0), .30)[:, 0] * 1.35
+        for pose, much in zip(goer.poses, room):
+            step = aside * float(much)
+            pose["fwd"] += step.dot(goer.ahead)
+            pose["side"] += step.dot(UP.cross(goer.ahead)) / goer.part.wide
 
     def _correct(self, times):
         """The feet have been put down since the blows were measured, so a knee may be a little elsewhere. True: something was moved."""
@@ -569,21 +818,22 @@ class Shot:
                 continue
             for actor in (attacker, defender):
                 actor.stand(times[frame], actor.poses[frame])
+            ahead = attacker.heading(times[frame])
             spot, deep = defender.target(aimed)
             if armed:
                 # The wrist turns the blade onto the target, so only the distance of the hand has to be right.
-                spot -= attacker.ahead * deep
+                spot -= ahead * deep
                 attacker.holder.marks = [(at, spot.copy() if abs(at - times[frame]) < 1e-6 else place) for at, place in attacker.holder.marks]
                 way, long = spot - attacker.holder.grip(), attacker.holder.thing.end.length * .8
                 over = way.z - .75 * long
-                short = way.dot(attacker.ahead) - math.sqrt(max(.04, long * long - min(way.z, .75 * long) ** 2))
+                short = way.dot(ahead) - math.sqrt(max(.04, long * long - min(way.z, .75 * long) ** 2))
                 if abs(short) > .006 or over > .006:
                     act["rise"] += max(0, over) / attacker.part.leg
                     act["lunge"] += short
                     moved = True
                 continue
             miss = spot - attacker.tip(limb, armed)
-            short = miss.dot(attacker.ahead) - deep - blunt
+            short = miss.dot(ahead) - deep - blunt
             if abs(short) > .004 or abs(miss.z) > .004:
                 start, end, _, high = attacker.aims[number]
                 if act["own"] and miss.z > .012:  # the arm or leg is too short, so the blow becomes a leap
@@ -622,6 +872,16 @@ class Shot:
             points = np.concatenate(rows).reshape(-1, 3)
         move_points(self.trail, points)
 
+    def _stand(self, body, poses, faces=None):
+        """Places everybody, with the hands where they hold or touch something."""
+        for name, actor in self.actors.items():
+            actor.holder.ready(poses[name], body)
+            actor.stand(body, poses[name])
+            if faces:
+                actor.holder.curl(faces[name], body)
+        for actor in self.actors.values():
+            actor.holder.touch(body, [other for other in self.actors.values() if other is not actor])
+
     def _loud(self, t):
         """How far the mouth is open around this moment, 0 to 1, without the flutter of single sounds."""
         middle, wide = round((t - self.shot["line_start"]) * FPS), range(-4, 5)
@@ -629,24 +889,39 @@ class Shot:
 
     def _face(self, name, actor, t, body):
         doing = actor.part.doing(body)
+        entry, local = (doing["entry"], body - doing["start"]) if doing else ({}, 0.0)
+        blow = "contact" in entry and not entry.get("touch")
         voice = int(round((t - self.shot["line_start"]) * FPS))
-        talking = actor is self.speaker and self.acting
+        long = max(map(len, self.mouth.values()), default=0)
+        # Before and after the voice the face belongs to what the body does: who laughs first and speaks then is seen to laugh.
+        talking = actor is self.speaker and self.acting and (not long or -3 <= voice <= long + 4 or not entry.get("mood") and not entry.get("mouth"))
         mouth = {shape: values[voice] for shape, values in self.mouth.items() if 0 <= voice < len(values)} if talking else {}
         blink = max([0.0] + [1.0 if 0 <= t - at < .09 else .5 if 0 <= t - at < .17 else 0.0 for at in self.blinks[name]])
-        face, strength = ("fight" if self.fight or doing and doing["move"] in ("guard", "power_up", *ATTACKS) else "calm"), .8
+        fights = self.fight if "begins" not in self.shot else blow or actor.part.posture == "guard" or doing and actor.part._ends(doing) == "guard"
+        face, strength = ("fight" if fights or doing and (doing["move"] in ("guard", "power_up") or blow) else "calm"), .8
         if talking:
             face, strength = self.acting["face"], self.shot["strength"]
-        elif doing and MOVES[doing["move"]].get("face"):
+        elif entry.get("face"):
             face, strength, blink = "hurt", 1.0, 0
         if doing and not talking:
             face = {"wave": "smile_soft_eyes", "celebrate": "smile_soft_eyes", "sway": "smile_soft_eyes",
                     "bow": "low_brows_eyes_down", "wonder": "wide_eyes", "recoil": "wide_eyes",
                     "think": "narrow_eyes_small_mouth"}.get(doing["move"], face)
+            if entry.get("mood"):
+                face, strength = entry["mood"]
+            mood = acting.FACES.get(doing["how"].get("manner"))
+            if mood and not entry.get("face"):
+                face, strength = mood
         own = MANNERS[actor.person.manner or "steady"].get("face")
         if own and face == "calm":  # nothing happens, so the temperament shows
             face, strength = own
         face = self.expressions.get(name, face)
-        gap = .5 if doing and doing["move"] in ATTACKS and not talking else .35 if face == "hurt" else 0
+        gap = .5 if blow and not talking else .35 if face == "hurt" else 0
+        if entry.get("mouth") and not talking:
+            much = min(1, local / .25, max(0, (entry["seconds"] - local) / .25) if not entry.get("loop") else 1)
+            if doing["move"] == "laugh" and much > .5:
+                blink = 1.0  # laughing out loud, the eyes shut
+            gap = much * {"laugh": .66 + .30 * math.sin(2 * math.pi * 5.6 * local), "open": .85, "pant": .30 + .30 * math.sin(2 * math.pi * 1.4 * local), "chew": .16 + .16 * math.sin(2 * math.pi * 2.6 * local)}[entry["mouth"]]
         return {"face": face, "strength": strength, "mouth": mouth, "blink": blink, "look": 0, "gap": gap}
 
     def frame(self, number):
@@ -658,35 +933,31 @@ class Shot:
         t, held = number / FPS, (drawn - self.first) / FPS
         body = self.times[drawn]
         fast = self.effects.names & {"speed_lines"} and not self.shot["actions"]
-        performances = []
+        performances, poses, faces = [], {}, {}
         for name, actor in self.actors.items():
             pose, face, doing = dict(actor.poses[drawn]), self._face(name, actor, held, body), actor.part.doing(body)
-            move = doing["move"] if doing else actor.part.base
-            if actor is self.speaker and self.acting and move not in ATTACKS and "gait" not in MOVES[move] and not MOVES[move].get("gesture") and not MOVES[move].get("own"):
+            entry, since = (doing["entry"], body - doing["start"]) if doing else (MOVES["idle"], 0.0)
+            blow = "contact" in entry and not entry.get("touch")
+            if actor is self.speaker and self.acting and not blow and "gait" not in entry and not entry.get("gesture") and not entry.get("library") and tipped(pose) < 40:
                 pose = actor.person.moves.speak(pose, self.acting["body"], self.shot["strength"], self._loud(held))
-            if MOVES[move].get("tremble") and body - doing["start"] > .35:
+            if entry.get("tremble") and since > .35:
                 x, y, z = pose["hips"]
-                pose["hips"] = (x + MOVES[move]["tremble"] * (1 if number // 2 % 2 else -1), y, z)
-            fast = fast or move == "run" or move in ATTACKS and body - doing["start"] < MOVES[move]["contact"] + .2
-            if move == "think":
-                face["thinking"] = min(1, (body - doing["start"]) * 5)
-            elif MOVES[move].get("gesture"):
-                elapsed = body - doing["start"]
-                remaining = MOVES[move]["seconds"] - elapsed
-                face["open_hand"] = min(1, elapsed * 5, 1 if MOVES[move]["loop"] else max(0, remaining * 5))
+                pose["hips"] = (x + entry["tremble"] * (1 if number // 2 % 2 else -1), y, z)
+            fast = fast or doing and doing["move"] == "run" or blow and since < entry["contact"] + .2
+            if doing and doing["move"] == "think":
+                face["thinking"] = min(1, since * 5)
+            elif entry.get("gesture"):
+                face["open_hand"] = min(1, since * 5, 1 if entry["loop"] else max(0, (entry["seconds"] - since) * 5))
             self._direct(name, actor, pose, face, held)
             if self.performance:
                 self.performance.act(name, pose, face, t)
-            actor.holder.ready(pose, body)
-            actor.stand(body, pose)
-            actor.holder.curl(face, body)
+            poses[name], faces[name] = pose, face
             strong = self.glow[0] is actor and "energy_glow" in self.effects.names and t >= self.glow[1]
             wind = .35
             if "bounce" in STYLE and self.effects.names & {"rain", "rain_slow"}:
                 wind += .52 * (.5 + .5 * math.sin(4 * held - 1))
             performances.append((actor.person, face, 1.1 if strong else wind))
-        for actor in self.actors.values():
-            actor.holder.touch(body, [other for other in self.actors.values() if other is not actor])
+        self._stand(body, poses, faces)
         for person, face, wind in performances:
             person.show(face, held, wind)
         for actor in self.actors.values():
@@ -696,18 +967,9 @@ class Shot:
         if self.trail:
             self._arc(t, body)
         at, target, fov = self.look(t)
-        if self.shot["camera"] in ("wide_two", "low_side_track", "orbit", "low_angle") and any(MOVES[m].get("own") or MOVES[m].get("stay") for m in (*(a["move"] for a in self.shot["actions"]), *self.shot.get("rests", {}).values())):
-            # The ready-made cameras expect somebody who stands on the spot. In the film's own moves they go along, also down to the ground.
-            seen = [self.actors[name] for name in self.shot["focus"] if name in self.actors] or list(self.actors.values())
-            down = sum(max(0, .72 * one.size - one.high[here]) for one in seen) / len(seen)
-            if self.shot["camera"] != "low_angle":
-                along = Vector((0, sum(one.root(t).y - one.place.y for one in seen) / len(seen), 0))
-                at, target = at + along, target + along
-                target.z -= down
-            at.z = max(.28, at.z - .45 * down)
-            at += (target - at) * min(.3, .4 * down)
-        at, target = self._decent(t, at, target)
-        roll = 0.
+        if "begins" not in self.shot:
+            at, target = self._decent(t, at, target)
+        roll = getattr(self.look, "roll", 0.0)
         if self.performance:
             at, target, fov, roll = self.performance.frame_camera(t, at, target, fov)
         if STYLE["name"] == "impact" and self.hits and self.shot["camera"] == "low_side_track":

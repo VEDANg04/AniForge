@@ -8,6 +8,7 @@ import math
 from functools import lru_cache
 
 import moves
+from motion import NEAREST
 from moves import ease, line_up, read
 
 REST = {
@@ -92,8 +93,9 @@ def _walkers():
         "think": _like("think", (0, REST), (.6, pose(sit, tilt=20, look=8, nod=4, ears=1)), (1.3, pose(sit, tilt=22, look=10, nod=2, ears=1)), (1.7, pose(sit, tilt=-16, look=-10, nod=4, ears=.6)), (2.0, pose(sit, tilt=-16, look=-10, nod=4, ears=1)), (2.4, REST)),
         "sway": _like("sway", (0, REST), (.6, pose(hips=(.10, 0, -.05), bend=14, tilt=12, wag=26, tail=30, rh=(0, .06, .22), ears=.6)), (1.2, pose(hips=(0, 0, -.10), tail=30)), (1.8, pose(hips=(-.10, 0, -.05), bend=-14, tilt=-12, wag=-26, tail=30, lh=(0, .06, .22), ears=.6)), (2.4, REST)),
         "recoil": _like("recoil", (0, REST), (.26, pose(hips=(0, -.20, -.18), lean=-9, arch=24, crane=14, nod=8, ears=-1, tail=-16, jaw=.3, lh=(.04, .10, .10), rh=(.06, -.10, 0), lf=(.06, -.10, 0), rf=(.06, -.16, 0))), (.9, pose(hips=(0, -.18, -.16), lean=-6, arch=20, crane=6, nod=10, look=14, ears=-1, tail=-14)), (1.85, REST)),
-        "walk": {**moves.MOVES["walk"], "stride": .30, "duty": .62, "phases": (.25, .75, 0, .5), "lift": .15},  # left front, right front, left back, right back
-        "run": {**moves.MOVES["run"], "stride": .62, "duty": .34, "phases": (.50, .62, .0, .12), "lift": .34},
+        "walk": {"seconds": 1.1, "gait": True, "stride": .30, "duty": .62, "phases": (.25, .75, 0, .5), "lift": .15},  # left front, right front, left back, right back
+        "trot": {"seconds": .62, "gait": True, "stride": .42, "duty": .47, "phases": (0, .5, .5, 0), "lift": .20},  # a front foot together with the back foot of the other side
+        "run": {"seconds": .56, "gait": True, "stride": .62, "duty": .34, "phases": (.50, .62, .0, .12), "lift": .34},
     }
 
 
@@ -130,8 +132,8 @@ def _birds():
         "think": _like("think", (0, REST), (.4, pose(tilt=30, look=10)), (1.2, pose(tilt=32, look=12)), (1.32, pose(tilt=-28, look=-14)), (2.0, pose(tilt=-28, look=-14)), (2.4, REST)),
         "sway": _like("sway", (0, REST), (.6, pose(hips=(.10, 0, -.10), hip_roll=10, tilt=16, spread=.6, flap=26, nod=14)), (1.2, pose(hips=(0, 0, -.18), spread=.4)), (1.8, pose(hips=(-.10, 0, -.10), hip_roll=-10, tilt=-16, spread=.6, flap=26, nod=14)), (2.4, REST)),
         "recoil": _like("recoil", (0, REST), (.24, pose(hips=(0, -.20, -.12), lean=-22, crane=16, spread=.75, flap=36, jaw=.6)), (.9, pose(hips=(0, -.16, -.12), lean=-14, crane=8, spread=.5, flap=20, look=16)), (1.85, REST)),
-        "walk": {**moves.MOVES["walk"], "stride": .34, "duty": .55, "phases": (0, 0, 0, .5), "lift": .26},
-        "run": {**moves.MOVES["run"], "stride": .50, "duty": .34, "phases": (0, 0, 0, .5), "lift": .30, "fly": 1.05},
+        "walk": {"seconds": 1.1, "gait": True, "stride": .34, "duty": .55, "phases": (0, 0, 0, .5), "lift": .26},
+        "run": {"seconds": .56, "gait": True, "stride": .50, "duty": .34, "phases": (0, 0, 0, .5), "lift": .30, "fly": 1.05},
     }
 
 
@@ -167,7 +169,7 @@ def _legless():
         "think": _like("think", (0, REST), (.6, pose(tilt=22, look=12, crane=4)), (1.9, pose(tilt=-18, look=-12, crane=4)), (2.4, REST)),
         "sway": _like("sway", (0, REST), (.6, pose(hips=(.14, 0, 0), bend=20, tilt=14, wave=1.5)), (1.2, pose(wave=1.4)), (1.8, pose(hips=(-.14, 0, 0), bend=-20, tilt=-14, wave=1.5)), (2.4, REST)),
         "recoil": _like("recoil", (0, REST), (.24, pose(hips=(0, -.30, 0), crane=24, nod=4, wave=1.8, jaw=.5)), (.9, pose(hips=(0, -.26, 0), crane=16, look=14, wave=1.4)), (1.85, REST)),
-        "walk": {**moves.MOVES["walk"], "stride": .30, "duty": .62, "phases": (0, 0, 0, 0), "lift": 0}, "run": {**moves.MOVES["run"], "stride": .50, "duty": .40, "phases": (0, 0, 0, 0), "lift": 0},
+        "walk": {"seconds": 1.1, "gait": True, "stride": .30, "duty": .62, "phases": (0, 0, 0, 0), "lift": 0}, "run": {"seconds": .56, "gait": True, "stride": .50, "duty": .40, "phases": (0, 0, 0, 0), "lift": 0},
     }
 
 
@@ -186,6 +188,45 @@ class Repertoire:
 
     def __init__(self, table, body):
         self.MOVES, self.body = table, body
+        for name, move in table.items():
+            move["name"] = name
+        self.LIBRARY, self.built = {}, {}  # acting.py adds the actions that a director can ask for
+        self.postures = {"stand": REST, "guard": table["guard"]["keys"][0][1], "lie_back": table["knockdown"]["keys"][-1][1]}
+
+    def look_up(self, name, how=None, posture="stand", armed=None):
+        """What this body does in an action. A word that it does not know is played like the nearest one that it does."""
+        for _ in range(3):
+            if name not in self.LIBRARY and name not in self.MOVES:
+                name = NEAREST.get(name, "idle")
+        if name not in self.LIBRARY or how is None and name in self.MOVES:
+            return self.MOVES.get(name, self.MOVES["idle"])
+        key = name, tuple(sorted((how or {}).items())), posture
+        if key not in self.built:
+            self.built[key] = {"name": name, **self.LIBRARY[name](how or {}, posture, armed)}
+        return self.built[key]
+
+    def play(self, entry, t, manner=None):
+        if not entry.get("library"):
+            return self.sample(entry["name"], t, manner)
+        if "track" not in entry:
+            entry["track"] = line_up(entry["keys"], entry.get("contact"), entry.get("snaps", ()))
+        return read(entry["track"], REST, t % entry["seconds"] if entry.get("loop") else min(max(t, 0), entry["seconds"]), entry)
+
+    def cycle(self, name, leg, manner=None, much=1.0):
+        """How many metres one round of all feet takes."""
+        move, (_, longer, _, _) = self.MOVES[name], MANNERS[manner or "steady"]
+        return 2 * move["stride"] * longer * leg / move["duty"]
+
+    def walk(self, entry, name, phase, pace, manner=None):
+        tempo = MANNERS[manner or "steady"][0]
+        now = self.sample(entry["name"], phase * entry["seconds"] / tempo, manner)
+        still = 1 - min(1, pace / .35)
+        if entry.get("low"):  # sneaking: the belly near the ground, the nose ahead
+            now.update(hips=(*now["hips"][:2], now["hips"][2] - .20), crane=now["crane"] - 16, nod=now["nod"] + 8, ears=-.5, tail=now["tail"] - 12, lean=now["lean"] + 2)
+        if entry.get("weak"):  # staggering: the head hangs, and the body sways from side to side
+            sway = math.sin(math.pi * phase)
+            now.update(hips=(now["hips"][0] + .07 * sway, now["hips"][1], now["hips"][2] - .09), hip_roll=now["hip_roll"] + 7 * sway, bend=now["bend"] + 8 * sway, crane=now["crane"] - 22, nod=now["nod"] + 12, ears=-1, tail=-16)
+        return moves.mix(now, self.sample("idle", 0, manner), still) if still else now
 
     @lru_cache(maxsize=None)
     def track(self, name):
@@ -243,7 +284,8 @@ class Repertoire:
         if run:
             return pose(up=.10 * max(0, math.sin(whole * (phase - .80))), hips=(0, 0, -.06), lean=7 * math.sin(whole * (phase - .10)), arch=20 * math.cos(whole * (phase - .84)), crane=-8 - 8 * math.sin(whole * (phase - .1)), nod=2,
                         lh=lh, rh=rh, lf=lf, rf=rf, lt=lt, rt=rt, ears=-.6, tail=18 + 8 * wave, jaw=.12, spread=.3)
-        return pose(hips=(.022 * beat, 0, -.025 + .010 * math.cos(2 * whole * phase)), hip_roll=3 * beat, twist=-4 * wave, bend=4 * beat, crane=3 * math.cos(2 * whole * phase), nod=3, look=-2 * beat, lh=lh, rh=rh, lf=lf, rf=rf, lt=lt, rt=rt, wag=9 * beat, tail=4, ears=.3)
+        high = .035 if name == "trot" else .010
+        return pose(hips=(.022 * beat, 0, -.025 + high * math.cos(2 * whole * phase)), hip_roll=3 * beat, twist=-4 * wave, bend=4 * beat, crane=3 * math.cos(2 * whole * phase), nod=3, look=-2 * beat, lh=lh, rh=rh, lf=lf, rf=rf, lt=lt, rt=rt, wag=9 * beat, tail=4, ears=.3)
 
     @staticmethod
     def speak(now, body, strength, talking):

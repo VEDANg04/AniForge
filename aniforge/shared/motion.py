@@ -1,186 +1,185 @@
-"""A film's own moves: key poses in named places, written by a Sarvam model for this one film.
+"""What bodies can do in a film: the words that a director puts together into a scene.
 
-A move is only ever data. The model says where hands and feet are ("the right foot kicks high, the hips are low"), and the
-renderer turns that into motion: balance, joints, contact with the ground, flight. Standard library only: the app, the tests
-and Blender all import this.
+An action is one word, such as "duck" or "slash", and a few wishes about it: where to, in which manner, with which hand, how high, how
+far. The renderer has a movement for every word that was made by hand and checked by eye (blender/acting.py). A model chooses the words,
+their order and the wishes. It never says where an arm or a leg goes, because it cannot see the result.
+Standard library only: the app, the tests and Blender all import this.
 """
 
-import re
+TO = ("partner", "away", "camera", "left", "right", "up", "down", "around", "in", "out", "back")
+MANNERS = ("slow", "fast", "soft", "hard", "careful", "proud", "tired", "sad", "angry", "happy", "scared")
+SIDES = ("left", "right")
+HEIGHTS = ("head", "chest", "legs")
+HANDS = ("up", "forward", "out", "behind_head", "hip", "heart", "belly", "mouth", "chin", "eyes", "forehead", "ear")
+WISHES = {"to": TO, "manner": MANNERS, "side": SIDES, "at": HEIGHTS, "left_hand": HANDS, "right_hand": HANDS, "mirror": (True, False), "moving": (True, False)}
+NUMBERS = {"metres": (.2, 15), "seconds": (.3, 8)}
+PACE = {"slow": 1.35, "careful": 1.25, "tired": 1.3, "sad": 1.25, "soft": 1.1, "proud": 1.1, "fast": .78, "hard": .9, "angry": .88, "scared": .85, "happy": .92}
+SPEED = {"walk": 1.12, "run": 3.5, "sneak": .62, "stagger": .58, "back_off": 1.0, "crawl": .5}  # metres in each second for a grown-up
+FASTER = {"slow": .72, "careful": .66, "tired": .59, "sad": .61, "soft": .86, "proud": .98, "fast": 1.25, "angry": 1.2, "scared": .88, "happy": 1.06}  # how a manner changes that
+LOW = ("crouch", "kneel", "knees", "sit", "long_sit", "fours", "lie_back", "lie_front", "curl")
+POSTURES = ("stand", "guard", *LOW)
+RISE = {"crouch": .95, "kneel": 1.4, "knees": 2.2, "sit": 2.0, "long_sit": 2.0, "fours": 2.6, "lie_back": 2.75, "lie_front": 2.6, "curl": 2.75}  # seconds to get up
+# The same for whoever goes from the ground only as far as sitting or kneeling.
+HALFWAY = {("sit", "lie_back"): 1.4, ("sit", "curl"): 1.4, ("sit", "lie_front"): 2.1, ("sit", "fours"): 1.6, ("kneel", "lie_back"): 1.9, ("kneel", "curl"): 1.9, ("kneel", "lie_front"): 1.8, ("kneel", "fours"): 1.1, ("kneel", "sit"): 1.15, ("kneel", "long_sit"): 1.15,
+           ("sink_down", "lie_back"): 1.9, ("sink_down", "curl"): 1.9, ("sink_down", "lie_front"): 1.7, ("sink_down", "fours"): .9, ("sink_down", "sit"): 1.1, ("sink_down", "long_sit"): 1.1}
+PULLED = {"lie_back": 2.45, "curl": 2.45, "sit": 1.65, "long_sit": 1.65, "knees": 1.65}  # seconds to get up at somebody's hand
+# What somebody can still act on the belly, on all fours or on the side. For anything else they sit up first.
+FLAT = {"lie_front": ("stay", "look", "nod", "shake_head", "sigh", "shiver", "reach"), "fours": ("stay", "look", "nod", "shake_head", "sigh", "shiver", "pant"), "curl": ("stay", "look", "nod", "shake_head", "sigh", "shiver", "cry", "wipe_tears", "gasp")}
 
-# Where a hand can be: (outwards, forwards, up) from its shoulder, in arm lengths. "across" is the other side of the body.
-HANDS = {
-    "at_side": (.16, .05, -.93), "on_hip": (.10, .08, -.52), "belly": (-.22, .36, -.52), "chest": (-.14, .45, -.22), "chin": (-.12, .36, .02), "face": (-.24, .34, .22),
-    "behind_head": (.22, -.10, .34), "forward": (-.05, .97, .0), "forward_low": (.0, .72, -.62), "forward_high": (-.02, .72, .62), "overhead": (.05, .10, .98),
-    "side": (.96, .10, .02), "side_low": (.66, .08, -.68), "side_high": (.68, .10, .68), "back_low": (.18, -.62, -.66), "back_high": (.45, -.60, .45),
-    "across_chest": (-.58, .42, -.12), "across_hip": (-.62, .34, -.55), "across_high": (-.55, .45, .50), "knee": (.02, .55, -.78),
+
+def _word(kind, seconds, label, **more):
+    return {"kind": kind, "seconds": seconds, "label": label, **more}
+
+
+# kind: acting moves the upper body in any posture. needs="up": who is on the ground gets up first. ends: the posture afterwards.
+# contact: when it touches. reach, close: how many metres apart two grown-ups are then. near: the same for whoever walks up to do it, but nobody has to.
+# stays: it goes on until the next action.
+ACTIONS = {
+    # to wait, to look, to feel
+    "stay": _word("acting", 1.5, "stays as they are, breathes and watches"),
+    "look": _word("acting", 1.4, "turns the head: to partner, up, down, left, right, around, away or camera", stays=True),
+    "nod": _word("acting", 1.05, "nods"), "shake_head": _word("acting", 1.15, "shakes the head, no"), "shrug": _word("acting", 1.25, "lifts the shoulders and turns up the palms, who knows"),
+    "sigh": _word("acting", 2.1, "breathes in deeply, then the shoulders sink"), "laugh": _word("acting", 2.0, "laughs with a hand on the belly. Manner happy or hard: until they bend over"),
+    "cry": _word("acting", 2.4, "cries into both hands, the shoulders shake", stays=True), "wipe_tears": _word("acting", 1.75, "wipes tears off the face"), "gasp": _word("acting", 1.6, "is shocked, both hands fly to the mouth"),
+    "shout": _word("acting", 1.6, "throws the whole upper body into a shout"), "shiver": _word("acting", 2.0, "hugs themselves and trembles with cold or fear", stays=True),
+    "think": _word("acting", 2.2, "ponders with a hand at the chin"), "facepalm": _word("acting", 1.75, "puts a hand over the face in despair"), "heart": _word("acting", 1.5, "lays a hand on the heart, moved or grateful", stays=True),
+    "listen": _word("acting", 1.9, "leans in with a hand behind the ear"), "shade_eyes": _word("acting", 2.4, "looks into the distance with a hand above the eyes"),
+    "sniff": _word("acting", 1.9, "leans forward and sniffs or smells", near=.62), "cross_arms": _word("acting", 1.2, "crosses the arms", stays=True), "hands_on_hips": _word("acting", 1.2, "puts both hands on the hips", stays=True),
+    "stretch": _word("whole", 2.4, "stretches both arms high, just awake or relieved", needs="up"), "pant": _word("whole", 2.4, "is out of breath, hands on the knees", needs="up"),
+    # to say something without words
+    "point": _word("acting", 1.55, "points with a stretched arm: to partner, up or down"), "wave": _word("acting", 1.9, "waves. Manner happy: high above the head"), "beckon": _word("acting", 1.45, "waves somebody closer"),
+    "clap": _word("acting", 1.8, "claps"), "pray": _word("acting", 2.3, "palms together and a small bow, namaste or a prayer"), "bow": _word("whole", 2.0, "bows deeply", needs="up"), "salute": _word("acting", 1.4, "salutes"),
+    "fist_pump": _word("acting", 1.4, "pulls down a fist, yes!"), "celebrate": _word("whole", 2.1, "jumps for joy with both arms up", needs="up", ends="stand"),
+    "dance": _word("whole", 2.5, "dances", needs="up", stays=True), "spin": _word("whole", 1.5, "twirls once on one foot, for a dance", needs="up"), "reach": _word("acting", 1.5, "stretches an arm out as far as it goes: to partner, up or down", stays=True, near=.90),
+    # with somebody else
+    "hug": _word("together", 2.2, "steps up and hugs the partner. Give it to both of them", contact=.85, close=.27, stays=True), "pat": _word("together", 2.0, "pats the partner on the head, with at=chest on the shoulder", contact=.55, close=.58),
+    "hold_hands": _word("together", 1.6, "takes the hands of the partner", contact=.6, close=.66, stays=True), "help_up": _word("together", 2.3, "takes the hand of a partner on the ground and pulls. The partner does rise at the same time", contact=.75, close=.80, needs="up"),
+    "give": _word("together", 1.8, "hands the object over. The partner does take at the same time", contact=.75, close=.92, needs="up", thing=True, gives=True), "take": _word("together", 1.9, "receives an object with both hands", needs="up", stays=True),
+    # with an object
+    "pick_up": _word("object", 1.9, "bends down and picks the object up from the ground", needs="up", thing=True, takes=True), "put_down": _word("object", 1.6, "lays the object on the ground", needs="up", thing=True, loses=True),
+    "show": _word("object", 1.7, "holds the object up high, proudly", thing=True, stays=True), "admire": _word("object", 1.9, "holds the object in front of the eyes and looks at it closely", thing=True, stays=True),
+    "throw": _word("object", 1.45, "throws the object, to the partner or away", needs="up", thing=True, loses=True), "catch": _word("object", 1.5, "catches what the partner throws", needs="up", takes=True),
+    "eat": _word("object", 2.5, "eats the object in the hand", thing=True), "drink": _word("object", 2.4, "drinks from the cup in the hand", thing=True),
+    "play": _word("object", 2.08, "plays the instrument. Manner careful: shyly. Manner hard: wildly, with the whole body", thing=True, stays=True), "work": _word("object", 1.44, "works with both hands on what is in front: rolls dough, kneads, scrubs, drums", stays=True),
+    "hammer": _word("object", .95, "strikes with the tool again and again", thing=True, stays=True), "stir": _word("object", 1.28, "stirs with the tool", thing=True, stays=True),
+    "kick_ball": _word("object", 1.4, "kicks the ball with full force", needs="up", thing=True, loses=True), "overhead_kick": _word("object", 1.8, "throws the body back into the air and kicks the ball over the head, lands on the back", needs="up", ends="lie_back", thing=True, loses=True),
+    "bat": _word("object", 1.6, "swings the bat at a ball", needs="up", armed=True),
+    # to go
+    "walk": _word("travel", 2.0, "walks", needs="up"), "run": _word("travel", 1.6, "runs", needs="up"), "sneak": _word("travel", 2.4, "sneaks, bent low", needs="up"), "stagger": _word("travel", 2.2, "staggers, wounded or exhausted", needs="up"),
+    "crawl": _word("travel", 2.4, "crawls on all fours", ends="fours"), "back_off": _word("travel", 1.4, "walks backwards, eyes on the partner", needs="up"), "turn": _word("travel", .8, "turns round on the spot: to partner, away, camera", needs="up"),
+    # down and up
+    "crouch": _word("posture", .75, "crouches", needs="up", ends="crouch"), "kneel": _word("posture", 1.15, "goes down on one knee, also from lying or sitting", ends="kneel"), "sink_down": _word("posture", 1.8, "sinks onto both knees, or gets up onto the knees from lying", ends="knees"),
+    "sit": _word("posture", 1.7, "sits down on the ground, or sits up from lying", ends="sit"), "lie_down": _word("posture", 2.6, "lies down on the back", ends="lie_back"), "curl_up": _word("posture", 2.65, "curls up on the side", ends="curl"),
+    "rise": _word("posture", .95, "gets up from wherever they are", ends="up"), "relax": _word("posture", .9, "lowers fists or weapon and stands at ease", needs="up", ends="stand"), "guard": _word("posture", .55, "takes a fighting stance", needs="up", ends="guard"),
+    # through the air
+    "jump": _word("air", 1.4, "jumps up", needs="up"), "spring_up": _word("air", 1.35, "springs from lying on the back onto the feet in one jump, for a fighter or somebody full of joy", ends="stand"), "leap": _word("air", 1.7, "leaps far forward, over a gap or over somebody who dives, slides or rolls", needs="up"), "hop_back": _word("defence", 1.05, "leaps back out of reach", needs="up", safe=.38), "flip_back": _word("air", 1.55, "backflip", needs="up"),
+    "flip_front": _word("air", 1.5, "somersault forward", needs="up"), "cartwheel": _word("air", 1.65, "cartwheel", needs="up"), "roll": _word("defence", 1.5, "rolls forward over the shoulder", needs="up", safe=.45),
+    "slide": _word("defence", 1.45, "slides forward over the ground, one leg stretched, and ends in a crouch", needs="up", ends="crouch", safe=.45), "dive": _word("air", 1.5, "throws themselves forward and lands on the belly", needs="up", ends="lie_front"),
+    # to fight without a weapon
+    "punch_jab": _word("attack", .75, "quick punch with the front hand", contact=.24, reach=.92, reaction="hit_light"), "punch_cross": _word("attack", .85, "straight punch", contact=.30, reach=.95, reaction="hit_light"),
+    "punch_heavy": _word("attack", 1.2, "heavy punch with a wide wind-up", contact=.46, reach=.95, reaction="hit_heavy"), "uppercut": _word("attack", 1.2, "punch from below to the chin", contact=.42, reach=.80, reaction="knockdown", needs="up"),
+    "kick_low": _word("attack", .9, "low kick to the leg", contact=.32, reach=1.0, reaction="hit_light"), "kick_high": _word("attack", 1.1, "high round kick to the head", contact=.42, reach=1.05, reaction="hit_heavy"),
+    "kick_front": _word("attack", 1.2, "front kick to the chest", contact=.42, reach=1.05, reaction="hit_heavy", needs="up"), "kick_spin": _word("attack", 1.3, "spinning kick, throws the other one back", contact=.56, reach=1.15, reaction="thrown_back"),
+    "kick_jump": _word("attack", 1.6, "flying kick", contact=.66, reach=1.10, reaction="thrown_back", needs="up"), "sweep": _word("attack", 1.5, "drops low, whirls round once and kicks the legs away. The turn is already part of it. Works from a crouch", contact=.72, reach=.92, reaction="swept", ends="crouch"),
+    "push": _word("attack", 1.15, "pushes with both hands", contact=.36, reach=.72, reaction="stumble", needs="up", ends="stand"), "final_blow": _word("attack", 1.7, "the biggest punch, for the end of a fight", contact=.62, reach=.95, reaction="knockdown"),
+    # to fight with a weapon in the hand
+    "slash": _word("attack", 1.35, "wide cut from the side, at head, chest or legs", contact=.46, reach=1.45, reaction="hit_heavy", needs="up", armed=True), "chop": _word("attack", 1.4, "cut straight down from above", contact=.50, reach=1.40, reaction="knockdown", needs="up", armed=True),
+    "rising_cut": _word("attack", 1.4, "cut upwards from below", contact=.46, reach=1.40, reaction="thrown_back", needs="up", armed=True), "thrust": _word("attack", 1.25, "stab with a long lunge", contact=.42, reach=1.60, reaction="hit_heavy", needs="up", armed=True),
+    "spin_slash": _word("attack", 1.6, "whirls round once and cuts", contact=.72, reach=1.40, reaction="thrown_back", needs="up", armed=True), "aim": _word("whole", 1.3, "points the weapon at the partner and holds it there. To down: at somebody on the ground", needs="up", ends="guard", armed=True, stays=True),
+    # to defend
+    "duck": _word("defence", .95, "ducks under a blow and stays low", needs="up", ends="crouch", safe=.36), "dodge": _word("defence", .8, "dodges to the side", needs="up", safe=.24),
+    "block": _word("defence", 1.0, "blocks with both arms", needs="up", safe=.20), "parry": _word("defence", 1.05, "stops a blade with the own weapon", needs="up", ends="guard", armed=True, safe=.18),
+    # to be hit and to fall
+    "stumble": _word("reaction", 1.35, "staggers back and stays on the feet"), "hit_light": _word("reaction", .7, "is hit, the head snaps back"), "hit_heavy": _word("reaction", 1.1, "is hit hard and doubles up"),
+    "knockdown": _word("reaction", 1.3, "is knocked onto the back", ends="lie_back"), "thrown_back": _word("reaction", 1.0, "flies back and lands on the back", ends="lie_back"), "swept": _word("reaction", 1.2, "loses both feet and lands on the back", ends="lie_back"),
+    "trip": _word("reaction", 1.4, "trips and falls forward onto the belly", needs="up", ends="lie_front"), "collapse": _word("reaction", 2.0, "sinks onto the knees and falls on the face", ends="lie_front"),
+    "power_up": _word("whole", 1.1, "gathers strength with a roar, for heroes with powers and for creatures", needs="up"),
 }
-# These are found while the film is drawn: the floor, the other person, or what this person holds.
-FLOOR = {"ground_front": (.05, .60, -.80), "ground_side": (.55, .15, -.82), "ground_back": (.20, -.50, -.82)}
-PARTNER = {"partner_hand": (-.05, .90, -.25), "partner_shoulder": (-.05, .92, .05), "partner_face": (-.05, .90, .25), "partner_chest": (-.10, .92, -.08), "partner_back": (-.25, .85, -.05)}
-THING = {"thing": (-.20, .40, -.50), "thing_up": (-.20, .42, -.38), "thing_down": (-.20, .38, -.62), "thing_far": (.25, .52, -.25), "thing_farther": (.38, .52, -.15)}
-HAND_PLACES = {**HANDS, **FLOOR, **PARTNER, **THING}
-# Where a foot can be: (outwards, forwards, up) from the ground below the hips, in leg lengths.
-STANDING = {"under": (.11, .02, 0), "forward": (.12, .34, 0), "far_forward": (.13, .66, 0), "back": (.13, -.32, 0), "far_back": (.14, -.64, 0), "wide": (.36, .02, 0), "crossed": (-.10, .10, 0)}
-LIFTED = {"knee_up": (.10, .30, .58), "tucked": (.12, .26, .62), "kick_low": (.02, .85, .34), "kick_middle": (.0, .92, .92), "kick_high": (-.02, .74, 1.42), "kick_side": (.92, .10, .92),
-          "kick_back": (.08, -.85, .75), "straight_ahead": (.10, .97, .92), "trailing": (.14, -.55, .42), "hanging": (.13, .02, .04)}
-FEET = {**STANDING, **LIFTED}
-SPEEDS = ("flow", "snap", "hold")
-# lowest and highest of every number in a beat
-LIMITS = {"time": (0, 6), "hips": (.05, 1.7), "forward": (-4, 5), "side": (-3, 3), "roll_over": (-760, 760), "spin": (-1100, 1100),
-          "lean": (-60, 80), "bend": (-45, 45), "twist": (-80, 80), "look_up": (-50, 50), "look_side": (-70, 70)}
-BEAT = ("time", "what", "speed", *list(LIMITS)[1:], "left_hand", "right_hand", "left_foot", "right_foot")
-LIMBS = {"right_hand": "rh", "left_hand": "lh", "right_foot": "rf", "left_foot": "lf", "thing": "thing"}
-TARGETS = ("head", "chest", "knee")
-FORCES = {"light": "hit_light", "heavy": "hit_heavy", "throws": "thrown_back"}
-BEATS = 3, 16
-FASTEST = 9.0  # metres in each second: nobody runs or falls faster than this here
-OWN = re.compile(r"own_[a-z0-9_]{1,27}")
+# What a body without hands can do, or on four legs. Everything else is played by the nearest of these.
+ANIMAL = ("stay", "sniff", "look", "nod", "shake_head", "shiver", "cry", "listen", "walk", "run", "sneak", "stagger", "turn", "crouch", "sit", "lie_down", "curl_up", "rise", "jump", "leap", "hop_back", "roll", "celebrate", "hug", "admire", "eat", "drink", "shout",
+          "bow", "punch_jab", "punch_cross", "punch_heavy", "kick_low", "kick_high", "kick_spin", "final_blow", "dodge", "duck", "block", "stumble", "hit_light", "hit_heavy", "knockdown", "thrown_back", "trip", "collapse", "power_up", "guard", "relax")
+NEAREST = {"laugh": "celebrate", "clap": "celebrate", "wave": "celebrate", "fist_pump": "celebrate", "dance": "celebrate", "spin": "celebrate", "salute": "nod", "shrug": "shake_head", "sigh": "look", "gasp": "hop_back", "think": "listen", "facepalm": "shake_head", "heart": "nod",
+           "shade_eyes": "look", "cross_arms": "stay", "hands_on_hips": "stay", "stretch": "bow", "pant": "stay", "point": "look", "beckon": "nod", "pray": "bow", "reach": "look", "wipe_tears": "cry", "pat": "hug", "hold_hands": "hug", "help_up": "hug", "give": "admire", "take": "admire",
+           "pick_up": "admire", "put_down": "admire", "show": "look", "throw": "shake_head", "catch": "jump", "play": "stay", "work": "admire", "hammer": "stay", "stir": "stay", "kick_ball": "kick_low", "overhead_kick": "jump", "bat": "kick_low", "crawl": "sneak", "back_off": "walk",
+           "kneel": "sit", "sink_down": "lie_down", "spring_up": "jump", "flip_back": "hop_back", "flip_front": "leap", "cartwheel": "leap", "slide": "leap", "dive": "leap", "uppercut": "punch_heavy", "kick_front": "kick_high", "kick_jump": "final_blow", "sweep": "kick_low", "push": "punch_heavy",
+           "slash": "punch_cross", "chop": "punch_heavy", "rising_cut": "kick_high", "thrust": "punch_heavy", "spin_slash": "kick_spin", "aim": "guard", "parry": "block", "swept": "knockdown", "wipe": "stay"}
+FORCE = {"soft": "hit_light", "hard": "thrown_back", "angry": "knockdown"}  # a cut or a front kick in this manner
 
 
-def _number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and abs(value) != float("inf")
+HEAD = ("look", "nod", "shake_head")  # only moves the head, so arms that are crossed stay crossed
+KEEPS = ("reach", "aim", "cross_arms", "hands_on_hips", "cry", "shiver", "heart", "hug", "hold_hands")  # goes on in the next shot, too, until that body does something else
 
 
-def in_air(beat):
-    """Nothing carries the body in this beat: it is higher than it can stand, or both feet are up although it does not sit or lie."""
-    return beat["hips"] > 1.04 or beat["left_foot"] in LIFTED and beat["right_foot"] in LIFTED and beat["hips"] > .45
+def apart(name):
+    """Metres between two grown-ups when one of them has come near enough for this action."""
+    word = ACTIONS.get(name, {})
+    return word.get("reach") or word.get("close") or word.get("near")
 
 
-def check_move(move):
-    """Plain sentences about everything that is wrong. An empty list means "fine"."""
-    if not isinstance(move, dict) or set(move) != {"id", "name", "beats", "loop", "strike", "takes", "release"}:
-        return ["An own move needs id, name, beats, loop, strike, takes and release."]
-    if not isinstance(move["id"], str) or not OWN.fullmatch(move["id"]):
-        return ["The ID of an own move starts with own_ and has only lower-case letters, digits and _."]
-    if not isinstance(move["name"], str) or not 1 <= len(move["name"].strip()) <= 80 or type(move["loop"]) is not bool:
-        return [f"{move['id']}: give the move a short name, and say if it repeats."]
-    beats = move["beats"]
-    if not isinstance(beats, list) or not BEATS[0] <= len(beats) <= BEATS[1]:
-        return [f"{move['id']}: use {BEATS[0]} to {BEATS[1]} beats."]
-    problems = []
-    for n, beat in enumerate(beats, 1):
-        if not isinstance(beat, dict) or set(beat) != set(BEAT):
-            return [f"{move['id']}, beat {n}: it must have exactly these fields: {', '.join(BEAT)}."]
-        for name, (low, high) in LIMITS.items():
-            if not _number(beat[name]) or not low <= beat[name] <= high:
-                problems.append(f"{move['id']}, beat {n}: {name} must be {low} to {high}.")
-        for name, places in (("left_hand", HAND_PLACES), ("right_hand", HAND_PLACES), ("left_foot", FEET), ("right_foot", FEET), ("speed", SPEEDS)):
-            if not isinstance(beat[name], str) or beat[name] not in places:
-                problems.append(f"{move['id']}, beat {n}: {name} {beat[name]!r} is not available. Use one of: {', '.join(places)}.")
-        if not isinstance(beat["what"], str) or len(beat["what"]) > 160:
-            problems.append(f"{move['id']}, beat {n}: say in a few words what happens.")
-    if problems:
-        return problems
-    if beats[0]["time"] != 0:
-        problems.append(f"{move['id']}: the first beat is at time 0.")
-    for n, (a, b) in enumerate(zip(beats, beats[1:]), 2):
-        long = b["time"] - a["time"]
-        if long < .04:
-            problems.append(f"{move['id']}, beat {n}: the times must rise by at least 0.05 seconds.")
-        elif abs(b["forward"] - a["forward"]) / long > FASTEST or abs(b["side"] - a["side"]) / long > FASTEST:
-            problems.append(f"{move['id']}, beat {n}: nobody gets that far in {long:.2f} seconds. Give it more time or less way.")
-        elif abs(b["roll_over"] - a["roll_over"]) / long > 1500 or abs(b["spin"] - a["spin"]) / long > 1500:
-            problems.append(f"{move['id']}, beat {n}: this turn is too fast. Give it more time.")
-    if in_air(beats[0]) or in_air(beats[-1]):
-        problems.append(f"{move['id']}: it must start and end on the ground, with one foot down, or sitting or lying.")
-    if beats[-1]["time"] < .5:
-        problems.append(f"{move['id']}: it needs at least half a second.")
-    strike = move["strike"]
-    if strike is not None:
-        if (not isinstance(strike, dict) or set(strike) != {"beat", "with", "at", "force"} or type(strike["beat"]) is not int or not 1 <= strike["beat"] < len(beats)
-                or strike["with"] not in LIMBS or strike["at"] not in TARGETS or strike["force"] not in FORCES):
-            problems.append(f"{move['id']}: a strike needs the number of its beat, counted from 0 and not the first, and what hits where with which force.")
-        elif beats[strike["beat"]]["time"] < .12:
-            problems.append(f"{move['id']}: nobody can hit earlier than 0.12 seconds after the start.")
-    for name, words in (("takes", "takes is the number of the beat in which the thing is picked up"), ("release", "release is the number of the beat in which the thing leaves the hand")):
-        if move[name] is not None and (type(move[name]) is not int or not 0 < move[name] < len(beats)):
-            problems.append(f"{move['id']}: {words}, or null.")
-    if not problems and None not in (move["takes"], move["release"]) and move["takes"] >= move["release"]:
-        problems.append(f"{move['id']}: a thing can only be let go after it was picked up.")
+def reaction(name, how=None):
+    """What an attack does to somebody who does not get out of the way."""
+    word = ACTIONS[name]
+    if word["kind"] != "attack":
+        return None
+    if word.get("armed") or name == "kick_front":
+        return FORCE.get((how or {}).get("manner"), word["reaction"])
+    return word["reaction"]
+
+
+def natural(name, posture="stand", to=None):
+    """How long an action takes if nobody wants anything else."""
+    return (PULLED if to == "partner" and posture in PULLED else RISE).get(posture, .95) if name == "rise" else HALFWAY.get((name, posture), ACTIONS[name]["seconds"])
+
+
+def pace(name, how=None, posture="stand"):
+    """How much longer an action takes than it naturally does."""
+    word, how = ACTIONS[name], how or {}
+    if word["kind"] in ("attack", "defence", "reaction") or name == "power_up":  # a blow keeps its force, whoever ducks has to be in time, and things fall as fast as they fall
+        return 1.0
+    if how.get("seconds") and word["kind"] != "travel" and not word.get("stays"):
+        return max(.55, min(2.6, how["seconds"] / natural(name, posture, how.get("to"))))
+    return PACE.get(how.get("manner"), 1.0)
+
+
+def seconds(name, how=None, posture="stand"):
+    """How long an action takes."""
+    how, word = how or {}, ACTIONS[name]
+    if how.get("seconds") and (word.get("stays") or name == "rise" or name in SPEED or name in ("stay", "laugh", "think", "wave", "clap", "pant")):  # these go on for as long as it takes
+        return how["seconds"]
+    if name in SPEED:
+        if how.get("metres"):
+            return round(max(.6, how["metres"] / (SPEED[name] * FASTER.get(how.get("manner"), 1.0)) + .45), 2)
+        return ACTIONS[name]["seconds"]
+    return natural(name, posture, how.get("to")) * pace(name, how, posture)
+
+
+def ends(name, posture):
+    """The posture after an action that began in this one."""
+    after = ACTIONS[name].get("ends")
+    if after == "up" or after is None and ACTIONS[name].get("needs") == "up" and posture in LOW:
+        return "stand"
+    if after is None and ACTIONS[name]["kind"] == "attack":
+        return "guard"
+    return after or posture
+
+
+def check_how(name, how):
+    """Plain sentences about everything that is wrong with the wishes for an action. An empty list means "fine"."""
+    if not isinstance(how, dict):
+        return [f"{name}: the wishes must be an object."]
+    problems = [f"{name}: {key} is not a wish. Use {', '.join([*WISHES, *NUMBERS])}." for key in how if key not in WISHES and key not in NUMBERS]
+    for key, values in WISHES.items():
+        if key in how and (how[key] not in values or isinstance(how[key], bool) != (key in ("mirror", "moving"))):
+            problems.append(f"{name}: {key} {how[key]!r} is not available. Use one of: {', '.join(map(str, values))}.")
+    for key, (low, high) in NUMBERS.items():
+        value = how.get(key)
+        if key in how and (not isinstance(value, (int, float)) or isinstance(value, bool) or not low <= value <= high):
+            problems.append(f"{name}: {key} must be {low} to {high}.")
     return problems
 
 
-def check_moves(moves):
-    if not isinstance(moves, list) or len(moves) > 40:
-        return ["Own moves must be a list of at most 40."]
-    problems = [problem for move in moves for problem in check_move(move)]
-    names = [move["id"] for move in moves if isinstance(move, dict) and isinstance(move.get("id"), str)]
-    return problems + (["Two own moves have the same ID."] if len(set(names)) < len(names) else [])
-
-
-def settle(move):
-    """Small slips of a model are put right instead of paying for a second answer."""
-    if not isinstance(move, dict) or not isinstance(move.get("beats"), list):
-        return move
-    beats = []
-    for beat in move["beats"]:
-        if not isinstance(beat, dict):
-            return move
-        beat = {name: beat.get(name) for name in BEAT}
-        for name, (low, high) in LIMITS.items():
-            if _number(beat[name]):
-                beat[name] = round(min(high, max(low, beat[name])), 3)
-        if isinstance(beat["what"], str):
-            beat["what"] = beat["what"][:160]
-        beats.append(beat)
-    if not all(_number(b["time"]) for b in beats) or not beats:
-        return {**move, "beats": beats}
-    first = beats[0]["time"]
-    for beat in beats:
-        beat["time"] = round(beat["time"] - first, 3)
-    kept, place = [beats[0]], {0: 0}
-    for n, beat in enumerate(beats[1:], 1):  # two poses at the same moment: the later one counts
-        if beat["time"] - kept[-1]["time"] < .04:
-            kept[-1] = {**beat, "time": max(beat["time"], kept[-1]["time"]) if len(kept) > 1 else 0}
-        else:
-            kept.append(beat)
-        place[n] = len(kept) - 1
-    for end in (kept[0], kept[-1]):  # a move that starts in the middle of a run still has one foot on the ground
-        if _number(end["hips"]) and end["left_foot"] in FEET and end["right_foot"] in FEET and in_air(end):
-            end["hips"] = min(1, end["hips"])
-            if end["left_foot"] in LIFTED and end["right_foot"] in LIFTED:
-                end["left_foot" if FEET[end["left_foot"]][2] <= FEET[end["right_foot"]][2] else "right_foot"] = "under"
-    last = kept[-1]
-    if all(_number(last[name]) for name in ("hips", "roll_over")) and last["hips"] < .4 and abs((last["roll_over"] + 180) % 360 - 180) > 55:
-        for foot, down in (("left_foot", "under"), ("right_foot", "forward")):  # who lies there does not keep the legs in the air
-            if last[foot] in LIFTED:
-                last[foot] = down
-    strike = move.get("strike")
-    if isinstance(strike, dict) and strike.get("beat") in place:
-        strike = {**strike, "beat": place[strike["beat"]]}
-    return {**move, "beats": kept, "strike": strike, **{name: place.get(move.get(name), move.get(name)) if move.get(name) is not None else None for name in ("takes", "release")}}
-
-
-def about(move):
-    """The entry that the catalogue would have for this move."""
-    beats, strike = move["beats"], move["strike"]
-    found = {"label": move["name"], "kind": "attack" if strike else "own", "seconds": beats[-1]["time"], "contact": None, "reaction": None}
-    if any(beat[hand] in PARTNER for beat in beats for hand in ("left_hand", "right_hand")):
-        found["partner"] = True  # it needs somebody to be touched
-    if strike:
-        found |= {"contact": beats[strike["beat"]]["time"], "reaction": FORCES[strike["force"]]}
-    return found
-
-
-def beats_schema(strikes=False, thing=False, partner=False, takes=False):
-    """The fixed answer format for the model that writes one move. Places that make no sense here are not offered."""
-    def number(low, high):
-        return {"type": "number", "minimum": low, "maximum": high}
-
-    def one_of(names):
-        return {"type": "string", "enum": list(names)}
-
-    def closed(properties):
-        return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
-    hands = {**HANDS, **FLOOR, **(PARTNER if partner else {}), **(THING if thing else {})}
-    beat = closed({"time": number(*LIMITS["time"]), "what": {"type": "string", "maxLength": 100}, "speed": one_of(SPEEDS), **{name: number(*LIMITS[name]) for name in list(LIMITS)[1:]},
-                   "left_hand": one_of(hands), "right_hand": one_of(hands), "left_foot": one_of(FEET), "right_foot": one_of(FEET)})
-    answer = {"beats": {"type": "array", "items": beat, "minItems": BEATS[0], "maxItems": BEATS[1]}}
-    if strikes:
-        answer |= {"hit_beat": {"type": "integer", "minimum": 1, "maximum": BEATS[1] - 1}, "hits_with": one_of([limb for limb in LIMBS if thing or limb != "thing"]),
-                   "hits_at": one_of(TARGETS), "force": one_of(FORCES)}
-    if thing:
-        answer |= {"lets_go_beat": {"type": "integer", "minimum": -1, "maximum": BEATS[1] - 1}}
-    if takes:
-        answer |= {"takes_beat": {"type": "integer", "minimum": 1, "maximum": BEATS[1] - 1}}
-    return closed(answer)
+def about(name):
+    """The entry that the catalogue would have for this word."""
+    word = ACTIONS[name]
+    kind = {"acting": "gesture", "whole": "gesture", "together": "gesture", "object": "gesture", "posture": "stance", "air": "travel"}.get(word["kind"], word["kind"])
+    return {"label": name.replace("_", " ").capitalize(), "kind": kind, "seconds": word["seconds"], "contact": word.get("contact"), "reaction": word.get("reaction"), "partner": word["kind"] == "together"}

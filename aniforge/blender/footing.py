@@ -6,7 +6,7 @@ Poses are those of moves.py and beasts.py. Distances are metres, times are body 
 
 import math
 
-from moves import ease
+from moves import ease, tipped
 
 STILL = .16   # metres in each second. A foot that is slower than this stands
 SHORT = .045  # metres. A smaller shift is not worth a step, so the foot stays
@@ -49,7 +49,7 @@ def plant(poses, times, leg, wide=1.0, feet=("lf", "rf")):
     count = len(poses)
     signs = {foot: 1 if foot[0] == "l" else -1 for foot in feet}
     spots = {foot: [_spot(pose, foot, signs[foot], leg, wide) for pose in poses] for foot in feet}
-    ground = {foot: [pose[foot][2] <= LIFT and pose["up"] < .02 and abs(pose["pitch"]) < 20 for pose in poses] for foot in feet}
+    ground = {foot: [pose[foot][2] <= LIFT and pose["up"] < .02 and tipped(pose) < 20 for pose in poses] for foot in feet}
     moving = {}
     for foot, at in spots.items():
         flags = [False] * count
@@ -122,19 +122,20 @@ def plant(poses, times, leg, wide=1.0, feet=("lf", "rf")):
 
 
 def apart(one, two, times, distances, least, blows=()):
-    """Two bodies cannot be in the same place. Both give way, already before they would meet and until a little after.
+    """Two bodies cannot be in the same place. How many metres both together have to give way in every frame, already before they would meet and until a little after.
 
-    one, two: the poses of two people who face each other. distances: how far apart they are in every frame. least: how far they have to be.
+    one, two: the poses of two people. distances: how far apart they are in every frame. least: how far they have to be, one number or one for every frame.
     times: the body time of every frame. blows: the moments at which one of them hits the other. There they are exactly as close as the blow needs.
     """
-    missing = [max(0.0, least - far) if abs(a["pitch"]) < 40 and abs(b["pitch"]) < 40 else 0.0 for a, b, far in zip(one, two, distances)]
+    least = least if isinstance(least, (list, tuple)) else [least] * len(times)
+    missing = [max(0.0, room - far) if tipped(a) < 40 and tipped(b) < 40 else 0.0 for a, b, far, room in zip(one, two, distances, least)]
     if not any(missing):
-        return
-    for n, poses in enumerate(zip(one, two)):
+        return [0.0] * len(times)
+    out = []
+    for n in range(len(times)):
         way = max((gap * math.exp(-((n - m) / 5) ** 2) for m, gap in enumerate(missing) if abs(n - m) < 16), default=0.0)
-        way *= min((ease(abs(times[n] - moment) / .3) for moment in blows), default=1.0)
-        for pose in poses:
-            pose["fwd"] -= way / 2
+        out.append(way * min((ease(abs(times[n] - moment) / .3) for moment in blows), default=1.0))
+    return out
 
 
 def drag(poses, times, leg, blows=(), arms=True):
@@ -161,7 +162,7 @@ def drag(poses, times, leg, blows=(), arms=True):
                 vh += (-160 * height - 15 * vh - push[2]) * d
                 forward, side, height = forward + vf * d, side + vs * d, height + vh * d
         free = min((min(1, abs(times[n] - moment) / .14) for moment in blows), default=1)
-        free = free * free * (1 - min(1, abs(pose["pitch"]) / 60))
+        free = free * free * (1 - min(1, tipped(pose) / 60))
         f, s, h = (max(-.16, min(.16, value)) * free for value in (forward, side, height))
         pose["nod"] += 62 * f + 40 * h
         pose["lean"] += 20 * f

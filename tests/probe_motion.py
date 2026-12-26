@@ -21,11 +21,6 @@ from shoot import Shot, Studio  # noqa: E402
 
 job = json.loads((job_dir / "job.json").read_text(encoding="utf-8"))
 catalogue = json.loads((SOURCE / "aniforge/shared/catalogue.json").read_text(encoding="utf-8"))
-if job.get("moves"):
-    from formats import menu
-    from written import learn
-    learn(job["moves"])
-    catalogue["moves"] = menu(job["moves"])
 cast = {c["id"]: c for c in job["characters"]}
 studios, report = {}, []
 for shot in job["shots"]:
