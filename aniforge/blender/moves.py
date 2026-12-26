@@ -266,10 +266,33 @@ def line_up(keys, contact=None, snaps=()):
     return times, rows, speeds_in, speeds_out
 
 
+def swings(move):
+    """The way of each hand that does not strike. Two places far apart around the shoulder are joined by a third one between them, past the front of
+    the body, as an arm swings. The straight way would lead through the shoulder: the arm would fold and turn over within one frame."""
+    contact, snaps, out = move.get("contact"), move.get("snaps", ()), {}
+    for hand in {"lh", "rh"} - {move.get("limb")}:
+        keys = []
+        for t, one in move["keys"]:
+            if keys:
+                (begin, before), here = (keys[-1][0], keys[-1][1][hand]), one[hand]
+                a, b = math.hypot(*before), math.hypot(*here)
+                between = [p / max(a, .01) + q / max(b, .01) for p, q in zip(before, here)]
+                size = math.hypot(*between)  # 2 for the same direction, 0 for opposite ones
+                if min(a, b) > .15 and size < 1.5:
+                    opposite = max(0.0, 1 - size)
+                    between = [v + more * opposite for v, more in zip(between, (.35, .50, -.70))]
+                    far = (a + b) * .43 / math.hypot(*between)
+                    late = .66 if t == contact else .60 if t in snaps else .5  # where the hand is halfway
+                    keys.append((begin + (t - begin) * late, {hand: tuple(v * far for v in between)}))
+            keys.append((t, {hand: one[hand]}))
+        out[hand] = line_up(keys, contact, snaps)
+    return out
+
+
 @lru_cache(maxsize=None)
 def _track(name, manner=None):
     move = MANNERS[manner]["idle"] if manner else MOVES[name]
-    return line_up(move["keys"], move.get("contact"), move.get("snaps", ()))
+    return line_up(move["keys"], move.get("contact"), move.get("snaps", ())), swings(move)
 
 
 def _between(track, t, column):
@@ -285,15 +308,10 @@ def _between(track, t, column):
     return a + f * f * (3 - 2 * f) * (b - a) + f * (1 - f) * ((1 - f) * u - f * v)
 
 
-def _round(track, t, column, now):
-    """A hand swings around its shoulder. The straight way between two poses would lead through the body, with a folded arm."""
-    times, rows, _, _ = track
-    i = next((n for n in range(1, len(times)) if t <= times[n]), None)
-    if i is None or t <= times[0]:
-        return now
-    a, b = (math.hypot(*row[column:column + 3]) for row in (rows[i - 1], rows[i]))
-    f = (t - times[i - 1]) / (times[i] - times[i - 1])
-    far = (a + (b - a) * ease(f)) * (1 - .30 * math.sin(math.pi * f))  # the elbow bends a little on the way
+def _round(now, before, after, f):
+    """A hand between two places keeps its distance from the shoulder. before, after: both places. f: how much of the way is done."""
+    a, b = math.hypot(*before), math.hypot(*after)
+    far = (a + (b - a) * f) * (1 - .30 * math.sin(math.pi * f))  # the elbow bends a little on the way
     short = far - math.hypot(*now)
     if short <= 0:
         return now
@@ -338,7 +356,7 @@ def stride(name, phase, manner=None, much=1.0):
     size = longer * (.30 + .70 * much)
     duty, ahead, behind, run = kind["duty"], kind["ahead"] * size, kind["behind"] * size, name == "run"
     pull = -(ahead + behind) / duty * (1 - duty)  # the speed of a standing foot, for the time that a foot is in the air
-    way = higher * (.25 + .75 * much)
+    way = min(1.05, higher) * (.25 + .75 * much) if run else higher * (.25 + .75 * much)  # who runs has the heel high already, and it never goes through the hips
 
     def foot(p):
         """(forwards, up, toes down)"""
@@ -414,8 +432,9 @@ def _read(name, t, move, manner=None):
     return read(_track(name, manner), REST, t, move)
 
 
-def read(track, rest, t, move):
-    """The pose at second t. In a blow or a fall some parts of the body are early and some are late."""
+def read(tracks, rest, t, move):
+    """The pose at second t. In a blow or a fall some parts of the body are early and some are late. tracks: of the whole body, and of the hands of a person."""
+    track, hands = tracks
     seconds, column, out = move.get("seconds", math.inf), 0, {}
     # Early and late parts meet again at both ends, so moves still join.
     room = min(1.0, t / .08, (seconds - t) / .08) if "contact" in move or move.get("face") or move.get("own") else 0
@@ -423,9 +442,10 @@ def read(track, rest, t, move):
     for part, usual in rest.items():
         now = t + room * AHEAD.get(part, -.025 if part in free else 0)
         size = len(usual) if isinstance(usual, tuple) else 1
-        values = tuple(_between(track, now, column + n) for n in range(size))
-        if part in ("lh", "rh") and rest is REST and part != move.get("limb"):  # a punch does go straight
-            values = _round(track, now, column, values)
+        if part in hands:  # a punch goes straight, everything else goes round
+            values = tuple(_between(hands[part], now, n) for n in range(3))
+        else:
+            values = tuple(_between(track, now, column + n) for n in range(size))
         out[part] = values if isinstance(usual, tuple) else values[0]
         column += size
     if "flight" in move and move["flight"][0] < t < move["flight"][1]:
@@ -479,7 +499,7 @@ def play(entry, t, manner=None):
     own = MANNERS[manner or "steady"]
     if entry.get("library"):
         if "track" not in entry:
-            entry["track"] = line_up(entry["keys"], entry.get("contact"), entry.get("snaps", ()))
+            entry["track"] = line_up(entry["keys"], entry.get("contact"), entry.get("snaps", ())), swings(entry)
         t = t % entry["seconds"] if entry.get("loop") else min(max(t, 0), entry["seconds"])
         now = read(entry["track"], REST, t, entry)
         return now if not own or "contact" in entry or entry.get("face") or not entry.get("calm") else coloured(now, own, .5)
@@ -588,7 +608,9 @@ class Part:
         """(metres gone, share of a cycle, speed) at every 96th of a second of a walk."""
         act = self.acts[n]
         whole = max(0.0, self._until(n) - act["start"])
-        key = n, act["start"], whole, act["metres"], act.get("seconds"), len(self.acts)
+        goes = n and "gait" in self.acts[n - 1]["entry"] and self._until(n - 1) > act["start"] - .02  # the feet go on where the last walk has left them
+        begins = self._path(n - 1)[-1][1] if goes else act.get("phase", self.phase if act.get("moving") else 0.0 if not act["start"] and act["metres"] is None else .30)  # from a stand: one foot stays, the other one goes
+        key = n, act["start"], whole, act["metres"], act.get("seconds"), len(self.acts), begins
         if key in self._paths:
             return self._paths[key]
         entry, body = act["entry"], self.body
@@ -599,7 +621,7 @@ class Part:
         for a, b in zip(paces, paces[1:]):
             gone.append(gone[-1] + full * (a + b) / 192)
         much = act["metres"] / gone[-1] if act["metres"] is not None and gone[-1] > 1e-6 else 1.0
-        turns, out = act.get("phase", self.phase if act.get("moving") else 0.0 if not act["start"] and act["metres"] is None else .30), []  # from a stand: one foot stays, the other one goes
+        turns, out = begins, []
         for i, (pace, way) in enumerate(zip(paces, gone)):
             if i:
                 step = (cycle if self.person else body.cycle)(name, self.leg, manner, pace)
@@ -768,7 +790,10 @@ class Part:
             time = turning if part == "turn" else long
             if local < time:
                 if isinstance(pair, list):
-                    now[part] = tuple(v + carried(gap, pace, local, time) for v, (gap, pace) in zip(now[part], pair))
+                    goal = now[part]
+                    now[part] = tuple(v + carried(gap, pace, local, time) for v, (gap, pace) in zip(goal, pair))
+                    if self.person and part in ("lh", "rh") and "contact" not in move:
+                        now[part] = _round(now[part], tuple(v + gap for v, (gap, _) in zip(goal, pair)), goal, 1 - carried(1.0, 0.0, local, time))
                 else:
                     now[part] += carried(*pair, local, time)
         return now

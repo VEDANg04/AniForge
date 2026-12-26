@@ -14,14 +14,14 @@ from constructed import geometry
 from look import add_outline, glow, linear, mesh_object
 from moves import ease, tipped
 from paint import paint
-from people import FORWARD, LEFT, UP, join, toward, turned
+from people import FORWARD, LEFT, UP, elbow_way, join, toward, turned
 from performance import steer
 
 GRIP = .060, .027  # from the wrist to the middle of a closed hand: along the hand, and out of the palm
 CURLS = {"weapon": .96, "fist": .96, "hang": .96, "palm": .22, "body": .55, "ground": 0}
 FALL = 9.81
 LOB = 1.45  # metres that a ball goes up before somebody kicks it over the own head
-FADE = .22  # seconds in which a hand lets go of a place after an action
+FADE = .28  # seconds in which a hand goes from what one action wants to what the next one wants
 # Fingers of an empty hand, as the share of a fist: index, middle, ring, little, thumb.
 FINGERS = {"open": [[.06] * 3] * 5, "fist": [[1.0] * 3] * 5, "point": [[.03] * 3, [.92] * 3, [.95] * 3, [.96] * 3, [.55] * 3]}
 
@@ -55,6 +55,17 @@ def axes(x, z):
     return Matrix((x, z.cross(x), z)).transposed()
 
 
+def meet(goals):
+    """How much a hand goes, where to, and its two directions, while it is on its way from one place to another. goals: [(how much, (place, along the fingers, out of the palm))]"""
+    total, spot, turn = 0.0, Vector(), None
+    for much, (there, along, palm) in goals:
+        total += much
+        spot += there * much
+        now = axes(along, palm).to_quaternion()
+        turn = now if turn is None else turn.slerp(now, much / total)
+    return min(1.0, total), spot / total, turn @ Vector((1, 0, 0)), turn @ Vector((0, 0, 1))
+
+
 def hand_axes(person, side):
     """Directions in the world: along the hand, towards the thumb, out of the palm. In the resting pose the thumb points forward."""
     rest = person.rest
@@ -63,10 +74,6 @@ def hand_axes(person, side):
     palm = ahead.cross(thumb) * (1 if side == "left" else -1)
     turn = person.world.to_quaternion() @ person.turns[f"{side}Hand"]
     return turn @ ahead, turn @ thumb, turn @ palm
-
-
-def tipped_over(pose):
-    return tipped(pose) > 40
 
 
 def has_hands(person):
@@ -124,6 +131,7 @@ class Holder:
         self.actor, self.thing = actor, thing
         self.flown, self.lies = None, None  # its flight once it was let go, and where it waits to be picked up
         self.marks = []  # (moment, place) of everything it hits
+        self.free = None  # (moment, where each hand is before it goes to any place)
         self.mouth = not has_hands(actor.person)
 
     def weapon(self):
@@ -136,9 +144,10 @@ class Holder:
         return self.weapon() or ("full" if full else None)
 
     def _uses(self, act):
-        """Whether this action does something with the object. All others leave the arm to it."""
+        """Whether this action does something with the object, or needs both arms to turn over. All others leave the arm to it."""
         entry = act["entry"] if act else {}
-        return bool(entry.get("armed") or entry.get("release") is not None or entry.get("takes") is not None or act and act["move"] in ("show", "admire", "aim", "eat", "drink", "play", "work", "hammer", "stir", "guard", "parry", "duck", "slide"))
+        turns = entry.get("hard") and (entry.get("flights") or entry.get("ground"))
+        return bool(turns or entry.get("armed") or entry.get("release") is not None or entry.get("takes") is not None or act and act["move"] in ("show", "admire", "aim", "eat", "drink", "play", "work", "hammer", "stir", "guard", "parry", "duck", "slide"))
 
     # --- where the object is ---
 
@@ -152,10 +161,10 @@ class Holder:
             return None
         if self.lies is None:
             person = self.actor.person
-            before = person.turns, person.places, person.world, person.clock
+            before = person.turns, person.places, person.world, person.clock, person.pose
             self.actor.stand(moment)
             there = self.held()
-            person.turns, person.places, person.world, person.clock = before
+            person.turns, person.places, person.world, person.clock, person.pose = before
             corners = [there @ Vector([(self.thing.low, self.thing.high)[i][n] for n, i in enumerate(which)]) for which in ((a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1))]
             self.lies = Matrix.Translation((0, 0, .01 - min(corner.z for corner in corners))) @ there  # on the ground, right below the hand
         return self.lies, 1 - ease((body - moment) / .16)
@@ -305,90 +314,122 @@ class Holder:
 
     # --- what the hands do ---
 
+    def _blended(self, what, body, seconds, count=None):
+        """{name: how much} at this moment. what(action, moment) gives it for one action alone, and None stands for the time before the first one.
+        At the start of an action it goes over from what the action before has left, so that no hand jumps."""
+        acts = self.actor.part.acts
+        n = next((i for i in reversed(range(len(acts) if count is None else count)) if acts[i]["start"] <= body), None)
+        if n is None:
+            return what(None, body)
+        now, start = what(acts[n], body), acts[n]["start"]
+        left = 0.0 if start <= 0 and acts[n].get("moving") else 1 - ease((body - start) / seconds)
+        if left <= 0:
+            return now
+        before = self._blended(what, start, seconds, n)
+        return {name: now.get(name, 0.0) * (1 - left) + before.get(name, 0.0) * left for name in {**now, **before}}
+
+    def _has(self, body):
+        """0 to 1: how much the hands have the object. It grows when it is picked up, and ends right before it is let go."""
+        if self.thing is None or self._flight(body) is not None:
+            return 0.0
+        waits = self._waiting(body)
+        go = next((act["start"] + act["entry"]["release"] for act in self.actor.part.acts if act["entry"].get("release") is not None), None)
+        return (1 - waits[1] if waits else 1.0) * (1.0 if go is None else ease((go - body) / .12))
+
+    def _carries(self, act, body):
+        """How much the right arm only carries the object, and how much of that while the body walks. An action that uses it has its own way."""
+        part = self.actor.part
+        much = 0.0 if self.thing.weapon and (part._ends(act) if act else part.posture) == "guard" else 1.0
+        entry = act["entry"] if act else {}
+        if self._uses(act):
+            much *= 0.0 if entry.get("stay") or entry.get("loop") else ease((body - act["start"] - entry["seconds"]) / .4)
+        return {"hangs": much, "walks": much * ("gait" in entry)}
+
     def ready(self, pose, body):
         """Changes a pose so that the arms carry what they hold. Before the body is placed."""
         if self.thing is None or self.mouth or self._flight(body) is not None:
             return
-        act = self.actor.part.act_at(body)
         waits = self._waiting(body)
         if waits and waits[1] > .5:
             return
-        entry, local = (act["entry"], body - act["start"]) if act else ({}, 9.0)
-        much = 1.0
-        if self._uses(act):
-            long = entry["seconds"]
-            much = max(1 - ease(local / .3), 0.0 if entry.get("stay") or entry.get("loop") or local < long else ease((local - long) / .4))
-        posture = self.actor.part._ends(act) if act else self.actor.part.posture
-        if self.thing.hold == "fist" and much:
-            if self.thing.weapon and posture == "guard":
-                return
-            if tipped_over(pose):
-                hand, blade = pose["rh"], (.75, .10, -.10)
-            elif self.thing.weapon:  # the arm hangs, and the point is low in front
-                hand, blade = pose["rh"] if "gait" in entry else (.16, .10, -.90), pose["blade"] if "gait" in entry else (.10, .72, -.66)
+        arm = self._blended(self._carries, body, .3)
+        much = arm["hangs"]
+        if much < .001:
+            return
+        walks, down = arm["walks"] / much, max(0.0, min(1.0, (tipped(pose) - 25) / 30))
+        between = lambda a, b, f: tuple(x + (y - x) * f for x, y in zip(a, b))
+        if self.thing.hold == "fist":
+            if self.thing.weapon:  # the arm hangs, and the point is low in front
+                hand, blade = between((.16, .10, -.90), pose["rh"], max(walks, down)), between((.10, .72, -.66), pose["blade"], walks)
             else:  # a torch, a cup or an umbrella is carried upright
-                hand, blade = (.04, .52, -.44), (.06, .10, 1.0)
-            pose["rh"] = tuple(a + (b - a) * much for a, b in zip(pose["rh"], hand))
-            pose["blade"] = tuple(a + (b - a) * much for a, b in zip(pose["blade"], blade))
-        if self.thing.hold == "hang" and much:  # as far from the leg as it is thick, and it swings a little with the steps
-            hand = (min(.42, .10 + 1.6 * float(max(-self.thing.low[1], self.thing.high[1]))), .02 + .25 * pose["rh"][1] * ("gait" in entry), -.96)
-            pose["rh"] = tuple(a + (b - a) * much for a, b in zip(pose["rh"], hand))
-        if self.thing.hold == "palm" and much:
-            both = ("rh", "lh") if self.thing.second is not None else ("rh",)
-            for hand in both:
-                pose[hand] = tuple(a + (b - a) * much for a, b in zip(pose[hand], (-.16, .50, -.44)))
+                hand, blade = between((.04, .52, -.44), pose["rh"], down), (.06, .10, 1.0)
+            pose["rh"], pose["blade"] = between(pose["rh"], hand, much), between(pose["blade"], between(blade, (.75, .10, -.10), down), much)
+        if self.thing.hold == "hang":  # as far from the leg as it is thick, and it swings a little with the steps
+            pose["rh"] = between(pose["rh"], (min(.42, .10 + 1.6 * float(max(-self.thing.low[1], self.thing.high[1]))), .02 + .25 * pose["rh"][1] * walks, -.96), much)
+        if self.thing.hold == "palm":
+            for hand in ("rh", "lh") if self.thing.second is not None else ("rh",):
+                pose[hand] = between(pose[hand], (-.16, .50, -.44), much)
+
+    def _places(self, act, body):
+        """{(side, place): how much}: where one action alone wants the hands, with what they hold."""
+        entry, local = (act["entry"], body - act["start"]) if act else ({}, 0.0)
+        wanted, has = reach_for(entry, local % entry["seconds"] if entry.get("loop") else local), self._has(body)
+        if has and self.busy() and not self._uses(act):
+            wanted["right"] = {place: much * (1 - has) for place, much in wanted["right"].items()}
+        if has and self.thing.hold == "body" and not (act and act["move"] == "play"):
+            for side, place in (("right", "thing"), ("left", "thing_far")):
+                own = {name: much * (1 - has) for name, much in wanted[side].items()}
+                wanted[side] = {**own, place: own.get(place, 0.0) + has}
+        elif has and self.weapon() == "two":
+            both = entry.get("two", entry.get("armed") or act and act["move"] in ("guard", "parry", "duck") or not act)
+            holds = 1.0 if both and (self.actor.part._ends(act) if act else self.actor.part.posture) == "guard" else 0.0
+            if entry.get("two") is False:  # one hand strikes, the other one comes back afterwards
+                holds = ease((local - entry["seconds"] + .35) / .3)
+            wanted["left"]["thing_far"] = wanted["left"].get("thing_far", 0.0) + holds * has * max(0.0, 1 - sum(wanted["left"].values()))
+        return {(side, place): much for side, places in wanted.items() for place, much in places.items() if much > .001}
 
     def _wanted(self, body):
-        """The places to which each hand goes now, also those that it is just leaving."""
-        part = self.actor.part
-        act = part.act_at(body)
-        if act is None:
-            return {"left": {}, "right": {}}
-        local = body - act["start"]
-        wanted = reach_for(act["entry"], local % act["entry"]["seconds"] if act["entry"].get("loop") else local)
-        if local < FADE and part.acts.index(act):
-            before = part.acts[part.acts.index(act) - 1]
-            for side, places in reach_for(before["entry"], act["start"] - before["start"]).items():
-                for place, much in places.items():
-                    wanted[side][place] = max(wanted[side].get(place, 0), much * (1 - ease(local / FADE)))
-        return wanted
+        """{"left": {place: how much}, "right": ...}: the places to which both hands go now, also those that they are just leaving."""
+        now = self._blended(self._places, body, FADE)
+        return {side: {place: much for (hand, place), much in now.items() if hand == side and much > .001} for side in ("left", "right")}
 
     def touch(self, body, others):
         """Brings hands to the ground, to the own body, to another person or to the object. After the body is placed, before it is drawn."""
         person = self.actor.person
         if self.mouth or not has_hands(person):
             return
-        wanted, act = self._wanted(body), self.actor.part.act_at(body)
-        gone = self.thing is not None and self._flight(body) is not None
-        waits = self.thing is not None and self._waiting(body)
-        if self.busy() and not gone and not (waits and waits[1] > .5) and not self._uses(act):
-            wanted["right"] = {}
+        has, gone = self._has(body), self.thing is not None and self._flight(body) is not None
+        self.free = None
+        self.free = person.clock, {side: self.middle(side) for side in ("left", "right")}
+        if has and self.thing.hold == "hang":
+            along, palm = -UP, person.world.to_quaternion() @ person.turns["chest"] @ LEFT
+            spot = person.point("rightHand") + (along * GRIP[0] + palm * GRIP[1]) * person.scale
+            spot.z = max(spot.z, .01 - float(self.thing.low[2]))
+            steer(person, "right", spot - (along * GRIP[0] + palm * GRIP[1]) * person.scale, along, palm, has)
+        if has and self.thing.hold == "fist":
+            wrist, along, thumb, palm, _ = self._fist()
+            steer(person, "right", wrist, along, palm, has)
         if self.thing is not None and not gone:
-            if self.thing.hold == "hang" and not (waits and waits[1] > .5):
-                along, palm = -UP, person.world.to_quaternion() @ person.turns["chest"] @ LEFT
-                spot = person.point("rightHand") + (along * GRIP[0] + palm * GRIP[1]) * person.scale
-                spot.z = max(spot.z, .01 - float(self.thing.low[2]))
-                steer(person, "right", spot - (along * GRIP[0] + palm * GRIP[1]) * person.scale, along, palm, 1.0)
-            if self.thing.hold == "fist" and not (waits and waits[1] > .5):
-                wrist, along, thumb, palm, _ = self._fist()
-                steer(person, "right", wrist, along, palm, 1.0)
             self.thing.matrix = self.carried()
-            if self.thing.hold == "body" and not (act and act["move"] == "play"):
-                wanted = {"right": {"thing": 1.0}, "left": {"thing_far": 1.0}}
-            elif self.weapon() == "two" and not wanted["left"]:
-                entry, local = (act["entry"], body - act["start"]) if act else ({}, 0.0)
-                both = entry.get("two", entry.get("armed") or act and act["move"] in ("guard", "parry", "duck") or not act)
-                holds = 1.0 if both and (self.actor.part._ends(act) if act else self.actor.part.posture) == "guard" else 0.0
-                if entry.get("two") is False:  # one hand strikes, the other one comes back afterwards
-                    holds = max(1 - ease(local / .20), ease((local - entry["seconds"] + .35) / .3))
-                wanted["left"] = {"thing_far": holds} if holds > .001 else {}
-        for side, places in wanted.items():
-            for place, much in sorted(places.items(), key=lambda item: item[1]):
-                goal = self._goal(place, side, others, gone)
-                if goal is None:
-                    continue
-                spot, along, palm = goal
-                steer(person, side, spot - (along * GRIP[0] + palm * GRIP[1]) * person.scale, along, palm, much)
+        for side, places in self._wanted(body).items():
+            goals = [(much, goal) for place, much in sorted(places.items()) for goal in [self._goal(place, side, others, gone)] if goal]
+            if goals:
+                much, spot, along, palm = meet(goals)
+                root = person.root(person.pose)
+                elbow = lambda way: root @ elbow_way(root.inverted() @ way, 1 if side == "left" else -1)
+                steer(person, side, spot - (along * GRIP[0] + palm * GRIP[1]) * person.scale, along, palm, much, elbow)
+
+    def middle(self, side):
+        """The middle of a hand at this moment, before it goes to any place."""
+        person = self.actor.person
+        if self.free and self.free[0] == person.clock:
+            return self.free[1][side]
+        return person.point(f"{side}Hand") + hand_axes(person, side)[0] * GRIP[0] * person.scale
+
+    def gives(self, side):
+        """(which hand comes to meet the hand of a partner, whether an action sends it there). Without such an action it is the free one on the other side."""
+        sent = {hand for act in self.actor.part.acts for beat in act["entry"].get("places", ()) for hand, place in zip(("left", "right"), beat[1:]) if place == "partner_hand"}
+        return sent.copy().pop() if len(sent) == 1 else "left" if side == "right" or self.busy() else "right", bool(sent)
 
     def _own_body(self, place, side):
         """Places on the own body: they turn with the head, the chest or the hips."""
@@ -454,8 +495,10 @@ class Holder:
             between = Vector((between.x, between.y, 0)).normalized() if between.length > .01 else -self.actor.ahead
             big = getattr(other, "size", body.scale)
             if place == "partner_hand" and has_hands(body):
-                near = min(("left", "right"), key=lambda s: (body.point(f"{s}Hand") - here).length)
-                there = body.point(f"{near}Hand") + hand_axes(body, near)[0] * GRIP[0] * body.scale
+                near, comes = other.holder.gives(side)
+                there = other.holder.middle(near)
+                if comes:  # both go half of the way
+                    there = (there + self.middle(side)) / 2
                 return there + between * .012, (there - person.point(f"{side}UpperArm")).normalized(), -between
             across = UP.cross(between) * (1 if side == "left" else -1)
             if place in ("partner_back", "partner_waist") and has_hands(body):
@@ -505,7 +548,7 @@ class Holder:
         shut = [[CURLS[self.thing.hold]] * 3] * 5
         if self.thing.hold != "ground":
             face["right_curl"] = shut
-            if self.thing.second is not None and (self.thing.hold != "fist" or self._wanted(body)["left"] or self.actor.part.posture == "guard"):
+            if self.thing.second is not None and (self.thing.hold != "fist" or self._wanted(body)["left"].get("thing_far", 0) > .6):
                 face["left_curl"] = shut
 
     def place(self, body):

@@ -31,6 +31,7 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 
 - **Everything moves on every frame**, camera and bodies. A cadence of 2 or 3 frames, if the director asks for it, is only for calm bodies.
 - **A move takes over the speed of the one before it** (`Part._join` in `moves.py`), so nothing jerks where a new action starts. Whoever walks brakes before the next move.
+- **No hand, elbow, foot or knee jumps.** A hand swings around the shoulder and never goes through it (`swings` in `moves.py`), an elbow turns with its arm (`elbow_way` in `people.py`), a knee changes its side in its own time (`_knees` in `shoot.py`), and a hand goes over from what one action holds or touches to what the next one does (`_blended` in `holding.py`).
 - **A foot stands or steps, but never slides.** `footing.py` goes over all poses of a shot before it is drawn, finds every shift of a foot on the ground and turns it into steps. The same file lets head and arms arrive late. Around a blow everything stays exact.
 - **Nobody freezes.** Breath, weight shifts, steps and feints on guard, a winner who lets the hands sink, somebody on the ground who tries to get up.
 - **A model directs with words, never with limbs.** A project names an action and a few wishes, for example `help_up` with `to: partner`. `acting.py` has the poses. In December a model wrote the places of hands and feet itself. The numbers were valid and the films could not be understood, so this was taken out again.

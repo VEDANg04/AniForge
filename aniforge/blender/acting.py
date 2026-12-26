@@ -757,7 +757,7 @@ def _lie_down(how, s, armed):
 def _curl_up(how, s, armed):
     keys = [(0, s)]
     if s["hips"][2] > -.6 and abs(s["pitch"]) < 40:
-        keys += [(.5, pose(hips=(0, -.10, -.44), lean=40, nod=30, lh=(.0, .46, -.60), rh=(.24, .10, -.90), lf=(.12, .10, 0), rf=(.12, .0, 0), rt=30, lt=10)), (.95, pose(SIT, lean=34, nod=30, lh=(.50, .10, -.80)))]
+        keys = _sit(how, s, armed)[:2] + [(.95, pose(SIT, lean=34, nod=30, lh=(.50, .10, -.80)))]
     t = keys[-1][0]
     return keys + [(t + .65, pose(CURLED, pitch=-60, roll=-50, up=-.58, lean=30)), (t + 1.2, pose(CURLED, lean=30, nod=30)), (t + 1.7, CURLED)]
 
@@ -786,6 +786,7 @@ def _rise(how, s, armed):
         t = first[-1][0]
         keys = first + [(t + .42, pose(hips=(0, -.10, -.58), lean=40, nod=2, lf=(.13, .34, 0), rf=(.14, .22, 0), **near)), (t + .85, pose(hips=(0, -.02, -.30), lean=30, nod=4, lf=(.13, .22, 0), rf=(.14, -.02, 0), rt=12, **{**near, "lh": (-.04, .82, -.22)})), (t + 1.25, pose(end, lean=8, nod=6, hips=(0, 0, -.05), lh=(-.04, .72, -.42))), (t + 1.65, end)]
         return keys, {"places": [(0, None, None), (t + .05, "partner_hand", None), (t + 1.25, "partner_hand", None), (t + 1.6, None, None)]}
+    if pitch < -45:  # on the back or on the side
         first = [(0, s), *_sits_up(s),
                  (1.20, pose(hips=(0, -.06, -.66), lean=42, nod=22, rh=(.36, .26, -.84), lh=(.0, .60, -.56), lf=(.13, .28, 0), rf=(.10, -.16, 0), rt=56, rk=(1.2, .8, .5)))]  # the knee swings round at the side
         return first + last(1.60)
@@ -856,25 +857,27 @@ def _hop_back(how, s, armed):
 @action("flip_back", needs="up", ends="up", hard=True)
 def _flip_back(how, s, armed):
     far = how.get("metres") or .9
-    low = pose(hips=(0, -.06, -.36), lean=32, nod=2, lh=(.24, -.56, -.56), rh=(.24, -.56, -.56), lf=(.13, .06, 0), rf=(.13, -.04, 0), rt=14, lt=8)
-    off = pose(pitch=-14, hips=(0, .06, .02), lean=-14, nod=-26, lh=(.10, .14, .98), rh=(.10, .14, .98), lf=(.12, -.04, 0), rf=(.12, -.08, 0), lt=48, rt=48, fwd=-far * .06)
-    tuck = lambda pitch, up, f: pose(pitch=pitch, up=up, lean=26, nod=10, lh=(.02, .66, -.42), rh=(.02, .66, -.42), lf=(.11, .40, .52), rf=(.11, .36, .50), lt=30, rt=30, fwd=-far * f)
+    low = pose(hips=(0, -.06, -.36), lean=32, nod=2, lh=(.24, -.36, -.70), rh=(.24, -.36, -.70), lf=(.13, .06, 0), rf=(.13, -.04, 0), rt=14, lt=8)
+    off = pose(pitch=-14, hips=(0, .06, .02), lean=-14, nod=-26, lh=(.10, .32, .90), rh=(.10, .32, .90), lf=(.12, -.04, 0), rf=(.12, -.08, 0), lt=48, rt=48, fwd=-far * .06)
+    tuck = lambda pitch, up, f, **more: pose(**{**dict(pitch=pitch, up=up, lean=26, nod=10, lh=(.02, .66, -.42), rh=(.02, .66, -.42), lf=(.11, .40, .52), rf=(.11, .36, .50), lt=30, rt=30, fwd=-far * f), **more})
     opened = pose(pitch=-318, up=.24, lean=8, nod=-6, lh=(.50, .50, .10), rh=(.50, .50, .10), lf=(.13, .30, .14), rf=(.13, .24, .16), lt=14, rt=14, fwd=-far * .84)
     land = pose(pitch=-360, hips=(0, -.04, -.40), lean=36, nod=8, lh=(.30, .46, -.42), rh=(.30, .46, -.42), lf=(.15, .10, 0), rf=(.15, -.02, 0), rt=12, fwd=-far * .98)
-    return [(0, s), (.30, low), (.42, off), (.58, tuck(-120, .58, .34)), (.72, tuck(-222, .62, .60)), (.86, opened), (.98, {**land, "hips": (0, -.02, -.18), "lean": 22}), (1.10, land), (1.55, {**POSTURES["stand"], "pitch": -360, "fwd": -far})], \
-        {"flights": [flight(.43, .96, .66)]}
+    halfway = dict(lean=8, nod=-8, lh=(.10, .62, .64), rh=(.10, .62, .64), lf=(.12, .22, .26), rf=(.12, .18, .24))
+    return [(0, s), (.30, low), (.43, off), (.54, tuck(-62, .40, .20, **halfway)), (.66, tuck(-138, .62, .40)), (.79, tuck(-226, .62, .62)), (.94, opened), (1.07, {**land, "hips": (0, -.02, -.18), "lean": 22}), (1.20, land), (1.65, {**POSTURES["stand"], "pitch": -360, "fwd": -far})], \
+        {"flights": [flight(.44, 1.05, .66)]}
 
 
 @action("flip_front", needs="up", ends="up", hard=True)
 def _flip_front(how, s, armed):
     far = how.get("metres") or 1.4
-    low = pose(hips=(0, .02, -.32), lean=30, nod=6, lh=(.24, -.50, -.60), rh=(.24, -.50, -.60), lf=(.13, .10, 0), rf=(.13, -.10, 0), rt=20, fwd=.05)
-    off = pose(pitch=12, hips=(0, .04, .02), lean=16, nod=18, lh=(.10, .40, .88), rh=(.10, .40, .88), lf=(.12, -.10, 0), rf=(.12, -.16, 0), lt=50, rt=50, fwd=far * .12)
-    tuck = lambda pitch, up, f: pose(pitch=pitch, up=up, lean=58, nod=58, lh=(.02, .60, -.56), rh=(.02, .60, -.56), lf=(.11, .40, .54), rf=(.11, .36, .52), lt=30, rt=30, fwd=far * f)
+    low = pose(hips=(0, .02, -.32), lean=30, nod=6, lh=(.24, -.30, -.72), rh=(.24, -.30, -.72), lf=(.13, .10, 0), rf=(.13, -.10, 0), rt=20, fwd=.05)
+    off = pose(pitch=12, hips=(0, .04, .02), lean=16, nod=18, lh=(.10, .72, .50), rh=(.10, .72, .50), lf=(.12, -.10, 0), rf=(.12, -.16, 0), lt=50, rt=50, fwd=far * .12)
+    tuck = lambda pitch, up, f, **more: pose(**{**dict(pitch=pitch, up=up, lean=58, nod=58, lh=(.02, .60, -.56), rh=(.02, .60, -.56), lf=(.11, .40, .54), rf=(.11, .36, .52), lt=30, rt=30, fwd=far * f), **more})
     opened = pose(pitch=322, up=.22, lean=22, nod=16, lh=(.50, .40, .10), rh=(.50, .40, .10), lf=(.13, .34, .12), rf=(.13, .28, .14), lt=10, rt=10, fwd=far * .84)
     land = pose(pitch=360, hips=(0, -.06, -.40), lean=34, nod=8, lh=(.34, .34, -.46), rh=(.34, .34, -.46), lf=(.15, .14, 0), rf=(.15, .02, 0), rt=10, fwd=far * .98)
-    return [(0, s), (.28, low), (.40, off), (.50, tuck(62, .40, .26)), (.61, tuck(148, .60, .44)), (.73, tuck(234, .56, .64)), (.86, opened), (.98, {**land, "hips": (0, -.04, -.18)}), (1.10, land), (1.5, {**POSTURES["stand"], "pitch": 360, "fwd": far})], \
-        {"flights": [flight(.41, .96, .62)]}
+    halfway = dict(lean=40, nod=40, lh=(.08, .78, .10), rh=(.08, .78, .10), lf=(.12, .16, .28), rf=(.12, .10, .26))
+    return [(0, s), (.28, low), (.41, off), (.52, tuck(56, .40, .26, **halfway)), (.65, tuck(140, .62, .44)), (.78, tuck(226, .60, .64)), (.93, opened), (1.06, {**land, "hips": (0, -.04, -.18)}), (1.19, land), (1.6, {**POSTURES["stand"], "pitch": 360, "fwd": far})], \
+        {"flights": [flight(.42, 1.04, .62)]}
 
 
 @action("cartwheel", needs="up", ends="up", ground="above", hard=True)
@@ -910,14 +913,16 @@ def _slide(how, s, armed):
         {"places": [(0, None, None), (.36, None, None), (.52, "ground_back", None), (.90, "ground_back", None), (1.14, None, None)], "low_until": 1.14}
 
 
-@action("dive", needs="up", ends="lie_front", ground=True, sinks=(.55, .75), lands=.78, hard=True)
+@action("dive", needs="up", ends="lie_front", ground=True, sinks=(.58, .78), lands=.90, hard=True)
 def _dive(how, s, armed):
     far = max(1.0, min(3.0, how.get("metres") or 2.0))
-    return [(0, s), (.24, pose(hips=(0, .08, -.34), lean=40, nod=0, lh=(.24, -.40, -.66), rh=(.24, -.40, -.66), lf=(.12, .24, 0), rf=(.14, -.28, 0), rt=36, fwd=far * .06)),
-            (.38, pose(pitch=34, up=.02, lean=8, nod=-26, lh=(.04, .56, .78), rh=(.04, .56, .78), lf=(.11, -.10, .02), rf=(.13, -.20, .04), lt=54, rt=54, fwd=far * .28)),
-            (.56, pose(pitch=74, up=-.06, lean=-4, nod=-34, lh=(.04, .14, .99), rh=(.04, .14, .99), lf=(.12, -.10, .04), rf=(.14, -.16, .08), lt=60, rt=60, fwd=far * .62)),
-            (.78, pose(ON_FRONT, up=-.74, look=0, nod=-40, lh=(.10, .16, .96), rh=(.10, .16, .96), lf=(.12, -.06, .16), rf=(.15, -.04, .22), fwd=far * .90)),
-            (1.05, pose(ON_FRONT, look=0, nod=-30, lh=(.12, .12, .96), rh=(.14, .12, .90), fwd=far)), (1.5, pose(ON_FRONT, fwd=far))], {"flights": [flight(.39, .72, .16, last=-.74)]}
+    # At somebody's feet it is low, like that of a goalkeeper, and the hands go for the ground.
+    top, down, out = (.03, -.30, (.04, .62, .70)) if how.get("at") == "legs" or how.get("to") == "partner" else (.16, 0, (.04, .14, .99))
+    return [(0, s), (.27, pose(hips=(0, .08, -.34 + down * .4), lean=40, nod=0, lh=(.24, -.40, -.66), rh=(.24, -.40, -.66), lf=(.12, .24, 0), rf=(.14, -.28, 0), rt=36, fwd=far * .06)),
+            (.43, pose(pitch=34, up=.02, hips=(0, 0, down), lean=8 - down * 60, nod=-26, lh=(.04, .56, .78 + down), rh=(.04, .56, .78 + down), lf=(.11, -.10, .02), rf=(.13, -.20, .04), lt=54, rt=54, fwd=far * .28)),
+            (.65, pose(pitch=74, up=-.06, hips=(0, 0, down), lean=-4, nod=-34, lh=out, rh=out, lf=(.12, -.10, .04), rf=(.14, -.16, .08), lt=60, rt=60, fwd=far * .62)),
+            (.90, pose(ON_FRONT, up=-.74, look=0, nod=-40, lh=(.10, .16, .96), rh=(.10, .16, .96), lf=(.12, -.06, .16), rf=(.15, -.04, .22), fwd=far * .90)),
+            (1.17, pose(ON_FRONT, look=0, nod=-30, lh=(.12, .12, .96), rh=(.14, .12, .90), fwd=far)), (1.6, pose(ON_FRONT, fwd=far))], {"flights": [flight(.44, .84, top, last=-.74)]}
 
 
 # --- attacks ---

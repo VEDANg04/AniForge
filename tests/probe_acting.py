@@ -1,12 +1,14 @@
 """Runs inside the real Blender. Plays every action that a director can ask for, with several bodies, and asks whether it is what its name says:
 who cries has the hands on the face, who kneels has a knee on the ground, who is swept lies on the back, and a ball that was kicked is gone.
-Geometry that is merely possible is not enough. Nothing is drawn.
+Geometry that is merely possible is not enough. And no hand, elbow, foot or knee ever jumps from one frame to the next, also when one action
+follows another and with an object in the hand. Nothing is drawn.
 
     blender --background --python tests/probe_acting.py -- BODY      woman, child, robot, maker or fox
 """
 
 import json
 import math
+import random
 import sys
 from pathlib import Path
 
@@ -44,6 +46,7 @@ studio = Studio({"mode": "still", "style": "cel", "resolution": [64, 36], "fps":
 for person in studio.people.values():  # hair, cloth and faces do not matter here
     person.show = lambda face, t, wind=.35, person=person: person.apply()
 problems, played = [], 0
+LIMBS = [f"{side}{part}" for side in ("left", "right") for part in ("Hand", "LowerArm", "Foot", "LowerLeg")]
 ALONE = {"a": {"x": -.8, "y": 0, "yaw": 90}, "b": {"x": 7, "y": 0, "yaw": -90}}
 
 
@@ -65,7 +68,8 @@ def play(actions, seconds, begins=None, holds=None, marks=None, camera="wide_two
                     hands[side[0] + "h"], hands[side[0] + "palm"] = person.point(f"{side}Hand") + ahead * .07 * size, palm.copy()
                     hands[side[0] + "shoulder"], hands[side[0] + "f"], hands[side[0] + "knee"] = person.point(f"{side}UpperArm"), person.point(f"{side}Foot"), person.point(f"{side}LowerLeg")
             pose = actor.poses[n]
-            row[name] = {"head": person.head_point().copy(), "chest": person.point("chest").copy(), "hips": person.point("hips").copy(), "low": min(actor._heights(pose, person.turns, person.places, max(0, min(1, (tipped(pose) - 14) / 26)))) * person.scale, "pose": pose, "size": size, "ahead": actor.heading(n / 24),
+            limbs = {part: person.point(part).copy() for part in LIMBS if part in person.places}
+            row[name] = {"limbs": {"head": person.head_point().copy(), "chest": person.point("chest").copy(), **limbs}, "head": person.head_point().copy(), "chest": person.point("chest").copy(), "hips": person.point("hips").copy(), "low": min(actor._heights(pose, person.turns, person.places, max(0, min(1, (tipped(pose) - 14) / 26)))) * person.scale, "pose": pose, "size": size, "ahead": actor.heading(n / 24),
                          "root": actor.ground(pose), "knees": max((person.point(part).z for part in person.places if part.endswith("LowerLeg")), default=0), "tip": tipped(pose), **hands, "thing": actor.holder.thing and actor.holder.thing.matrix.translation.copy(), "thing_end": actor.holder.thing and actor.holder.thing.point("end").copy()}
         frames.append(row)
     played += len(frames)
@@ -76,6 +80,18 @@ def play(actions, seconds, begins=None, holds=None, marks=None, camera="wide_two
 def check(ok, text):
     if not ok:
         problems.append(f"{BODY}: {text}")
+
+
+def jolt(frames, name="a", hits=()):
+    """The most sudden change of speed of any part of the body: (metres in each second from one frame to the next, the part, when). At a hit everything stops, and that is meant."""
+    size = frames[0][name]["size"]
+    return max(((b[name]["limbs"][part] - 2 * a[name]["limbs"][part] + z[name]["limbs"][part]).length * 24 / size, part, a["t"])
+               for z, a, b in zip(frames, frames[1:], frames[2:]) if not any(abs(a["t"] - hit) < .11 for hit in hits) for part in a[name]["limbs"])
+
+
+def smooth(frames, most, what, name="a", hits=()):
+    much, part, when = jolt(frames, name, hits)
+    check(much < most, f"{what}: the {part} jumps at {when:.2f} s ({much:.1f} m/s from one frame to the next)")
 
 
 def face(row, spot="head"):
@@ -128,6 +144,7 @@ if BODY != "fox":
         check(min(row["a"]["low"] for row in frames) > -.06 * last["size"], f"{name}: a joint is {-100 * min(row['a']['low'] for row in frames):.0f} cm below the ground")
         jumps, when, part = max((((b["a"][part] - a["a"][part]) - (a["a"][part] - z["a"][part])).length, a["t"], part) for z, a, b in zip(frames, frames[1:], frames[2:]) for part in ("head", "chest", "hips"))
         check(jumps < (.28 if word["kind"] in ("air", "reaction", "object") else .20) * last["size"], f"{name}: the {part} jumps by {jumps * 100:.0f} cm at {when - .2:.2f} s")
+        smooth(frames, 12 if word["kind"] in ("air", "defence", "object") else 8, name)
     # What everybody would check with their eyes.
     one = lambda name: [row["a"] for row in results[name]]
     for name, side, spot, most in (("facepalm", "rh", "head", .16), ("wipe_tears", "rh", "head", .16), ("think", "rh", "chin", .17), ("listen", "rh", "head", .22), ("salute", "rh", "forehead", .20), ("shade_eyes", "rh", "forehead", .20), ("eat", "rh", "mouth", .19), ("drink", "rh", "mouth", .19)):
@@ -179,6 +196,8 @@ if BODY != "fox":
         marks = {"a": {"x": 0, "y": 0, "yaw": 90}, "b": {"x": far, "y": 0, "yaw": -90}}
         frames, scene = play([("a", name, .4, {"at": "chest"} if word.get("armed") else {}, "b")], .4 + word["contact"] + 2.2, {"a": "guard", "b": "guard"}, holds, marks)
         check(len(scene.hits) == 1, f"{name}: does not hit")
+        for person in "ab":
+            smooth(frames, 16, f"{name}, {'who strikes' if person == 'a' else 'who is hit'}", person, [hit[0] for hit in scene.hits])
         for frame, attacker, defender, aimed, limb, blunt, act, _, armed in scene.aimed:
             scene.actors["a"], scene.actors["b"] = attacker, defender
         after, wanted = frames[-1]["b"], motion.ends(motion.reaction(name), "guard")
@@ -223,6 +242,25 @@ if BODY != "fox":
         check(away < .12 and min(row["a"]["thing"].z for row in frames) > .43, f"{name} with a suitcase: it is {away:.2f} m away from the hand, or in the ground")
         if name in ("wave", "think"):
             check(max(row["a"]["lh"].z for row in frames) > .62 * height, f"{name} with a suitcase: the free hand does nothing")
+    # One action after the other, in any order and with anything in the hands: nothing jumps in between.
+    chance, words = random.Random(4), [name for name, word in motion.ACTIONS.items() if word["kind"] not in ("reaction", "attack", "together", "object") and name not in ("take", "catch", "spring_up")]
+    for thing_ in (None, "sword", "case", "guitar", "bread", "cup"):
+        for number in range(5):
+            t, chain, posture = .3, [], "stand"
+            for name in [*(chance.choice(words) for _ in range(2)), *(["play"] if thing_ == "guitar" else []), *(chance.choice(words) for _ in range(2))]:
+                if posture in motion.LOW and (name == "rise" or motion.ACTIONS[name].get("needs") == "up"):
+                    chain.append(("a", "rise", round(t, 2), {"seconds": motion.RISE[posture]}, None))
+                    t, posture = t + motion.RISE[posture] + .1, "stand"
+                if name == "rise":
+                    continue
+                how = {"metres": 1.4} if name in motion.SPEED else {"to": "away"} if name == "turn" else {}
+                if name in motion.SPEED:
+                    how["seconds"] = motion.seconds(name, how)
+                chain.append(("a", name, round(t, 2), how, None))
+                t, posture = t + motion.seconds(name, how) * chance.choice((1.0, 1.0, .8)) + .05, motion.ends(name, posture)
+            frames, _ = play(chain, t + .4, {}, {"a": thing_} if thing_ else {}, ALONE)
+            when = jolt(frames)[2]
+            smooth(frames, 12, f"{' > '.join(name for _, name, start, *_ in chain if start <= when)} with {thing_ or 'nothing'}")
     # Acting goes on in every posture.
     for posture in ("kneel", "knees", "sit", "lie_back"):
         for name in ("laugh", "cry", "point", "nod"):
@@ -236,6 +274,7 @@ else:
         how = {"metres": 1.5, "seconds": 1.6} if name in motion.SPEED else {}
         target = "b" if word["kind"] in ("attack", "together") else None
         frames, scene = play([("a", name, .2, how, target)], .2 + motion.seconds(name, how) + .6, {"a": "curl"} if name == "rise" else {})
+        smooth(frames, 12, name, hits=[hit[0] for hit in scene.hits])
         ends, last = motion.ends(name, "curl" if name == "rise" else "stand"), frames[-1]["a"]
         check(min(row["a"]["low"] for row in frames) > -.06, f"{name}: a joint is {-100 * min(row['a']['low'] for row in frames):.0f} cm below the ground")
         high = last["chest"].z / back

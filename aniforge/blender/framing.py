@@ -94,6 +94,20 @@ def needed(shot, name, look_up, at=None):
     return much
 
 
+def calm(needs, least=FPS):
+    """Whoever needs less room for less than a second keeps the room that comes before or after it. The camera would only twitch in and out."""
+    needs, n = list(needs), 0
+    while n < len(needs):
+        end = next((k for k in range(n, len(needs)) if needs[k] != needs[n]), len(needs))
+        around = [needs[k] for k in (n - 1, end) if 0 <= k < len(needs) and needs[k] > needs[n]]
+        if end - n < least and around:
+            needs[n:end] = [min(around)] * (end - n)
+            n = 0
+        else:
+            n = end
+    return needs
+
+
 class Framing:
     def __init__(self, shot, actors, focus, moment, aspect, kinds):
         """actors: {name: Actor}, whose `points` have been worked out for every frame. kinds: {action: kind}, from shared/motion.py."""
@@ -120,11 +134,15 @@ class Framing:
         if both and need < WHOLE:
             start, end = max(start, HALF), max(end, HALF)
         # A close camera goes back only for as long as an action needs the room: first out of breath, then laughing, is two sizes.
-        self.needs = [max(needed(shot, name, kinds, n / FPS) for name, one in actors.items() if one in seen) for n in frames]
+        self.needs = calm([max(needed(shot, name, kinds, n / FPS) for name, one in actors.items() if one in seen) for n in frames])
         self.varies = not self.wish.get("everybody") and not both and len(set(self.needs)) > 1
+        if self.varies:
+            self.wish["follow"] = max(.6, self.wish["follow"])
+
+        leaps = {name: self._leaps(one.poses) for name, one in actors.items()}
 
         def outlines(show):
-            rows = [np.concatenate([one.points[self._there(shot, name, n)][max(show, self.needs[n - self.first]) if self.varies else show] for name, one in actors.items() if one in seen]) for n in frames]
+            rows = [np.concatenate([one.points[k][max(show, self.needs[n - self.first]) if self.varies else show] for name, one in actors.items() if one in seen for k in leaps[name].get(n, (self._there(shot, name, n),))]) for n in frames]
             most = max(map(len, rows))
             return np.stack([np.concatenate([row, np.repeat(row[:1], most - len(row), 0)]) for row in rows])
         self.start, self.end = (outlines(self.wish["show"][n] if self.varies else (start, end)[n]) for n in (0, 1))
@@ -162,6 +180,24 @@ class Framing:
             along[2] = 0
             self.roll = -.86 * math.atan2(float(along @ right), float(along @ up))
         self.path = self._plan()
+        at, turn, rise = self.path
+        sunk = np.maximum(0, .25 - at[:, 2])  # a low camera that goes back must not sink into the ground. It stays above it and looks up less
+        self.path = at + sunk[:, None] * np.array((0, 0, 1)), turn, rise - np.degrees(np.arctan2(sunk, np.linalg.norm(self.heads - at, axis=1)))
+
+    def _leaps(self, poses):
+        """{frame: (take-off, highest point, landing)} for everybody who is in the air. The camera shows all three and waits. If it went up with them, nobody would see a jump."""
+        out, last = {}, self.first + self.count - 1
+        n = self.first
+        while n <= last:
+            end = n
+            while end <= last and poses[end]["up"] > .03:
+                end += 1
+            if end > n:
+                top = max(range(n, end), key=lambda k: poses[k]["up"])
+                if poses[top]["up"] > .12:
+                    out |= dict.fromkeys(range(n, end), (max(self.first, n - 1), top, min(last, end)))
+            n = end + 1
+        return out
 
     def _hidden(self, other, share):
         """Whether the other one stands in front of the lens when the camera goes that far round towards the face."""

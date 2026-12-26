@@ -15,8 +15,8 @@ import acting
 from framing import Framing
 import motion
 from motion import ACTIONS
-from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, fight, freeze, in_order, tipped
-from people import Person
+from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, fight, freeze, in_order, mix, tipped
+from people import FORWARD, LEFT, Person, toward
 from stage import box, FPS, Effects, camera_plan, courtyard, location, look_from, shake
 
 GAP = 1.7  # metres between the two characters
@@ -177,7 +177,8 @@ class Actor:
                     a, b = moves[max(0, first - 1)], moves[last]
                     for n in range(first, last):
                         f = (n - first + 1) / (last - first + 1)
-                        moves[n] = (min(moves[n][0], a[0] + (b[0] - a[0]) * f), a[1] + (b[1] - a[1]) * f, True)
+                        way = a[0] + (b[0] - a[0]) * f
+                        moves[n] = (min(moves[n][0], way) if moves[n][0] < 0 else way, a[1] + (b[1] - a[1]) * f, True)
             even = smooth(np.array([move[:2] for move in moves]), .035)
             for body, pose, (whole, hips), (_, _, flies) in zip(times, self.poses, even, moves):
                 pose["up"] -= float(whole)
@@ -198,12 +199,34 @@ class Actor:
                 if part in pose:
                     pose[part] = (pose[part] + 180) % 360 - 180
 
+    def _knees(self):
+        """A knee turns to another side in its own time. Where the leg goes the same way as the knee should point, its side is unclear, and the frames around decide."""
+        person = self.person
+        for knee, side, sign, out in (("lk", "left", 1, "ly"), ("rk", "right", -1, "ry")):
+            legs, sides = [], []  # sides: the side of the knee as an angle around the leg, longer the clearer it is
+            for pose in self.poses:
+                _, places = person.solve(pose)
+                back = (person.root(pose) @ person.heading(pose, sign, out)).inverted()
+                way, wish = (back @ (places[f"{side}Foot"] - places[f"{side}UpperLeg"])).normalized(), toward(pose[knee][0] * sign, *pose[knee][1:]).normalized()
+                usual = (-UP).rotation_difference(way) @ FORWARD
+                legs.append((way, usual, way.cross(usual)))
+                sides.append(complex(wish.dot(usual), wish.dot(legs[-1][2])))
+            sides = np.array(sides)
+            away = np.arange(len(sides))[:, None] - np.arange(len(sides))[None]
+            even = np.exp(-(away / (.07 * FPS)) ** 2) @ (sides * np.abs(sides))
+            for pose, (_, usual, across), turned_ in zip(self.poses, legs, even):
+                if abs(turned_) > 1e-4:
+                    way = usual * (turned_.real / abs(turned_)) + across * (turned_.imag / abs(turned_))
+                    pose[knee] = way.dot(LEFT) * sign, way.dot(FORWARD), way.dot(UP)
+
     def follow(self, times):
         """Puts the feet on the ground, and finds the smooth paths that the camera follows."""
         person, heads, roots = self.person, [], []
         leg = person.leg * person.scale
         if person.feet:
             plant(self.poses, times, leg, person.scale if self.part.person else 1.0, person.feet)
+        if self.part.person and hasattr(person, "heading") and "leftFoot" in person.rest:
+            self._knees()
         high, self.points = [], []  # points: for every frame the outline of the face, of the upper body and of the whole body
         for body, pose in zip(times, self.poses):
             self.stand(body, pose)
@@ -457,6 +480,9 @@ class Shot:
             actor.first = self.first
         self.speaker = self.actors[shot.get("speaker", shot["focus"][0])] if shot["line"] else None
         self.acting = catalogue["directions"].get(shot["direction"])
+        if self.speaker and self.acting:  # how much the body talks along: not while it does something else, and without a jump in between
+            free = [self._gestures(body, pose) for body, pose in zip(times, self.speaker.poses)]
+            self.talks = smooth(np.array(free, float)[:, None], .14)[:, 0]
         self.expressions = {i: catalogue["directions"][d]["face"] for i, d in shot.get("expressions", {}).items()}
         self.mouth = json.loads((studio.folder / shot["mouth"]).read_text(encoding="utf-8"))["shapes"] if shot["mouth"] else {}
         self.fight = fight
@@ -882,6 +908,13 @@ class Shot:
         for actor in self.actors.values():
             actor.holder.touch(body, [other for other in self.actors.values() if other is not actor])
 
+    def _gestures(self, body, pose):
+        """Whether the speaker has nothing else to do at this moment than to speak."""
+        doing = self.speaker.part.doing(body)
+        entry = doing["entry"] if doing else {}
+        blow = "contact" in entry and not entry.get("touch")
+        return not (blow or "gait" in entry or entry.get("gesture") or entry.get("library")) and tipped(pose) < 40
+
     def _loud(self, t):
         """How far the mouth is open around this moment, 0 to 1, without the flutter of single sounds."""
         middle, wide = round((t - self.shot["line_start"]) * FPS), range(-4, 5)
@@ -938,8 +971,8 @@ class Shot:
             pose, face, doing = dict(actor.poses[drawn]), self._face(name, actor, held, body), actor.part.doing(body)
             entry, since = (doing["entry"], body - doing["start"]) if doing else (MOVES["idle"], 0.0)
             blow = "contact" in entry and not entry.get("touch")
-            if actor is self.speaker and self.acting and not blow and "gait" not in entry and not entry.get("gesture") and not entry.get("library") and tipped(pose) < 40:
-                pose = actor.person.moves.speak(pose, self.acting["body"], self.shot["strength"], self._loud(held))
+            if actor is self.speaker and self.acting and self.talks[drawn] > .01:
+                pose = mix(pose, actor.person.moves.speak(pose, self.acting["body"], self.shot["strength"], self._loud(held)), float(self.talks[drawn]))
             if entry.get("tremble") and since > .35:
                 x, y, z = pose["hips"]
                 pose["hips"] = (x + entry["tremble"] * (1 if number // 2 % 2 else -1), y, z)

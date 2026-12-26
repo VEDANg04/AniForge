@@ -39,6 +39,17 @@ def reach(start, target, first, second, pole):
     return start + way * along + out * math.sqrt(max(0, first * first - along * along)), start + way * far
 
 
+# An arm that goes ahead and down (the first direction) has its elbow at the second one. For any other direction of the arm the elbow turns with it
+# the shortest way. That would only be unclear for a hand behind the neck, where no hand gets. Each direction: to the side, ahead, up.
+ELBOW = (.35, .75, -.56), (.56, -.65, -.52)
+
+
+def elbow_way(way, sign):
+    """Where the elbow points for an arm in this direction, both as seen from the body. sign: 1 for the left arm, -1 for the right one."""
+    usual, out = (toward(side * sign, ahead, up) for side, ahead, up in ELBOW)
+    return usual.rotation_difference(way) @ out if way.length > 1e-4 else out
+
+
 def framed(along, ahead):
     """Three axes: along a limb, to where its knee points, and across."""
     along = along.normalized()
@@ -104,11 +115,21 @@ class Body:
             self.outlined.append(thing)
         return thing
 
+    @staticmethod
+    def root(pose):
+        """How the whole body is turned."""
+        return turned(UP, pose["turn"]) @ turned(FORWARD, -pose["tip"]) @ turned(LEFT, pose["pitch"]) @ turned(UP, pose["roll"])
+
+    @staticmethod
+    def heading(pose, sign, out):
+        """Where a foot and its knee point to, seen from the whole body. sign: 1 for the left leg, -1 for the right one. out: the part of the pose that turns this foot out."""
+        return turned(UP, sign * (10 + pose[out]) + pose["hip_yaw"] * .6)
+
     def solve(self, pose, aim=None):
         """Bone turns and places in the character's own space. `aim` is the height for the striking limb: (limb, height)."""
         self.pose = pose
         rest, leg, turns, places = self.rest, self.leg, {}, {}
-        root = turned(UP, pose["turn"]) @ turned(FORWARD, -pose["tip"]) @ turned(LEFT, pose["pitch"]) @ turned(UP, pose["roll"])
+        root = self.root(pose)
         middle = UP * leg
         origin = middle + toward(pose["side"], 0, pose["up"] * leg)
 
@@ -126,7 +147,7 @@ class Body:
         child("neck", "chest")
         child("head", "neck")
         for side, sign, hand, foot, toes, knee, out in (("left", 1, "lh", "lf", "lt", "lk", "ly"), ("right", -1, "rh", "rf", "rt", "rk", "ry")):
-            heading = root @ turned(UP, sign * (10 + pose[out]) + pose["hip_yaw"] * .6)
+            heading = root @ self.heading(pose, sign, out)
             for limb, upper, end, parent, scale in ((hand, f"{side}UpperArm", f"{side}Hand", "chest", self.arm), (foot, f"{side}UpperLeg", f"{side}Foot", "hips", leg)):
                 child(upper, parent)
                 if parent == "chest" and pose["shrug"]:
@@ -135,10 +156,15 @@ class Body:
                 start, spot = places[upper], pose[limb]
                 offset = toward(spot[0] * sign, spot[1], spot[2]) * scale
                 if parent == "chest":
-                    target, pole = start + root @ offset, root @ toward(sign * .55, -.55, -1)
+                    target, pole = start + root @ offset, None
                 else:
                     target, pole = origin + root @ (offset + UP * (self.ankle - leg)), heading @ toward(pose[knee][0] * sign, *pose[knee][1:])
                 first, second = (rest[lower] - rest[upper]).length, (rest[end] - rest[lower]).length
+                if parent == "hips":  # a leg folds only so far. A foot that changes from the front to the back goes round the hip at the side
+                    least, now = .28 * (first + second), (target - start).length
+                    if now < least:
+                        room = min(1.0, max(0.0, (start.z - self.ankle) / least - .3))
+                        target = target + root @ toward(sign * .75, 0, -.66 * room) * (least * (1 - (now / least) ** 2))
                 if aim and aim[0] == limb and pose["aim"]:
                     target.z += (aim[1] - target.z) * pose["aim"]
                     # A higher target costs distance, never height. The step forward makes up for the distance.
@@ -146,6 +172,8 @@ class Body:
                     flat, room = math.hypot(way.x, way.y), math.sqrt(max(.01, limit ** 2 - way.z ** 2))
                     if flat > room:
                         target = start + Vector((way.x * room / flat, way.y * room / flat, way.z))
+                if pole is None:
+                    pole = root @ elbow_way(root.inverted() @ (target - start), sign)
                 joint, tip = reach(start, target, first, second, pole)
                 carried = turns[parent]
                 for bone, begin, stop, nxt in ((upper, start, joint, lower), (lower, joint, tip, end)):

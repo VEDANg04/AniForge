@@ -209,7 +209,7 @@ class Repertoire:
         if not entry.get("library"):
             return self.sample(entry["name"], t, manner)
         if "track" not in entry:
-            entry["track"] = line_up(entry["keys"], entry.get("contact"), entry.get("snaps", ()))
+            entry["track"] = line_up(entry["keys"], entry.get("contact"), entry.get("snaps", ())), {}
         return read(entry["track"], REST, t % entry["seconds"] if entry.get("loop") else min(max(t, 0), entry["seconds"]), entry)
 
     def cycle(self, name, leg, manner=None, much=1.0):
@@ -230,7 +230,7 @@ class Repertoire:
 
     @lru_cache(maxsize=None)
     def track(self, name):
-        return line_up(self.MOVES[name]["keys"], self.MOVES[name].get("contact"), self.MOVES[name].get("snaps", ()))
+        return line_up(self.MOVES[name]["keys"], self.MOVES[name].get("contact"), self.MOVES[name].get("snaps", ())), {}
 
     def sample(self, name, t, manner=None):
         move = self.MOVES[name]
