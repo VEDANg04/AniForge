@@ -15,6 +15,7 @@ from mathutils import Vector  # noqa: E402
 from mathutils.bvhtree import BVHTree  # noqa: E402
 
 from detailed import FINGERS, LINKS  # noqa: E402
+from look import light_faces  # noqa: E402
 from moves import MOVES, sample  # noqa: E402
 from shoot import Studio  # noqa: E402
 
@@ -73,4 +74,20 @@ for side in ("left", "right"):
             name = f"{side}{list(FINGERS)[(number + 1) % 5]}{LINKS[joint]}"  # the director counts the thumb last
             before = f"{side}Hand" if joint == 0 else name.replace(LINKS[joint], LINKS[joint - 1])
             bends.append(person.turns[before].rotation_difference(person.turns[name]).angle)
+# A repeated drawing must never accumulate the last camera's correction.
+clean = person.clean_face.copy()
+head = person.world.to_quaternion() @ person.turns["head"]
+side = person.head_point() + head @ Vector((1, -.4, 0))
+front = person.head_point() + head @ Vector((0, -1, 0))
+corrected = person.frame_face(side)
+assert np.isfinite(corrected).all() and not np.allclose(corrected, clean)
+assert np.array_equal(corrected, person.frame_face(side))
+assert np.array_equal(clean, person.frame_face(front))
+assert np.array_equal(clean, person.clean_face)
+values = []
+for angle in (-1.1, 1.1):
+    studio.sun.rotation_euler = (.9, 0, angle)
+    light_faces([person], studio.sun)
+    values.append(person.cheeks.node_tree.nodes["Key side"].outputs[0].default_value)
+assert values == [0, 1]
 print("MEASURED " + json.dumps({"lowest": lowest, "outside": outside, "finite": still, "bends": bends}))

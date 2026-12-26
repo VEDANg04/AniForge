@@ -248,8 +248,7 @@ class Card(Panel):
     def picture_path(self):
         source, style = self.character.get("source"), self.app.store.project.get("style", DEFAULT_STYLE)
         look = source if style == DEFAULT_STYLE else [source, style]
-        if "setting" in self.app.store.project:
-            look = [look, *design_inputs(self.app.store.project)]
+        look = [look, *design_inputs(self.app.store.project)]
         return self.app.store.place() / "characters" / f"{self.id}-{digest(look)[:10]}.png" if source else None
 
     def draw(self):

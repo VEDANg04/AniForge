@@ -428,18 +428,20 @@ def test_inspect_unsaved_revision_without_approval(tmp_path):
 
 
 @pytest.mark.blender
-def test_contact_and_face_checks_in_real_boards(tmp_path):
+@pytest.mark.parametrize("action", ["catches", "pins a jewel on"])
+def test_contact_and_face_checks_in_real_boards(tmp_path, action):
     from aniforge.config import settings
     from aniforge.app.blender import Blender
     exe = Path(settings()["blender"])
     if not exe.is_file():
         pytest.skip("Blender not installed")
-    r = start(tmp_path, "Mira catches Kai.")
+    r = start(tmp_path, f"Mira {action} Kai.")
     data = deepcopy(r.data["interview"])
     data.update(answers={"cast":"Mira, Kai", "design":"auburn red scarf; male black blue belt"})
     r.save_interview(data)
     p = r.prepare()
-    assert p["shots"][0]["performance"] == "catch"
+    catch = action == "catches"
+    assert p["shots"][0]["performance"] == ("catch" if catch else "pin")
     r.approve_plan()
     r.render(Blender(exe))
     folder = r.root/"job"/"out"/"preview"/r.data["board"]["shots"][0]
@@ -447,4 +449,9 @@ def test_contact_and_face_checks_in_real_boards(tmp_path):
     assert (folder/"take.blend").is_file()
     assert len(checks["projected"]) == 2*p["shots"][0]["frames"]
     assert not any(x["overlap_faces"] for x in checks["contact"])
-    assert max(x["nearest_mm"] for x in checks["contact"][-5:]) < 2
+    contact = checks["contact"]
+    if catch:
+        assert max(x["nearest_mm"] for x in contact[-5:]) < 2
+    else:
+        assert contact[round(.58*(len(contact)-1))]["nearest_mm"] < 2
+        assert contact[-1]["nearest_mm"] > 10

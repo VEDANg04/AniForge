@@ -57,7 +57,7 @@ def courtyard(where):
     sky_gradient(where)
 
 
-def sky_gradient(where, horizon=(.115, .155, .255, 1), zenith=(.022, .030, .070, 1), haze=(.135, .165, .250, 1), scale=26):
+def sky_gradient(where, horizon=(.115, .155, .255, 1), zenith=(.022, .030, .070, 1), haze=(.135, .165, .250, 1), scale=26, clouds=False):
     sky = bpy.data.materials.new("sky")
     sky.use_nodes = True
     sky.node_tree.nodes.clear()
@@ -67,7 +67,7 @@ def sky_gradient(where, horizon=(.115, .155, .255, 1), zenith=(.022, .030, .070,
     cloud.inputs["Scale"].default_value = .085
     tone = n.mix(n.math("MINIMUM", n.math("MAXIMUM", height, 0), 1), horizon, zenith)
     tone = n.mix(n.math("MULTIPLY", n.math("GREATER_THAN", cloud.outputs[0], .53), .45), tone, haze)
-    if "bounce" in STYLE:
+    if "bounce" in STYLE or clouds:
         # Break the sky into long banks of clouds with a fine, sunlit lower edge.
         p = n.add("VectorMath", n.add("NewGeometry").outputs["Position"], (.38, .38, 1.5), operation="MULTIPLY")
         noise = n.add("TexNoise", p.outputs[0])
@@ -224,8 +224,9 @@ def location(where, plan, wet=False):
     """Build a set from rows in world space. Batch meshes by layer so detail costs few draw calls."""
     from people import ball, join, tube
 
+    breeze = []
     sky, horizon, ground = (linear(plan[k]) for k in ("sky", "horizon", "ground"))
-    sky_gradient(where, horizon, sky, tint(horizon, .88), 8)
+    sky_gradient(where, horizon, sky, tint(horizon, .88), 8, clouds=any(row["kind"]=="cloud" for row in plan["layers"]))
     surface = plan["surface"]
     tile = {"wood": (3, .19), "metal": (1.75, 1.2), "stone": (1.12, .68)}.get(surface)
     floor = painted(surface, ground, scale={"grass": 4, "water": 1.6, "sand": .45, "snow": .25}.get(surface, 1),
@@ -347,7 +348,7 @@ def location(where, plan, wet=False):
                         for floor_no in range(1, 13):
                             if rng.random() > .4:
                                 lights.append(box((xx, y + .68 - d / 2, floor_no * hh / 13), (.42 * w, .03, .025)))
-                if kind == "tower" and "bounce" in STYLE:
+                if kind == "tower":
                     main.append(box((x + .11*w, y, z+h+.12), (.39*w, d*.52, .24)))
                     dark.append(box((x-.20*w, y, z+h+.21), (.024, .024, .53)))
                     lights.append(box((x-.20*w, y, z+h+.46), (.052, .052, .045)))
@@ -360,7 +361,7 @@ def location(where, plan, wet=False):
                     if kind != "tower":
                         dark.append(box((x, y, level + step * .88), (width * 1.17, d * 1.3, step * .34), .72))
                     rows = 1 if kind != "tower" else min(24, max(3, int(h * 3)))
-                    if kind == "tower" and "bounce" in STYLE:
+                    if kind == "tower":
                         # Some buildings have narrow offices and others have horizontal ribbon windows.
                         bays = rng.choice((4, 7, 10))
                         density = rng.uniform(.24, .69)
@@ -383,6 +384,15 @@ def location(where, plan, wet=False):
             elif kind == "arch":
                 for side in (-1, 1):
                     main.append(box((x + side * w * .4, y, z + h / 2), (w * .1, d * .4, h)))
+                    for level in (.09,.61,.79,.94):
+                        dark.append(box((x+side*w*.4,y,z+level*h),(w*.148,d*.52,h*.032),.16))
+                # Cusped arch and inset border, following the opening of the gate.
+                angles = np.linspace(0,math.pi,55)
+                for inset, group in ((0,main),(.037,dark)):
+                    radius = .34 + inset + .016*np.abs(np.sin(angles*9))
+                    path = np.stack([x+w*radius*np.cos(angles), np.full_like(angles,y-d*.19),
+                                     z+h*(.55+.71*radius*np.sin(angles))],1)
+                    group.append(tube(path,[w*.021]*len(path),6))
                 dark.append(box((x, y, z + h), (w * 1.12, d * .7, h * .1), .14))
                 main.append(box((x, y, z + h * .81), (w, d * .35, h * .055)))
             elif kind == "water":
@@ -412,7 +422,7 @@ def location(where, plan, wet=False):
         if kind in ("house", "tower"):
             base = tint(base, .16)
         lit = (1, .72, .26, 1) if kind == "house" else colour
-        if kind == "tower" and "bounce" in STYLE:
+        if kind == "tower":
             lit = (.88, .60, .30, 1) if layer["depth"] < 14 else (.31, .69, .93, 1)
             base = tuple(c * .68 + tint(horizon, .35)[i] * fog for i,c in enumerate(base[:3])) + (1.,)
         if kind == "lighthouse":
@@ -427,7 +437,7 @@ def location(where, plan, wet=False):
         shadow = (.55, .032, .024, 1) if kind == "lighthouse" else tint(base, .38)
         for group, tone in ((main, base), (dark, shadow), (lights, lit)):
             if group:
-                if "bounce" in STYLE and kind in ("tower", "peak", "tree", "rock") and group is not lights:
+                if kind in ("tower", "peak", "tree", "pine", "rock", "house", "cloud") and group is not lights:
                     mat = painted(kind, tone, scale=1.5, far=46, light=True)
                 elif kind == "water" and group is main:
                     mat = painted(kind, tone, scale=.85, glow=.92)
@@ -435,6 +445,16 @@ def location(where, plan, wet=False):
                     mat = glow(kind, tone, 1.35) if group is lights else toon(kind, tone)
                 obj = mesh_object(kind, *join(group), mat, smooth=False, where=where)
                 obj.visible_shadow = False
+                if kind in ("tree", "pine", "bamboo"):
+                    obj.shape_key_add(name="Still")
+                    gust = obj.shape_key_add(name="Wind", from_mix=False)
+                    gust.slider_min = -1
+                    for vertex in gust.data:
+                        vx, _, vz = vertex.co
+                        # Shared displacement at branch junctions, zero at ground level.
+                        vertex.co.x += .0035*max(0,vz)**2*math.cos(vx*.7)
+                    breeze.append((gust, layer["depth"]*.38))
+    return breeze
 
 
 # --- cameras ---

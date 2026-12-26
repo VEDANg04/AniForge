@@ -21,6 +21,7 @@ from .cues import reading
 from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
 MODES = {"still": (640, 360), "preview": (640, 360), "final": (1920, 1080)}
+RENDER_VERSION = 7
 
 
 class JobError(ValueError):
@@ -33,12 +34,7 @@ def load_project(folder):
 
 def design_inputs(project):
     """The app's freshness check and the renderer cache share the same design revision."""
-    if "setting" in project:
-        return ["location-v2", project["setting"]]
-    if any(CATALOGUE["moves"].get(a["move"], {}).get("kind") == "gesture"
-           for shot in project["shots"] for a in shot.get("actions", [])):
-        return ["articulated-hands"]
-    return []
+    return [RENDER_VERSION, project.get("setting")]
 
 
 def digest(data):

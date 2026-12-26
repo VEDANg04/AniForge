@@ -8,7 +8,20 @@ import pytest
 from aniforge.shared.formats import CATALOGUE
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "aniforge" / "blender"))
-from moves import ATTACKS, BODIES, MANNERS, MOVES, REST, Part, freeze, sample, speak, speed  # noqa: E402
+from moves import ATTACKS, BODIES, MANNERS, MOVES, REST, Part, exposure_frame, freeze, sample, speak, speed  # noqa: E402
+
+
+@pytest.mark.parametrize("cue", ["catch", "pin", "turn", "rest", "cross"])
+def test_exposure_never_reverses_or_skips_the_last_pose(cue):
+    for count in range(1, 100):
+        track = [exposure_frame(i, count, cue) for i in range(count)]
+        assert track == sorted(track) and track[0] == 0 and track[-1] == count-1
+        assert all(0 <= frame <= i for i, frame in enumerate(track))
+
+
+def test_exposure_holds_contact_and_draws_fast_turns_on_ones():
+    assert [exposure_frame(n, 30, "catch") for n in range(12, 17)] == [12, 13, 14, 14, 16]
+    assert [exposure_frame(n, 30, "turn") for n in range(6)] == [0, 0, 0, 3, 4, 5]
 
 
 def test_every_move_and_direction_of_the_catalogue_exists():

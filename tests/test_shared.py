@@ -91,6 +91,25 @@ def test_committed_sample_job_is_up_to_date(tmp_path):
     assert filecmp.cmpfiles(SHARED / "sample_job", tmp_path / "job", names, shallow=False)[0] == names
 
 
+def test_renderer_revision_separates_caches_without_removing_previous_frames(tmp_path, monkeypatch):
+    from aniforge.app.store import Store
+    from aniforge.shared import job as jobs
+
+    folder, job = sample(tmp_path)
+    project = load_project(folder)
+    before = keys(build_job(folder, job, "final"))
+    shot = next(iter(before))
+    mark = Store._mark(project, shot)
+    previous = job / "out" / "final" / f"{shot}-{before[shot][:10]}" / "0001.png"
+    previous.parent.mkdir(parents=True)
+    previous.write_bytes(b"approved frame")
+    monkeypatch.setattr(jobs, "RENDER_VERSION", jobs.RENDER_VERSION + 1)
+    after = keys(build_job(folder, job, "final"))
+    assert all(after[key] != value for key, value in before.items())
+    assert Store._mark(project, shot) != mark
+    assert previous.read_bytes() == b"approved frame"
+
+
 def test_a_style_changes_every_shot_and_no_style_is_the_first_look(tmp_path):
     folder, _ = sample(tmp_path)
     made = {}
