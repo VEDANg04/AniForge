@@ -39,6 +39,10 @@ The bar at the bottom always says what comes next. Its burning yellow button doe
 
 Shots and Export show the film as a strip: pictures, voices and moves, each as long as it lasts. Click a shot to choose it, or use the arrow keys. Drag the end of a shot to change its length. The **Length** field does the same.
 
+**Fitting voices.** Enable **Auto-extend shots for voices** in Shots or Export to fit every selected recording and future takes in this project. Enabling it repairs existing short shots in one undoable edit. Only affected shots grow, with up to six extra frames after speech. This can extend the film past its original script limit. Turn it off to approve each extension by hand. Plan and storyboard approvals remain separate.
+
+Before rendering, AniForge checks the selected WAV files against the cut at 24 fps. If a file is missing or damaged, restore it or select another take in Shots. Retry to reuse finished frames. On a memory error the final render restarts Blender once at full quality. The previous final stays available until its replacement passes playback checks.
+
 If your system is set to show less motion, the app does not move by itself.
 
 **File > Open The Last Gate** opens our own film as an example. **File > Open recent** lists your films. They are saved automatically in `AniForge` in your home folder.

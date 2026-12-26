@@ -10,7 +10,7 @@ from pathlib import Path
 from ..config import write_json
 from ..shared import formats, continuity
 from ..shared.formats import COLOUR, FPS, SAFE_FILE, is_id, is_number
-from ..shared.job import build_job, design_inputs, digest
+from ..shared.job import build_job, design_inputs, digest, measured_voices
 from ..voice.takes import MAX_TAKES, casting_key, saved_voice, said
 
 HOME = Path.home() / "AniForge"
@@ -46,6 +46,7 @@ _ACTION = {"who": is_id, "move": _text, "start": _number, "target?": (is_id,)}
 _CAST = {"key": _text, "speaker": _text, "pitch": lambda n: _number(n) and -.25 <= n <= .25,
          "pace": lambda n: _number(n) and .75 <= n <= 1.25, "language?": _text, "model?": _text}
 PROJECT = {
+    "auto_lengthen?": lambda value: type(value) is bool,
     "history?": [continuity.valid],
     "proposals?": [{"event": continuity.valid, "basis": _text, "accepted": lambda b: type(b) is bool}],
     "series_cast?": [is_id],
@@ -113,6 +114,28 @@ def recent(home=None, most=6):
     return [(str(title), folder) for _, title, folder in sorted(found, key=lambda item: item[0], reverse=True)[:most]]
 
 
+def _with_shots(project, shots):
+    """An approved extension can raise the script limit. An unlimited film stays unlimited."""
+    limit = project["max_seconds"]
+    if limit is not None:
+        limit = max(limit, sum(s["seconds"] for s in shots))
+    return {**project, "shots": shots, "max_seconds": limit}
+
+
+def _fit_voices(project, needs):
+    """Only extend affected shots. Leave six frames for a breath where possible."""
+    if not needs:
+        return project
+    shots = []
+    for shot in project["shots"]:
+        needed = needs.get(shot["id"])
+        if needed is not None and shot["seconds"] < needed <= formats.MAX_DIALOGUE:
+            seconds = min(formats.MAX_DIALOGUE, (math.ceil(needed * FPS - 1e-10) + 6) / FPS)
+            shot = dict(shot, seconds=round(seconds, 4))
+        shots.append(shot)
+    return _with_shots(project, shots)
+
+
 class Store:
     def __init__(self, folder=None, home=None):
         """A new project gets its folder in `home` when there is something to save."""
@@ -150,6 +173,8 @@ class Store:
         invalid = _wrong(project, PROJECT)
         if invalid is not None:
             raise ValueError(f"Cannot save invalid project data at {', '.join(map(str, invalid))}.")
+        if project.get("auto_lengthen"):
+            project = _fit_voices(project, {s: need for s, _, need in formats.check_speech_fits(project)})
         if project.get("proposals") and any(p["basis"] != continuity.basis(project) for p in project["proposals"]):
             project = {**project, "proposals": []}
         if project == self.project:
@@ -192,11 +217,7 @@ class Store:
     # --- changes ---
 
     def apply_shots(self, shots):
-        """A film that the user makes longer by hand may be longer than the script was allowed to be."""
-        limit = self.project["max_seconds"]
-        if limit is not None:
-            limit = max(limit, round(sum(s["seconds"] for s in shots), 4))
-        return self.apply({**self.project, "shots": shots, "max_seconds": limit})
+        return self.apply(_with_shots(self.project, shots))
 
     def change_shot(self, shot_id, **values):
         shots = [{**s, **values} if s["id"] == shot_id else s for s in self.project["shots"]]
@@ -252,9 +273,17 @@ class Store:
         return self.apply({**self.project, "lines": lines})
 
     def lengthen_shot(self, shot_id, needed):
-        """Long enough for the speech and a short breath after it."""
-        seconds = min(formats.MAX_SHOT, math.ceil((needed + 0.25) * FPS) / FPS)
-        return self.change_shot(shot_id, seconds=round(seconds, 4))
+        return self.apply(_fit_voices(self.project, {shot_id: needed}))
+
+    def set_auto_lengthen(self, enabled):
+        project = measured_voices(self.folder, self.project) if enabled and self.folder else self.project
+        return self.apply(dict(project, auto_lengthen=enabled))
+
+    def prepare_render(self):
+        """Reconcile old or replaced recordings on the UI thread, before taking a render snapshot."""
+        if self.folder and self.project["lines"]:
+            return self.apply(measured_voices(self.folder, self.project))
+        return False
 
     # --- rendering ---
 

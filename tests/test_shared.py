@@ -163,6 +163,17 @@ def test_speech_is_never_cut_off(tmp_path):
         build_job(folder, job)
 
 
+def test_speech_uses_rounded_start_and_shot_frames_and_includes_the_last_sample():
+    shot = {"id": "s", "line": "l", "line_start": .23, "seconds": 2.02}
+    take = {"id": "v", "seconds": 1.75}
+    project = {"shots": [shot], "lines": [{"id": "l", "takes": [take], "take": "v"}]}
+    assert not formats.check_speech_fits(project)  # 6 frames of lead, 42 of speech
+    take["seconds"] += 1 / 48000
+    assert formats.check_speech_fits(project) == [("s", "l", 49 / 24)]
+    shot["seconds"] = 2.03
+    assert not formats.check_speech_fits(project)
+
+
 def test_a_path_out_of_the_project_is_refused(tmp_path):
     folder, job = sample(tmp_path)
     (tmp_path / "secret.wav").write_bytes(b"x")

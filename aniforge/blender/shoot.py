@@ -424,7 +424,7 @@ class Shot:
 
     def _face(self, name, actor, t, body):
         doing = actor.part.doing(body)
-        voice = int(round((t - self.shot["line_start"]) * FPS))
+        voice = round(t * FPS) - round(self.shot["line_start"] * FPS)
         talking = actor is self.speaker and self.acting
         mouth = {shape: values[voice] for shape, values in self.mouth.items() if 0 <= voice < len(values)} if talking else {}
         blink = max([0.0] + [1.0 if 0 <= t - at < .09 else .5 if 0 <= t - at < .17 else 0.0 for at in self.blinks[name]])

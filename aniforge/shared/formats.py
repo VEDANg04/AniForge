@@ -5,7 +5,9 @@ Every check returns a list of plain sentences. An empty list means "fine".
 """
 
 import json
+import math
 import re
+import wave
 from pathlib import Path
 
 try:
@@ -15,6 +17,9 @@ except ImportError:  # inside Blender these files are not a package
 
 FPS = 24
 MIN_SHOT, MAX_SHOT = 1.0, 8.0
+# The planner proposes short shots. Dialogue can run on, within the renderer's
+# four-digit frame numbering, when a recording needs more time.
+MAX_DIALOGUE = 9999 / FPS
 DEFAULT_MAX_SECONDS = None  # JSON null lets the story determine the running time.
 LANGUAGES = {
     "hi-IN": "Hindi", "mr-IN": "Marathi", "bn-IN": "Bengali", "gu-IN": "Gujarati", "kn-IN": "Kannada",
@@ -51,6 +56,26 @@ def in_script(text, language):
 
 def shot_frames(shot):
     return round(shot["seconds"] * FPS)
+
+
+def speech_frames(shot, seconds):
+    """First free frame after the entire recording, using the mixer's start frame."""
+    return round(shot.get("line_start", SHOT_DEFAULTS["line_start"]) * FPS) + math.ceil(seconds * FPS - 1e-10)
+
+
+def voice_seconds(path, shot_id):
+    """Check the actual PCM payload before drawing. A header alone can outlive a failed copy."""
+    try:
+        with wave.open(str(path), "rb") as audio:
+            count, rate = audio.getnframes(), audio.getframerate()
+            if not count or not rate or audio.getsampwidth() != 2 or audio.getnchannels() not in (1, 2):
+                raise wave.Error("expected non-empty mono or stereo 16-bit PCM")
+            audio.setpos(count - 1)
+            if len(audio.readframes(1)) != 2 * audio.getnchannels():
+                raise wave.Error("incomplete samples")
+            return count / rate
+    except (OSError, EOFError, wave.Error, ValueError) as error:
+        raise ValueError(f"{shot_id}: cannot read the complete 16-bit WAV. Restore the file or choose another take in Shots.") from error
 
 
 def full_shot(shot):
@@ -179,9 +204,10 @@ def check_shots(shots, line_ids, characters, max_seconds=DEFAULT_MAX_SECONDS):
         _only(raw, ("id", "seconds", "camera", *SHOT_FIELDS, *SHOT_DEFAULTS), where, problems)
         visible = _check_stage(shot, characters, problems)
         seconds = shot.get("seconds")
-        if not is_number(seconds) or not MIN_SHOT <= seconds <= MAX_SHOT:
-            problems.append(f"{where}: length must be {MIN_SHOT:g} to {MAX_SHOT:g} seconds, not {seconds!r}.")
-            seconds = MAX_SHOT
+        limit = MAX_DIALOGUE if shot["line"] else MAX_SHOT
+        if not is_number(seconds) or not MIN_SHOT <= seconds <= limit:
+            problems.append(f"{where}: length must be {MIN_SHOT:g} to {limit:g} seconds, not {seconds!r}.")
+            seconds = limit
         total += seconds
         _known(shot.get("camera"), "cameras", f"{where} camera", problems)
         if not is_number(shot["strength"]) or not 0 <= shot["strength"] <= 1:
@@ -322,12 +348,14 @@ def check_speech_fits(project):
     short = []
     for shot in map(full_shot, project["shots"]):
         take = chosen_take(lines[shot["line"]]) if shot["line"] in lines else None
-        if take and shot["line_start"] + take["seconds"] > shot["seconds"] + 1 / FPS:
-            short.append((shot["id"], shot["line"], round(shot["line_start"] + take["seconds"], 3)))
+        if take and is_number(take.get("seconds")) and 0 < take["seconds"] < 1e6:
+            needed = speech_frames(shot, take["seconds"])
+            if needed > shot_frames(shot):
+                short.append((shot["id"], shot["line"], needed / FPS))
     return short
 
 
-def check_project(project):
+def check_project(project, *, check_timing=True):
     if not isinstance(project, dict) or project.get("format") != "aniforge.project":
         return ["This is not an AniForge project."]
     if project.get("version") != 1:
@@ -352,12 +380,16 @@ def check_project(project):
     if not isinstance(project.get("seed"), int):
         problems.append("The project needs a whole-number seed.")
     for line in project["lines"]:
+        selected = chosen_take(line)
+        if selected and (not is_number(selected.get("seconds")) or not 0 < selected["seconds"] < 1e6):
+            problems.append(f"{line.get('id')}: invalid voice duration. Choose another take.")
         for take in line.get("takes", []):
             for field in ("file", "mouth"):
                 if not isinstance(take.get(field), str) or not SAFE_FILE.fullmatch(take[field]):
                     problems.append(f"{line.get('id')}: take {take.get('id')} has an unsafe {field} path.")
-    if not problems:
-        problems += [f"{shot} is too short for {line}: it needs {need:g} seconds."
+    if not problems and check_timing:
+        problems += [(f"{shot} is too short for {line}: it needs {need:g} seconds."
+                      if need <= MAX_DIALOGUE else f"{shot}: split {line} or choose a shorter take. It needs {need:g} seconds.")
                      for shot, line, need in check_speech_fits(project)]
     return problems
 

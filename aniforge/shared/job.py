@@ -17,7 +17,7 @@ import wave
 from pathlib import Path
 
 from . import continuity
-from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids
+from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
 MODES = {"still": (640, 360), "preview": (640, 360), "final": (1920, 1080)}
 
@@ -57,6 +57,29 @@ def _inside(folder, name):
     if not path.is_relative_to(Path(folder).resolve()) or not path.is_file():
         raise JobError(f"Missing file: {name}")
     return path
+
+
+def measured_voices(folder, project):
+    """Refresh selected takes only. Check every line before changing a project or replacing job inputs."""
+    shots = {s["line"]: s["id"] for s in project["shots"] if s.get("line")}
+    lines = []
+    for line in project["lines"]:
+        take = chosen_take(line)
+        if take and line["id"] in shots:
+            shot_id = shots[line["id"]]
+            try:
+                audio = _inside(folder, take["file"])
+                _inside(folder, take["mouth"])
+            except JobError as error:
+                raise JobError(f"{shot_id}: {error}. Restore the file or choose another take in Shots.") from error
+            try:
+                seconds = voice_seconds(audio, shot_id)
+            except ValueError as error:
+                raise JobError(str(error)) from error
+            if seconds != take["seconds"]:
+                line = dict(line, takes=[dict(t, seconds=seconds) if t is take else t for t in line["takes"]])
+        lines.append(line)
+    return dict(project, lines=lines)
 
 
 def _copy_in(source, job_dir, kind):
@@ -109,7 +132,10 @@ def preview_detail(count, memory):
 def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, directions=None, board=False):
     project_dir, job_dir = Path(project_dir), Path(job_dir)
     project = load_project(project_dir)
-    problems = check_project(project)
+    problems = check_project(project, check_timing=False)
+    if not problems:
+        project = measured_voices(project_dir, project)
+        problems = check_project(project)
     if problems:
         raise JobError("\n".join(problems))
     if mode not in MODES:
@@ -174,7 +200,7 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         if take:
             audio, mouth = _inside(project_dir, take["file"]), _inside(project_dir, take["mouth"])
             entry["mouth"] = _copy_in(mouth, job_dir, "mouth")
-            sound = {"file": _copy_in(audio, job_dir, "audio"), "seconds": round(wav_seconds(audio), 4)}
+            sound = {"file": _copy_in(audio, job_dir, "audio"), "seconds": round(take["seconds"], 4)}
         else:
             entry["mouth"] = sound = None
         # The key covers everything that changes the pictures. Same key: the finished frames are reused.

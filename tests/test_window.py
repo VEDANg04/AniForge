@@ -132,6 +132,91 @@ def test_too_long_speech_offers_a_longer_shot(qt, window):
     assert page.lengthen.isHidden() and window.store.problems() == []
 
 
+def test_auto_extend_is_project_wide_and_undoable_from_both_screens(qt, window):
+    for name in ("shot_03", "shot_05"):
+        window.store.change_shot(name, seconds=1.5)
+    before = window.store.project
+    window.show_page("Export")
+    page = window.pages["Export"]
+    assert not page.auto_lengthen.isChecked() and not page.final.isEnabled()
+    page.auto_lengthen.click()
+    assert not window.store.problems() and page.final.isEnabled()
+    assert Store(window.store.folder).project["auto_lengthen"]
+    edit = shots(window, "shot_03")
+    assert edit.auto_lengthen.isChecked() and edit.lengthen.isHidden()
+    window.undo_action.trigger()
+    assert window.store.project == before and not edit.auto_lengthen.isChecked()
+    edit.auto_lengthen.click()
+    assert not window.store.problems() and edit.lengthen.isHidden()
+    edit.auto_lengthen.click()
+    edit.seconds.setValue(1)
+    assert not edit.lengthen.isHidden()
+
+
+def test_export_detects_replaced_audio_before_start_and_can_recover(qt, window, monkeypatch):
+    store = window.store
+    store.change_shot("shot_03", seconds=2.09)
+    window.show_page("Export")
+    page = window.pages["Export"]
+    assert page.final.isEnabled()
+    (store.folder / formats.chosen_take(store.line("line_02"))["file"]).write_bytes(WAV)
+    calls = []
+    monkeypatch.setattr(launcher.Blender, "run", lambda *a, **kw: calls.append(True))
+    page.final.click()
+    assert "Auto-extend" in window.failures[0] and not calls and not page.final.isEnabled()
+    page.auto_lengthen.click()
+    assert page.final.isEnabled() and not store.problems()
+
+
+@pytest.mark.blender
+@pytest.mark.skipif(not os.path.isfile(config.settings()["blender"]), reason="Blender is not installed")
+def test_auto_extend_renders_the_old_rounding_failure_from_export(qt, window):
+    import wave
+    config.save_settings(blender=config.DEFAULT_BLENDER.get(sys.platform, "blender"))
+    store = window.store
+    line = store.line("line_02")
+    take = formats.chosen_take(line)
+    shot = dict(store.shot("shot_03"), seconds=2.019, line_start=.23, effects=[], actions=[])
+    # Previously the editor accepted 2.06 s. Rounding left 1.75 s for 1.83 s
+    # of speech, beyond even the old 1.5-frame fade allowance in the mixer.
+    path = store.folder / take["file"]
+    with wave.open(str(path), "rb") as source:
+        params, data = source.getparams(), source.readframes(source.getnframes())
+    with wave.open(str(path), "wb") as target:
+        target.setparams(params)
+        target.writeframes(data + data[:round(.03 * params.framerate) * params.nchannels * params.sampwidth])
+    line = dict(line, takes=[dict(take, seconds=1.83)])
+    store.apply(dict(store.project, lines=[line], shots=[shot]))
+    window.show_page("Export")
+    page = window.pages["Export"]
+    assert not page.final.isEnabled()
+    page.auto_lengthen.click()
+    assert page.final.isEnabled() and formats.shot_frames(store.shot("shot_03")) == 56
+    page.final.click()
+    wait(qt, window, 180)
+    assert not window.failures and store.film_is_current("final")
+    assert b"mp4a" in store.film("final").read_bytes()
+
+
+@pytest.mark.parametrize("reason, attempts", [("out of memory", 2), ("Stopped.", 1), ("bad input", 1)])
+def test_final_retry_is_bounded_and_retains_the_last_video(qt, window, monkeypatch, reason, attempts):
+    folder = window.store.job_folder
+    original = folder / "out/final/film.mp4"
+    original.parent.mkdir(parents=True)
+    original.write_bytes(b"previous film")
+    modes = []
+
+    def fail(self, directory, **kw):
+        modes.append(json.loads((directory / "job.json").read_text(encoding="utf-8"))["mode"])
+        raise launcher.BlenderError(reason)
+
+    monkeypatch.setattr(launcher.Blender, "run", fail)
+    window.start_render("final", None, "Rendering", lambda: pytest.fail("failed render marked complete"))
+    wait(qt, window)
+    assert modes == ["final"] * attempts and original.read_bytes() == b"previous film"
+    assert reason in window.failures[0] and "previous final" in window.failures[0]
+
+
 def test_added_and_deleted_shots(qt, window):
     page = shots(window, "shot_03")
     page.add_shot()

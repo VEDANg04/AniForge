@@ -18,7 +18,7 @@ from .timeline import Timeline, clips
 from .blocking import Blocking
 from .story import Story
 from . import techniques
-from .ui import ICONS, Page, Panel, TextBox, button, choose, combo, form, label, row, set_slider, slider
+from .ui import ICONS, AutoLengthen, Page, Panel, TextBox, button, choose, combo, form, label, row, set_slider, slider
 
 INSPECTOR = 424  # width of the fields beside the picture
 
@@ -45,6 +45,7 @@ def title_of(group, key):
 
 def spin(low, high, changed):
     made = QDoubleSpinBox()
+    made.setDecimals(4)
     made.setRange(low, high)
     made.setSingleStep(0.25)
     made.setSuffix(" s")
@@ -147,7 +148,8 @@ class ShotsPage(Page):
         self.line_panel.box.addLayout(self.archived)
         self.too_long = label("", "warning")
         self.lengthen = button("Make the shot longer", self.make_longer)
-        self.line_panel.add(self.too_long, row(self.lengthen))
+        self.auto_lengthen = AutoLengthen(self.app)
+        self.line_panel.add(self.too_long, row(self.lengthen), self.auto_lengthen)
         self.column.addWidget(self.line_panel)
 
     def _ask_panel(self):
@@ -454,6 +456,8 @@ class ShotsPage(Page):
         try:
             self._fill_still(shot)
             choose(self.camera, shot["camera"])
+            self.seconds.setMaximum(formats.MAX_DIALOGUE if line else formats.MAX_SHOT)
+            self.line_start.setMaximum(max(formats.MAX_SHOT, shot["seconds"]))
             set_spin(self.seconds, shot["seconds"])
             set_spin(self.line_start, shot["line_start"])
             set_slider(self.strength, shot["strength"])
@@ -538,7 +542,7 @@ class ShotsPage(Page):
             move = combo(names("moves"))
             choose(move, action["move"])
             move.activated.connect(lambda _, n=number, m=move: self.change_action(n, move=m.currentData()))
-            start = spin(0, formats.MAX_SHOT, lambda: None)
+            start = spin(0, max(formats.MAX_SHOT, shot["seconds"]), lambda: None)
             set_spin(start, action["start"])
             start.valueChanged.connect(lambda value, n=number: self.move_action(n, round(value, 4)))
             for widget, name in ((who, "Who"), (move, "Move"), (start, "Start")):
@@ -555,6 +559,7 @@ class ShotsPage(Page):
                 self.actions.addWidget(row(label("Target"), partner, stretch=partner))
 
     def _fill_takes(self, line):
+        self.auto_lengthen.refresh()
         _clear(self.takes)
         _clear(self.archived)
         current = [t for t in line.get("takes", []) if t.get("said", said(line)) == said(line)]
@@ -572,9 +577,10 @@ class ShotsPage(Page):
         self.make.setText("Make a new version" if current else "Make the voice")
         short = next((need for shot, _, need in formats.check_speech_fits(self.app.store.project) if shot == self.selected), None)
         self.too_long.setVisible(short is not None)
-        self.lengthen.setVisible(short is not None)
+        self.lengthen.setVisible(short is not None and short <= formats.MAX_DIALOGUE)
         if short is not None:
-            self.too_long.setText(f"This version needs {short:.1f} s, but the shot is {round(self.shot['seconds'], 1):g} s long. Use another version, or make the shot longer.")
+            advice = "Use another version, or make the shot longer." if short <= formats.MAX_DIALOGUE else "Split the line or choose a shorter take."
+            self.too_long.setText(f"This version needs {short:.3f} s. The shot is {self.shot['seconds']:g} s. {advice}")
 
 
 def _clear(layout):

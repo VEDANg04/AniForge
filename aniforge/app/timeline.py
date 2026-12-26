@@ -9,7 +9,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
-from ..shared.formats import CATALOGUE, MAX_SHOT, MIN_SHOT, chosen_take, full_shot
+from ..shared.formats import CATALOGUE, MAX_DIALOGUE, MAX_SHOT, MIN_SHOT, chosen_take, full_shot
 from .scene import FIELD, LANTERN, PANEL, PEOPLE, SOFT, TEXT, colour_of, cover, display, rounded
 
 GUTTER, RULER, PICTURES, VOICE, MOVES, GAP = 58, 20, 78, 34, 24, 3
@@ -177,7 +177,9 @@ class Timeline(QWidget):
         if self._drag:
             number, start, was, scale, _ = self._drag
             seconds = round((was + (x - start) / scale) / STEP) * STEP
-            self._drag = (number, start, was, scale, min(MAX_SHOT, max(MIN_SHOT, seconds)))
+            clip = self.clips[number]
+            limit = MAX_DIALOGUE if clip.voice or clip.silent else MAX_SHOT
+            self._drag = (number, start, was, scale, min(limit, max(MIN_SHOT, seconds)))
             QToolTip.showText(event.globalPosition().toPoint(), f"{self._drag[4]:g} seconds", self)
             self.update()
         else:

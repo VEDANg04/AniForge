@@ -121,6 +121,18 @@ def test_speak_with_flash_sends_no_tags(make, tmp_path):
         assert 0.5 <= r["pace"] <= 2 and -0.5 <= r["pitch"] <= 0.5 and 0.1 <= r["loudness"] <= 2.5 and 0.01 <= r["temperature"] <= 1
 
 
+def test_multiple_voice_segments_make_one_complete_wav(make, tmp_path):
+    import wave
+    sarvam = make()
+    sarvam._sdk.text_to_speech.convert = lambda **kw: Reply(audios=[base64.b64encode(WAV)] * 2)
+    path = tmp_path / "joined.wav"
+    result = sarvam.speak("नमस्ते", "hi-IN", "ishita_hi_social", "shout", path=path)
+    assert result["seconds"] == 3.8
+    with wave.open(str(path)) as audio:
+        samples = audio.readframes(audio.getnframes())
+    assert samples[:len(samples)//2] == samples[len(samples)//2:]
+
+
 def test_preview_model_stays_private(make, tmp_path):
     config = json.loads((Path(__file__).parents[1] / "preview.local.example.json").read_text(encoding="utf-8"))
     config["model"], config["directions"]["shout"], config["sounds"]["cough"] = "hidden-model-x", "<loud>{text}", "{text}<cough>"

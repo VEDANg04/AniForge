@@ -89,9 +89,15 @@ def test_the_mix_never_clips_and_leaves_a_quiet_voice_alone():
     assert np.allclose(sounds.mix_down(dry, tone * .5, [], REACTIONS), tone[:, None] * .5 * sounds.VOICE)
 
 
-def test_a_voice_may_be_one_frame_too_long_but_no_more():
-    voice, frame = np.ones(RATE), RATE / 24
-    assert sounds.trimmed(voice, RATE, frame) is voice
-    cut = sounds.trimmed(voice, RATE - 1000, frame)
-    assert len(cut) == RATE - 1000 and cut[-1] == 0 and cut[-1000] == 1 and voice.min() == 1
-    assert sounds.trimmed(voice, RATE - 3000, frame) is None
+@pytest.mark.parametrize("rate, channels", [(48000, 1), (24000, 2), (44100, 1)])
+def test_entire_recording_survives_rate_conversion_and_one_sample_over_is_refused(tmp_path, rate, channels, monkeypatch):
+    import wave
+    monkeypatch.setitem(sys.modules, "aud", None)
+    path = tmp_path / "take.wav"
+    with wave.open(str(path), "wb") as audio:
+        audio.setparams((channels, 2, rate, 0, "NONE", ""))
+        audio.writeframes(np.full(rate * channels, 16384, dtype="<i2").tobytes())
+    voice = sounds.read_voice(path, RATE, "shot_01")
+    assert len(voice) == RATE and np.all(voice == .5)
+    with pytest.raises(ValueError, match="shot_01"):
+        sounds.read_voice(path, RATE - 1, "shot_01")

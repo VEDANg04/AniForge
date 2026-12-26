@@ -71,6 +71,60 @@ def test_longer_voice_then_longer_shot(store):
     assert store.problems() == [] and store.shot(shot)["seconds"] >= needed
 
 
+def test_auto_lengthening_survives_reopen_and_retake_with_one_undo(store):
+    store.set_auto_lengthen(True)
+    store = Store(store.folder)
+    previous = store.project
+    store.add_take("line_04", take(store, "line_04", "long", seconds=9.125))
+    assert store.shot("shot_05")["seconds"] == 9.625
+    assert store.problems() == [] and store.project["auto_lengthen"]
+    store.undo()
+    assert store.project == previous
+    store.redo()
+    store.use_take("line_04", store.line("line_04")["takes"][0]["id"])
+    assert store.shot("shot_05")["seconds"] == 9.625
+    store.change_shot("shot_05", seconds=2.5)
+    store.use_take("line_04", "long")
+    assert store.shot("shot_05")["seconds"] == 9.625
+
+
+@pytest.mark.parametrize("limit", [None, 5])
+def test_auto_lengthening_updates_the_limit_and_leaves_other_shots_alone(store, limit):
+    store.apply(dict(store.project, max_seconds=limit))
+    before = store.build("final") if limit is None else None
+    store.change_shot("shot_03", seconds=1)
+    store.set_auto_lengthen(True)
+    after = store.build("final")
+    if before:
+        assert store.project["max_seconds"] is None
+        assert [s["id"] for s, old in zip(after["shots"], before["shots"]) if s["key"] != old["key"]] == ["shot_03"]
+        assert after["shots"][1]["first_frame"] == 56
+    else:
+        assert store.project["max_seconds"] >= sum(s["seconds"] for s in store.project["shots"])
+
+
+def test_preflight_uses_actual_samples_and_refuses_a_truncated_wav_before_rebuilding(store):
+    from aniforge.shared.job import JobError
+    store.build("final")
+    old = (store.job_folder / "job.json").read_bytes()
+    take = formats.chosen_take(store.line("line_02"))
+    source = store.folder / take["file"]
+    store.change_shot("shot_03", seconds=2.09)
+    assert not store.problems()
+    source.write_bytes(WAV)  # longer file under the same name
+    with pytest.raises(JobError, match="shot_03 is too short"):
+        store.build("final")
+    assert store.prepare_render()
+    assert store.problems()[0].startswith("shot_03 is too short")
+    source.write_bytes(WAV[:-2])
+    with pytest.raises(JobError, match="shot_03: cannot read"):
+        store.set_auto_lengthen(True)
+    assert not store.project.get("auto_lengthen")
+    with pytest.raises(JobError, match="shot_03: cannot read"):
+        store.build("final")
+    assert (store.job_folder / "job.json").read_bytes() == old
+
+
 def test_finished_shots(store):
     job = store.build("preview")
     assert store.finished(job) == set()
@@ -217,5 +271,5 @@ def test_files_that_are_not_projects_are_refused(tmp_path):
 
 
 def test_a_project_with_a_mistake_still_opens_to_be_corrected(store):
-    store.change_shot("shot_03", camera="from_a_newer_version", seconds=99)
+    store.change_shot("shot_03", camera="from_a_newer_version", seconds=formats.MAX_DIALOGUE + 1)
     assert len(Store(store.folder).problems()) >= 2

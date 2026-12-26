@@ -4,12 +4,11 @@ import json
 import wave
 from pathlib import Path
 
-import aud
 import bpy
 import numpy as np
 
 from look import no_notes, render_path
-from sounds import RATE, mix_down, mix_windows, trimmed
+from sounds import RATE, mix_down, mix_windows, read_voice
 
 CATALOGUE = Path(__file__).resolve().parent.parent / "shared" / "catalogue.json"
 
@@ -46,13 +45,11 @@ def mix(job, folder, reactions):
     spoken, total = [], np.zeros(round(job["frames"] / job["fps"] * RATE))
     for shot in job["shots"]:
         if shot["audio"]:
-            voice = aud.Sound.file(str(folder / shot["audio"]["file"])).resample(RATE, 3).data().mean(1)
             start = round(speech(shot, job["fps"]) / job["fps"] * RATE)
             end = round((shot["first_frame"] + shot["frames"]) / job["fps"] * RATE)
-            # One frame too long is allowed by check_speech_fits, and half a frame comes from rounding the start.
-            voice = trimmed(voice, min(end, len(total)) - start, 1.5 * RATE / job["fps"])
-            if start < 0 or voice is None:
-                raise ValueError(f"{shot['id']}: the recorded line does not fit. Choose a shorter take or extend the shot.")
+            if start < 0:
+                raise ValueError(f"{shot['id']}: speech starts before the film.")
+            voice = read_voice(folder / shot["audio"]["file"], min(end, len(total)) - start, shot["id"])
             total[start:start + len(voice)] += voice
             spoken.append((start, start + len(voice)))
     return mix_down(job, total, spoken, reactions)
@@ -130,17 +127,31 @@ def make_film(job, folder, frames, target):
     scene.render.use_sequencer, scene.render.use_file_extension = True, False
     part = target.with_name("film.part.mp4")
     scene.render.filepath = render_path(part)
-    bpy.ops.render.render(animation=True, scene=scene.name)
+    if "FINISHED" not in bpy.ops.render.render(animation=True, scene=scene.name):
+        raise ValueError("Encoding stopped. Check disk space and retry. The previous film was kept.")
     bpy.data.scenes.remove(scene)
-    if any("direction_notes" in shot for shot in job["shots"]):
+    if job["mode"] == "final" or any("direction_notes" in shot for shot in job["shots"]):
         probe = bpy.data.scenes.new("Playback check")
         try:
             movie = probe.sequence_editor_create().strips.new_movie("Check", str(part), 1, 1)
             if (movie.frame_duration != job["frames"] or abs(movie.fps - job["fps"]) > .001
                     or [movie.elements[0].orig_width,movie.elements[0].orig_height] != job["resolution"]):
-                raise ValueError("Encoded film differs from the reviewed cut.")
+                raise ValueError("Encoded film differs from the planned timing or resolution. The previous film was kept.")
+            if any(shot["audio"] for shot in job["shots"]):
+                try:
+                    audio = probe.sequence_editor.strips.new_sound("Check sound", str(part), 2, 1)
+                except RuntimeError as error:
+                    raise ValueError("Cannot read the encoded soundtrack. The previous film was kept.") from error
+                if audio.frame_duration < job["frames"] - 1:
+                    raise ValueError("Encoded soundtrack ends early. The previous film was kept.")
         finally:
             bpy.data.scenes.remove(probe)
-    part.replace(target)
+    try:
+        part.replace(target)
+    except PermissionError as error:
+        raise ValueError("Close film.mp4 in other players and retry. The finished frames and previous film are kept.") from error
     for sound, _ in sounds:
-        sound.unlink()
+        try:
+            sound.unlink(missing_ok=True)
+        except OSError:
+            print(f"Could not remove temporary audio {sound.name}.")

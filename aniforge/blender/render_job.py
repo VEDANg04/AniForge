@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE.parent / "shared"))
 sys.dont_write_bytecode = True
 
 from design import check_design  # noqa: E402
-from formats import check_setting, check_parts, check_build  # noqa: E402
+from formats import FPS, check_setting, check_parts, check_build, speech_frames, voice_seconds  # noqa: E402
 from film import make_film, pictures  # noqa: E402
 from moves import VERSION  # noqa: E402
 from shoot import Shot, Studio, featured  # noqa: E402
@@ -51,12 +51,26 @@ def read_job(folder):
             problems.extend(check_design(character["source"].get("design")))
     if problems:
         raise ValueError("\n".join(problems))
+    if job["fps"] != FPS:
+        raise ValueError("Rebuild the job in AniForge at 24 fps.")
+    first = 0
     for shot in job["shots"]:  # these become names of folders
         if not re.fullmatch(r"[\w-]{1,64}", shot["id"]) or not re.fullmatch(r"[0-9a-f]{64}", shot["key"]):
             raise ValueError("The job file is damaged. Start the render again from the app.")
         for file in (shot["mouth"], shot["audio"] and shot["audio"]["file"]):
             if file and not ((folder / file).resolve().is_relative_to(folder) and (folder / file).is_file()):
                 raise ValueError(f"{shot['id']}: the file {file} is missing from the job folder.")
+        if shot["first_frame"] != first or type(shot["frames"]) is not int or shot["frames"] <= 0:
+            raise ValueError(f"{shot['id']}: inconsistent shot timing. Rebuild the job in AniForge.")
+        first += shot["frames"]
+        if shot["audio"] and job["mode"] != "still":
+            seconds = voice_seconds(folder / shot["audio"]["file"], shot["id"])
+            needed = speech_frames(shot, seconds)
+            if shot["line_start"] < 0 or needed > shot["frames"]:
+                raise ValueError(f"{shot['id']}: voice needs {needed} frames, shot has {shot['frames']}. "
+                                 "In Export, enable Auto-extend shots for voices and rebuild the job.")
+    if first != job["frames"]:
+        raise ValueError("Film length differs from its shots. Rebuild the job in AniForge.")
     return job
 
 
@@ -140,10 +154,12 @@ def render_job(folder):
         ready = target.exists() if still else (target / "done.json").exists()
         if job["mode"] == "preview" and outdated(target):
             ready = False
-        if ready and not still and "direction_notes" in shot:
+        if ready and not still:
             count = shot["frames"]
-            numbers = (1, count//2 + 1, count) if shot["board"] else range(1, count + 1)
-            ready = (target / "take.blend").is_file() and (target / "checks.json").is_file() and all((target / f"{i:04d}.png").is_file() for i in numbers)
+            numbers = (1, count//2 + 1, count) if shot.get("board") else range(1, count + 1)
+            ready = all((target / f"{i:04d}.png").is_file() for i in numbers)
+            if "direction_notes" in shot:
+                ready = ready and (target / "take.blend").is_file() and (target / "checks.json").is_file()
         if not ready:
             cast = {c["id"]: c for c in job["characters"]}
             visible = shot.get("visible", list(cast))
