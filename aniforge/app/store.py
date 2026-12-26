@@ -340,7 +340,7 @@ class Store:
 
     def film_is_current(self, mode=None):
         film = self.film(mode)
-        return film is not None and self._marks()["film"].get(film.parent.name) == self._mark(self.project)
+        return film is not None and not self.lines_without_voice() and self._marks()["film"].get(film.parent.name) == self._mark(self.project)
 
     def picture(self, shot_id):
         """(the last picture that was drawn of a shot or None, it shows the shot as it is now). The film counts too: its middle picture is taken."""

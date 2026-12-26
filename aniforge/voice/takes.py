@@ -4,8 +4,11 @@ import uuid
 
 from ..config import write_json
 from ..sarvam.director import cast_voice
+from ..shared.cues import parse, reading
+from ..shared.formats import FPS
 from ..shared.job import digest
-from .mouth import mouth_track
+from .effects import add_effect
+from .mouth import SHAPES, mouth_track
 from .words import compare
 
 MAX_TAKES = 3
@@ -101,13 +104,9 @@ def resolve_sample(actor, sample, accept, model):
     return updated
 
 
-def make_take(sarvam, folder, project, line_id, casts=None):
-    line = next(l for l in project["lines"] if l["id"] == line_id)
+def _speak(sarvam, path, project, line, delivery, strength, casts):
     character = next(c for c in project["characters"] if c["id"] == line["who"])
-    strength = next((shot.get("strength", 0.6) for shot in project["shots"] if shot.get("line") == line_id), 0.6)
     purpose = "film" if project.get("main_film") else "app"
-    take_id = uuid.uuid4().hex[:8]
-    name = f"audio/{line_id}_{take_id}.wav"
     model = sarvam.voice.name
     casts = {} if casts is None else casts
     key = casting_key(character, model)
@@ -117,20 +116,49 @@ def make_take(sarvam, folder, project, line_id, casts=None):
         cast = cast_voice(sarvam, character, taken + [c["speaker"] for c in casts.values()])
     cast = dict(cast, key=key, language=character["language"], model=model)
     casts[key] = cast
-    used = sarvam.speak(line["text"], character["language"], cast["speaker"], line["direction"], line["sound"],
-                        strength, folder / name, purpose, **({"performance": cast} if cast["pitch"] or cast["pace"] != 1 else {}))
+    used = sarvam.speak(delivery.words, character["language"], cast["speaker"], line["direction"],
+                        None if delivery.effect else line["sound"], strength, path, purpose,
+                        **({"performance": cast} if cast["pitch"] or cast["pace"] != 1 else {}))
     used["cast"] = {**cast, "key": key}
+    used["voice_brief"] = character.get("voice_brief", "")
     # The voice is already paid for, so it is kept even if the word check cannot run.
     try:
-        heard, _ = sarvam.listen(folder / name, character["language"], purpose=purpose)
-        check = {"heard": heard, **compare(line["text"], heard)}
+        heard, _ = sarvam.listen(path, character["language"], purpose=purpose)
+        check = {"heard": heard, **compare(delivery.words, heard)}
     except RuntimeError as error:
         check = {"heard": None, "ok": None, "problem": str(error)}
+    return used, check
+
+
+def make_take(sarvam, folder, project, line_id, casts=None):
+    line = next(l for l in project["lines"] if l["id"] == line_id)
+    strength = next((shot.get("strength", 0.6) for shot in project["shots"] if shot.get("line") == line_id), 0.6)
+    take_id = uuid.uuid4().hex[:8]
+    name = f"audio/{line_id}_{take_id}.wav"
+    path = folder / name
+    delivery = reading(line)
+    if not delivery.words and not delivery.effect:
+        raise ValueError(f"{line_id}: enter dialogue or a sound such as [growl].")
+    if delivery.effect and parse(delivery.words).effect:
+        raise ValueError(f"{line_id}: place one vocal effect per line so the cue isn't read aloud.")
+    if delivery.words:
+        used, check = _speak(sarvam, path, project, line, delivery, strength, casts)
+        track = mouth_track(path, delivery.words)
+    else:
+        used, check = dict(model="Local effect", speaker=""), dict(ok=None, heard=None)
+        track = dict(fps=FPS, shapes={s: [] for s in SHAPES})
+    if delivery.effect:
+        seed = int(digest([project["seed"], line["who"], line_id])[:8], 16)
+        used["effect"] = delivery.effect
+        used["seconds"] = add_effect(path, delivery, strength, seed, track)
     mouth = f"mouth/{line_id}_{take_id}.json"
-    write_json(folder / mouth, mouth_track(folder / name, line["text"]))
-    return {"id": take_id, "file": name, "mouth": mouth, **used, "check": check, "said": said(line), "voice_brief": character.get("voice_brief", "")}
+    write_json(folder / mouth, track)
+    return {"id": take_id, "file": name, "mouth": mouth, **used, "check": check, "said": said(line)}
 
 
 def said(line):
     """What a take was made from. A take whose value differs belongs to older words or another direction."""
-    return digest([line["text"], line["direction"], line["sound"], line["who"]])[:12]
+    fields = [line["text"], line["direction"], line["sound"], line["who"]]
+    if reading(line).effect:
+        fields.append("local-effect-v1")
+    return digest(fields)[:12]

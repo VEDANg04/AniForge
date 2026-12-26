@@ -72,6 +72,22 @@ def test_a_film_has_every_frame_sound_and_length(film):
     assert length / scale == pytest.approx(90 / 24, abs=.05)
 
 
+def test_local_growl_exports_without_spoken_words_or_caption(qt, tmp_path):
+    from aniforge.voice.takes import make_take
+
+    film = Film(tmp_path / "vocal-effect")
+    project = film.project
+    shot = dict(project["shots"][0], actions=[], effects=[], seconds=1.5, line_start=.125)
+    project["shots"] = [shot]
+    line = project["lines"][0]
+    line.update(text="[growl]", meaning="[growl]", sound="growl", takes=[], take=None)
+    take = make_take(None, film.place, project, line["id"])
+    line.update(takes=[take], take=take["id"])
+    job, _, events = film.render("final", captions=False)
+    assert job["shots"][0]["caption"] is None and events[-1]["event"] == "film_done"
+    assert b"mp4a" in (film.job_folder / "out/final/film.mp4").read_bytes()
+
+
 def test_voice_preflight_and_recovery_on_a_real_final(qt, tmp_path):
     from aniforge.app.captions import draw_captions
     from aniforge.app.store import Store

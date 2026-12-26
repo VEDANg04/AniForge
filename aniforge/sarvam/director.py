@@ -10,7 +10,7 @@ import re
 import random
 import unicodedata
 
-from ..shared import formats, continuity
+from ..shared import cues, formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
 from .client import Unfinished
 
@@ -43,7 +43,8 @@ WRITER_RULES = f"""You write original anime scenes for the screen in English. Re
 - lines: in the order they are spoken. who is the one-based character number in the supplied cast order. meaning is the spoken line in English.
 - Lines sound like real people under pressure: natural in the requested genre, at most 9 words. Never describe the action.
 - direction is how the line is spoken: {', '.join(CATALOGUE['directions'])}. Use several different ones, and let the scene build up.
-- sound is {' or '.join(CATALOGUE['sounds'])}, only where it helps. Otherwise null."""
+- sound is {' or '.join(CATALOGUE['sounds'])}, only where it helps. Otherwise null.
+- A growl, roar, snarl or grunt is an audible performance. Give it a line with sound set to that effect and meaning like "[growl]" if no words are spoken. With speech, use sound for the effect and meaning for the words only. Never write stage directions as dialogue."""
 
 DIRECTOR_RULES = f"""You are the director. You turn a finished script into camera shots for a 3D animation app.
 Answer only in the given JSON format. Use only these IDs. Respect explicit exclusions. No rain effects unless the idea asks for rain. For a peaceful conversation use idle, never guard or attacks.
@@ -254,10 +255,11 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
 
     for person in characters:
         own = [line for line in lines if line["who"] == person["id"]]
-        if episode and own:
+        spoken = [line for line in own if cues.reading(line).words]
+        if episode and spoken:
             context = continuity.knowledge(episode, person["id"], episode.get("episode", 1) * 100)
             if context:
-                direct_lines(sarvam, person, own, context)
+                direct_lines(sarvam, person, spoken, context)
         if own and person["language"] != "en-IN":
             words = _translate(sarvam, dict(episode or {}, shots=[]), person, own)
             for line in own:
@@ -315,7 +317,16 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
             shots = _fit(shots, max_seconds)
         return {**script, "shots": shots}, problems + formats.check_shots(shots, ids, people, max_seconds)
 
-    listing = "\n".join(f"{slot}: {by_id[slot]['who']} says, {by_id[slot]['direction']}: {by_id[slot]['meaning']}" if slot in by_id else slot for slot in slots)
+    def describe_slot(slot):
+        if slot not in by_id:
+            return slot
+        line = by_id[slot]
+        delivery = cues.parse(line["meaning"], line["sound"])
+        action = f" performs a {delivery.effect}" if delivery.effect else ""
+        speech = f" says, {line['direction']}: {delivery.words}" if delivery.words else " without words"
+        return f"{slot}: {line['who']}{action}{speech}"
+
+    listing = "\n".join(map(describe_slot, slots))
     if max_seconds is None:
         listing += "\nTime each shot for its story beat. Start visual gestures at 0."
     elif studio or silent:
@@ -374,8 +385,7 @@ def dub_actor(sarvam, project, actor_id):
     own = [line for line in project["lines"] if line["who"] == actor_id]
     if not own:
         raise ValueError("This actor has no dialogue.")
-    words = ({line["id"]: line["meaning"] for line in own} if person["language"] == "en-IN"
-             else _translate(sarvam, project, person, own))
+    words = _translate(sarvam, project, person, own)
     for key, text in words.items():
         project = change_line(project, key, text=text)
     return project
@@ -384,16 +394,26 @@ def dub_actor(sarvam, project, actor_id):
 def _translate(sarvam, story, person, own):
     # A flashback must never share a prompt with a later scene that reveals a secret.
     times = {s.get("line"): continuity.time_of(story, s) for s in story.get("shots", [])}
-    batches = {}
+    batches, readings, words = {}, {}, {}
     for line in own:
         if line["who"] != person["id"]:
             raise ValueError("Translate only one speaker at a time.")
+        delivery = cues.translation_source(line)
+        if person["language"] == "en-IN":
+            words[line["id"]] = delivery.translated(delivery.words)
+            continue
+        if delivery.effect:
+            readings[line["id"]] = delivery
+            if not delivery.words:
+                words[line["id"]] = delivery.translated("")
+                continue
+            line = dict(line, meaning=delivery.words)
         when = times.get(line["id"], story.get("episode", 1) * 100)
         perspective = continuity.knowledge(story, person["id"], when)
         batches.setdefault(json.dumps(perspective, ensure_ascii=False), []).append(line)
-    words = {}
     for context, lines in batches.items():
-        words.update(_translate_batch(sarvam, person, lines, context))
+        for key, value in _translate_batch(sarvam, person, lines, context).items():
+            words[key] = readings[key].translated(value) if key in readings else value
     return words
 
 
@@ -402,15 +422,29 @@ def _translate_batch(sarvam, person, own, context):
     wanted = [line["id"] for line in own]
 
     def build(answer):
-        words = {line: answer[line][language.lower()].strip() for line in wanted}
-        return words, [f"{line}: write the words of this line in {language}." for line in wanted if not formats.in_script(words[line], person["language"])]
+        words, errors = {}, []
+        meanings = {line["meaning"].strip().casefold() for line in own}
+        for line in own:
+            key = line["id"]
+            echoed = answer[key].get("english", "").strip().casefold()
+            if echoed in meanings and echoed != line["meaning"].strip().casefold():
+                errors.append(f"{key}: that English line belongs to another ID. Keep each translation with its source.")
+            value = answer[key][language.lower()].strip()
+            value = re.sub(rf"^(?:{re.escape(person['name'])}|{language})\s*:\s*", "", value, flags=re.I)
+            words[key] = value
+            if not formats.in_script(value, person["language"]):
+                errors.append(f"{key}: write the words of this line in {language}.")
+            elif cues.parse(value).effect or len(value) > 300:
+                errors.append(f"{key}: translate the dialogue only. Omit stage directions and keep it under 300 characters.")
+        return words, errors
 
     listing = "\n".join(f"{line['id']} ({line['direction']}): {line['meaning']}" for line in own)
     return _ask(sarvam, "words", formats.words_schema(wanted, language), [
         {"role": "system", "content": f"You write film dialogue in {language}. Write only {language}, in its native script. Use everyday spoken {language}, "
          "as a native speaker would say it in that moment. Preserve lies and uncertainty. Never disclose a secret absent from the line. Keep each line at most 9 words. "
-         "Write the complete words of every line. Answer only in the given JSON format."},
-        {"role": "user", "content": f"Speaker: {person['name']}\nPrivate perspective: {context}\nLines:\n{listing}"}], build, 600)
+         "Translate only spoken words. Do not include speaker names, directions, sound effects or language labels. "
+         "Copy the English source and write the complete translation under its original ID. Answer only in the given JSON format."},
+        {"role": "user", "content": f"Speaker: {person['name']}\nPrivate perspective: {context}\nLines:\n{listing}"}], build, max(600, 100 * len(own)))
 
 
 def redesign_location(sarvam, description):

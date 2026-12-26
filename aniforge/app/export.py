@@ -89,9 +89,11 @@ class ExportPage(Page):
         folder, project, missing = store.place(), store.project, store.lines_without_voice()
 
         def work(tell):
-            sarvam, casts = self.app.sarvam(), {}
+            casts = {}
+            lines = {line["id"]: line for line in project["lines"]}
             for number, line in enumerate(missing, 1):
                 tell(self.app.progress, f"Making voice {number} of {len(missing)}")
+                sarvam = self.app.voice_service(lines[line])
                 tell(lambda pair: store.add_take(*pair) and self.app.refresh(), (line, make_take(sarvam, folder, project, line, casts)))
 
         self.app.run("Making the voices", work, self.after_voices)

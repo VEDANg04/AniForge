@@ -11,8 +11,10 @@ import wave
 from pathlib import Path
 
 try:
+    from .cues import reading
     from .design import check_design
 except ImportError:  # inside Blender these files are not a package
+    from cues import reading
     from design import check_design
 
 FPS = 24
@@ -339,7 +341,12 @@ def check_characters(characters):
 
 def chosen_take(line):
     """The voice take in use, or None."""
-    return next((take for take in line.get("takes", []) if take["id"] == line.get("take")), None)
+    take = next((take for take in line.get("takes", []) if take["id"] == line.get("take")), None)
+    # Older versions could record the literal cue. Keep the file for review
+    # but don't export it in place of the intended performance.
+    if take and isinstance(line.get("text"), str) and reading(line).effect != take.get("effect"):
+        return None
+    return take
 
 
 def check_speech_fits(project):

@@ -63,6 +63,18 @@
     }
   },
   "sounds": {
+    "growl": {
+      "label": "Growl"
+    },
+    "roar": {
+      "label": "Roar"
+    },
+    "snarl": {
+      "label": "Snarl"
+    },
+    "grunt": {
+      "label": "Grunt"
+    },
     "laugh": {
       "label": "Laugh"
     },

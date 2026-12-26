@@ -39,6 +39,8 @@ The bar at the bottom always says what comes next. Its burning yellow button doe
 
 Shots and Export show the film as a strip: pictures, voices and moves, each as long as it lasts. Click a shot to choose it, or use the arrow keys. Drag the end of a shot to change its length. The **Length** field does the same.
 
+**Vocal effects.** In Shots, type `[growl]` to create a local sound with jaw movement, without speech or credits. Try `[roar]`, `[snarl]`, `[grunt]`, `[cough]` or `[laugh]`. Use one cue per line, before or after the words. For example, `[growl] Stay back!` translates, records and captions only “Stay back!” and plays a growl first. The Sound menu can also add a growl before speech. To say the word “growl” on its own, put it in quotation marks. Recreate affected takes in Shots or Export for older projects. Earlier recordings stay available.
+
 **Fitting voices.** Enable **Auto-extend shots for voices** in Shots or Export to fit every selected recording and future takes in this project. Enabling it repairs existing short shots in one undoable edit. Only affected shots grow, with up to six extra frames after speech. This can extend the film past its original script limit. Turn it off to approve each extension by hand. Plan and storyboard approvals remain separate.
 
 Before rendering, AniForge checks the selected WAV files against the cut at 24 fps. If a file is missing or damaged, restore it or select another take in Shots. Retry to reuse finished frames. On a memory error the final render restarts Blender once at full quality. The previous final stays available until its replacement passes playback checks.

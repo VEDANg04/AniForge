@@ -17,6 +17,7 @@ import wave
 from pathlib import Path
 
 from . import continuity
+from .cues import reading
 from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
 MODES = {"still": (640, 360), "preview": (640, 360), "final": (1920, 1080)}
@@ -225,7 +226,8 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
                     entry = candidate
                     break
         entry["key"] = frame_key(entry)
-        entry.update(first_frame=first_frame, audio=sound, caption=line["text"] if line else entry.get("direction_notes", {}).get("dialogue") or None)
+        caption = reading(line).words if line else entry.get("direction_notes", {}).get("dialogue")
+        entry.update(first_frame=first_frame, audio=sound, caption=caption or None)
         first_frame += entry["frames"]
         job_shots.append(entry)
 

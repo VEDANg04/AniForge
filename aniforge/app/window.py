@@ -12,6 +12,7 @@ from ..sarvam.budget import Ledger
 from ..sarvam.client import Sarvam
 from ..sarvam.voices import Flash, load_voice_model
 from ..shared.formats import LANGUAGES
+from ..shared.cues import reading
 from ..shared import formats
 from ..shared.job import available_mb
 from . import series
@@ -240,6 +241,9 @@ class Window(QMainWindow):
         if not self._sarvam:
             self._sarvam = Sarvam()
         return self._sarvam
+
+    def voice_service(self, line):
+        return self.sarvam() if reading(line).words else None
 
     def forget_sarvam(self):
         self._sarvam = None

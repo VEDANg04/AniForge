@@ -153,6 +153,20 @@ def test_auto_extend_is_project_wide_and_undoable_from_both_screens(qt, window):
     assert not edit.lengthen.isHidden()
 
 
+def test_growl_can_be_made_and_exported_without_a_key(qt, window):
+    window._sarvam = None
+    store = window.store
+    store.apply(director.change_line(store.project, "line_02", text="[growl]", meaning="[growl]"))
+    page = shots(window, "shot_03")
+    assert page.make.text() == "Make growl locally"
+    assert window.next_step().name == "voices"
+    window.next_button.click()
+    wait(qt, window)
+    assert not window.failures and not store.lines_without_voice() and window._sarvam is None
+    assert store.build("final")["shots"][0]["caption"] is None
+    assert formats.chosen_take(store.line("line_02"))["effect"] == "growl"
+
+
 def test_export_detects_replaced_audio_before_start_and_can_recover(qt, window, monkeypatch):
     store = window.store
     store.change_shot("shot_03", seconds=2.09)
