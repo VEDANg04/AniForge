@@ -160,7 +160,7 @@ CREATURES = {
     "naga": dict(stance="serpent", like="snake", covering="scales", markings="bands", belly="plates", size=2.2),
     "shark": dict(stance="swimmer", like="shark", covering="scales", tail="fish", teeth="sharp", size=2.4),
     "ghost": dict(stance="floating", like="fox", covering="fur", eyes="glowing", ears="pointed", tail="bushy", size=1.2),
-    "robot": dict(stance="upright", like="human", covering="metal", eyes="glowing", feet="boots", size=1.8),
+    "robot": dict(stance="upright", like="human", covering="metal", eyes="glowing", feet="boots", size=1.8, wear=["armour"]),
     "robot dog": dict(stance="four_legs", like="dog", covering="metal", eyes="single", size=.7),
     "golem": dict(stance="upright", like="human", covering="stone", bulk=1.5, size=2.2),
     "panda": dict(stance="upright", like="bear", covering="fur", markings="patches", ears="round", size=1.6),

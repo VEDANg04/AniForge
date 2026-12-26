@@ -50,6 +50,7 @@ class Body:
     """Moves any skeleton with the standard VRM bone names. `rest` holds where each bone starts."""
 
     moves, manner = moves, None  # how this kind of body moves, and its temperament
+    feet = ("lf", "rf")  # the limbs of a pose that carry it
 
     def __init__(self, armature, roles, rest):
         self.rest = {name: Vector(at) for name, at in rest.items()}

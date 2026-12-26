@@ -28,7 +28,7 @@ def _menu(group):
 
 
 LOCATION_RULES = """- setting: design a unique 3D place from the idea. Invent a specific location if unspecified. Compose 4 to 9 complementary layers. NEVER choose a stock location. Mix architecture, nature and distant landmarks. Set base=0 for trees and buildings. Reserve the area behind the face for negative space. Sky is the top of a gradient to horizon. Give the ground a surface and colour. All colours are #rrggbb. Sun is lighting angle in degrees. Ink and shade are line and shadow multipliers around 1.
-- art: choose a custom outline colour, rim light colour, shadow threshold, saturation multiplier, bloom and animation cadence. Hold 1 frame for fluid motion, 2 for traditional animation, 3 for stylised limited animation. Use glow only where appropriate. Design a coherent palette with contrast between actors and background: sky, horizon and the layers behind the actors differ clearly in hue or brightness from the main colour of every actor. A red dragon needs a dark blue, pale or ash grey place, even in a burning valley, where only a few layers glow.
+- art: choose a custom outline colour, rim light colour, shadow threshold, saturation multiplier, bloom and animation cadence. Hold 1 frame unless the idea asks for limited or choppy animation, then 2 or 3. Use glow only where appropriate. Design a coherent palette with contrast between actors and background: sky, horizon and the layers behind the actors differ clearly in hue or brightness from the main colour of every actor. A red dragon needs a dark blue, pale or ash grey place, even in a burning valley, where only a few layers glow.
 - Camera faces +Y from (0,-5,1.3), actors at the origin. In metres x centres a row left/right, depth is Y, base is elevation. Height and width are for EACH object, count spreads evenly across span. At depth 6 the visible area is roughly 8m wide, 4m high. Include low details behind the actors, layers near 5-8 and far 12-23. For sky discs and clouds use elevated base. Use one viaduct layer for a rooftop or city pedestrian bridge with handrails, poles and suspended cables, width 14 to 20, depth 4, base 0, height 5. Place varied towers at depths 10 to 22 behind it. Use platform for a train station with overhead wires, width 12 to 20, depth 5 to 8. Use beams, walls, columns, signs and arches to build structures freely. Use kind=profile to sculpt original silhouettes e.g. intricate spires, alcoves, a vessel, or a fantasy mushroom. Give profile 2 to 12 width fractions .01 to 1 equally spaced from bottom to top, e.g. [.4,.3,.35,1,.84,.05]. Other kinds use profile=[]. Keep important landmarks near x=+/-.19*(depth+5). For sea use a broad water layer. Include the requested landmarks and avoid unrelated clutter. Avoid hiding distant details behind solid walls."""
 
 WRITER_RULES = f"""You write original anime scenes for the screen in English. Respect the genre, setting and mood in the idea. Answer only in the given JSON format.
@@ -128,6 +128,19 @@ def _shot(raw, shot_id, people, line=None, **more):
             "seconds": round(raw["seconds"], 2), "strength": round(raw["strength"], 2), **more}
 
 
+def _counter(actions):
+    """Two people who strike at the same moment would run into each other. The second one gets out of the way first, and then strikes back."""
+    attacks = sorted((action for action in actions if action["target"]), key=lambda action: action["start"])
+    if len(attacks) < 2 or attacks[0]["who"] == attacks[1]["who"] or attacks[1]["start"] - attacks[0]["start"] >= .7:
+        return actions
+    first, second = attacks[:2]
+    late = round(first["start"] + .75 - second["start"], 2)
+    out = [{**a, "start": round(a["start"] + late, 2)} if a["target"] and a is not first else a for a in actions]
+    if not any(a["who"] == second["who"] and CATALOGUE["moves"][a["move"]]["kind"] == "defence" for a in actions):
+        out.append({"who": second["who"], "move": "dodge", "start": first["start"], "target": None})
+    return sorted(out, key=lambda a: a["start"])
+
+
 def _answers(actions):
     """Nobody blocks their own attack. When only one character attacks, the block, dodge or hit belongs to the other one."""
     attacks = [action for action in actions if action["target"]]
@@ -175,6 +188,15 @@ def _fit(shots, max_seconds):
             for action in shot["actions"]:
                 action["start"] = round(action["start"] * shot["seconds"] / old, 2)
     return shots
+
+
+def _tight(shot):
+    """A shot without speech ends soon after its last action. Two people who only wait are not a fight."""
+    moves = [(a["start"], CATALOGUE["moves"][a["move"]]) for a in shot["actions"]]
+    if shot["line"] or not any(move["kind"] == "attack" for _, move in moves):
+        return shot
+    over = max(start + (move.get("seconds") or (2.0 if move.get("reaction") in ("thrown_back", "knockdown") else 1.2)) for start, move in moves) + .5
+    return {**shot, "seconds": round(min(shot["seconds"], max(1.4, over)), 1)}
 
 
 def _one_person(description):
@@ -304,7 +326,8 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
             if "fight" in slot and not any(action["target"] for action in shots[-1]["actions"]):
                 problems.append(f"{slot}: this shot needs an attack.")
             if "fight" in slot:
-                shots[-1]["actions"] = _answers(shots[-1]["actions"])
+                shots[-1]["actions"] = _counter(_answers(shots[-1]["actions"]))
+                shots[-1] = _tight(shots[-1])
             acting = min((a for a in shots[-1]["actions"] if a["move"] != "idle"), key=lambda a: a["start"], default=None)
             if not line and acting and not acting["target"] and not shots[-1].get("focus_on"):
                 shots[-1]["focus_on"] = acting["who"]  # not somebody who only stands there

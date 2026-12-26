@@ -36,7 +36,7 @@ def _attack(name, limb, target, start, *keys):
 
 
 def _like(name, *keys):
-    return {**{k: v for k, v in moves.MOVES[name].items() if k not in ("keys", "gait")}, "keys": list(keys)}
+    return {**{k: v for k, v in moves.MOVES[name].items() if k not in ("keys", "gait", "flight")}, "keys": list(keys)}
 
 
 def _walkers():

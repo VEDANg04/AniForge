@@ -9,7 +9,8 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from look import flat, glow, linear, mesh_object, move_points, STYLE, no_notes, render_path, set_impact, use_style
-from moves import ATTACKS, MANNERS, MOVES, Part, fight, freeze
+from footing import apart, drag, plant
+from moves import ATTACKS, MANNERS, MOVES, Part, fight, freeze, in_order
 from people import Person
 from stage import box, FPS, Effects, camera_plan, courtyard, location, look_from, shake
 
@@ -31,18 +32,22 @@ def smooth(track, seconds):
 class Actor:
     """One character during one shot."""
 
-    def __init__(self, person, side, base, length):
+    def __init__(self, person, side, base, length, phase=0.0):
         self.person, self.size = person, getattr(person, "face_size", person.scale)  # cameras measure with the face
         self.room = getattr(person, "room", 0)  # how much more space than a person it needs
         reach = max(0, getattr(person, "front", 0) - .15)  # a long body stands farther back, so the faces are as far apart as ever
         self.place, self.ahead, self.facing = Vector((side * (GAP / 2 + reach), 0, 0)), Vector((-side, 0, 0)), -90 * side
-        self.part = Part(base, person.leg * person.scale, length, person.moves, person.manner)
+        self.part = Part(base, person.leg * person.scale, length, person.moves, person.manner, phase)
+        self.poses = []  # one for each frame, once `follow` has run
         self.aims = []  # (from, to, limb, height) in body time
+
+    def pose(self, body):
+        return self.part.alive(self.part.at(body), body)
 
     def stand(self, body, pose=None):
         aim = next(((limb, height) for start, end, limb, height in self.aims if start <= body <= end), None)
         self.person.clock = body
-        self.person.stand(pose or self.part.at(body), self.place, self.facing, aim)
+        self.person.stand(pose or self.pose(body), self.place, self.facing, aim)
 
     def target(self, name):
         """What a blow goes for, and how far in front of that point the surface is."""
@@ -56,10 +61,19 @@ class Actor:
             return max(hands, key=lambda hand: hand.dot(self.ahead)), deep
         return self.person.point({"chest": "chest", "knee": "leftLowerLeg"}[name]), deep
 
+    def act(self, times, blows):
+        """Works out the pose of every frame, with what follows late. times: the body time of every frame. blows: the moments at which something touches."""
+        self.poses = [self.pose(body) for body in times]
+        drag(self.poses, times, self.person.leg * self.person.scale, blows, arms=self.part.person)
+
     def follow(self, times):
-        heads, roots = [], []
-        for body in times:
-            self.stand(body)
+        """Puts the feet on the ground, and finds the smooth paths that the camera follows."""
+        person, heads, roots = self.person, [], []
+        leg = person.leg * person.scale
+        if person.feet:
+            plant(self.poses, times, leg, person.scale if self.part.person else 1.0, person.feet)
+        for body, pose in zip(times, self.poses):
+            self.stand(body, pose)
             heads.append(self.person.head_point())
             roots.append(self.person.world.translation.copy())
         self.tracks = {"still": smooth(np.array(heads), 1.6), "head": smooth(np.array(heads), .35), "root": smooth(np.array(roots), .22)}
@@ -220,6 +234,7 @@ def swing_arc(where):
 
 class Shot:
     def __init__(self, studio, shot, catalogue):
+        shot = {**shot, "actions": in_order(shot["actions"])}
         self.studio, self.shot, self.length = studio, shot, shot["frames"] / FPS
         self.where = bpy.data.collections.new(shot["id"])
         studio.scene.collection.children.link(self.where)
@@ -228,7 +243,7 @@ class Shot:
         self.actors = {}
         for number, (name, who) in enumerate(studio.people.items()):
             who.restart()
-            self.actors[name] = Actor(who, 1 if number % 2 else -1, "guard" if fight else "idle", self.length)
+            self.actors[name] = Actor(who, 1 if number % 2 else -1, "guard" if fight else "idle", self.length, (shot["seed"] % 97) / 97 + number * .37)
         if (studio.setting or any(hasattr(p, "span") for p in studio.people.values())) and len(self.actors) == 1:
             solo = next(iter(self.actors.values()))
             solo.place, solo.ahead, solo.facing = Vector((0, 0, 0)), Vector((.342, -.94, 0)), 20
@@ -253,8 +268,15 @@ class Shot:
         for actor in self.actors.values():
             actor.part.settle()
         self._land(catalogue)
-        for actor in self.actors.values():
-            actor.follow([freeze(n / FPS, self.stops) for n in range(shot["frames"])])
+        times = [freeze(n / FPS, self.stops) for n in range(shot["frames"])]
+        for _ in range(3):
+            for actor in self.actors.values():
+                actor.act(times, self.touches)
+            self._apart(times)
+            for actor in self.actors.values():
+                actor.follow(times)
+            if not self._correct(times):
+                break
         self.speaker = self.actors[shot.get("speaker", shot["focus"][0])] if shot["line"] else None
         self.acting = catalogue["directions"].get(shot["direction"])
         self.expressions = {i: catalogue["directions"][d]["face"] for i, d in shot.get("expressions", {}).items()}
@@ -359,14 +381,14 @@ class Shot:
 
     def _land(self, catalogue):
         """Moves each attacker forward so far that the blow really touches, and lets the other one react at that moment."""
-        self.stops, self.hits, self.arcs = [], [], []
+        self.stops, self.hits, self.arcs, self.touches, self.aimed = [], [], [], [], []
         blows, _ = fight(self.shot, {name: move.get("reaction") for name, move in catalogue["moves"].items()})
         for blow in blows:
             action, moment, answer = blow["action"], blow["moment"], blow["answer"]
             attacker, defender = self.actors[action["who"]], self.actors[action["target"]]
             move, tip = attacker.person.moves.MOVES[action["move"]], attacker.person.tip
             aimed = "guard" if answer == "block" and move["target"] != "knee" else move["target"]
-            defender.stand(moment, {**defender.part.at(moment), "side": 0} if answer != "dodge" else {**defender.part.sample("guard", 0), "fwd": 0})
+            defender.stand(moment, {**defender.pose(moment), "side": 0} if answer != "dodge" else {**defender.part.sample("guard", 0), "fwd": 0})
             spot, deep = defender.target(aimed)
             limb = move["limb"]
             blunt = TIP.get(limb, 0) * attacker.person.scale
@@ -389,12 +411,48 @@ class Shot:
             if limb != "jaw":  # teeth leave no trace in the air
                 self.arcs.append((moment, blow["time"], attacker, limb))
             if not blow["hit"]:
+                act["missed"] = True
                 continue
+            self.touches.append(moment)
             self.stops.append((moment, move["stop"] / FPS))
             attacker.stand(moment)
             self.hits.append((blow["time"], tip(limb) + attacker.ahead * blunt))
+            self.aimed.append((round(blow["time"] * FPS), attacker, defender, aimed, limb, blunt, act, len(attacker.aims) - 1))
             if blow["reaction"]:
-                defender.part.add(blow["reaction"], moment)
+                heavier = attacker.person.leg * attacker.person.scale / (defender.person.leg * defender.person.scale)
+                defender.part.add(blow["reaction"], moment, push=max(.75, min(1.3, heavier)))
+            fell = blow["reaction"] or next((a["move"] for a in self.shot["actions"] if a["who"] == action["target"] and abs(a["start"] - moment) < .05), "idle")
+            if MOVES[fell].get("lands") and not any(other["moment"] > moment for other in blows):
+                attacker.part.relax = moment + .8  # it is over, and the winner lets the hands sink
+
+    def _apart(self, times):
+        """Keeps two people who go at each other from walking through each other."""
+        people = [actor for actor in self.actors.values() if actor.part.person]
+        for number, one in enumerate(people):
+            for two in people[number + 1:]:
+                if one.ahead.dot(two.ahead) > -.7 or one.ahead.dot(two.place - one.place) <= 0:
+                    continue
+                far = [((two.place + two.ahead * b["fwd"]) - (one.place + one.ahead * a["fwd"])).dot(one.ahead) for a, b in zip(one.poses, two.poses)]
+                hits = [times[frame] for frame, attacker, defender, *_ in self.aimed if frame < len(times) and {attacker, defender} == {one, two}]
+                apart(one.poses, two.poses, times, far, .30 * sum(p.person.leg * p.person.scale for p in (one, two)), hits)
+
+    def _correct(self, times):
+        """The feet have been put down since the blows were measured, so a knee may be a little elsewhere. True: something was moved."""
+        moved = False
+        for frame, attacker, defender, aimed, limb, blunt, act, number in self.aimed:
+            if frame >= len(times) or hasattr(attacker.person, "mark") or hasattr(defender.person, "mark"):
+                continue
+            for actor in (attacker, defender):
+                actor.stand(times[frame], actor.poses[frame])
+            spot, deep = defender.target(aimed)
+            miss = spot - attacker.person.tip(limb)
+            short = miss.dot(attacker.ahead) - deep - blunt
+            if abs(short) > .004 or abs(miss.z) > .004:
+                start, end, _, high = attacker.aims[number]
+                attacker.aims[number] = (start, end, limb, high + miss.z)
+                act["lunge"] += short
+                moved = True
+        return moved
 
     def _arc(self, t, body):
         """Behind a fast hand or foot the air shows its path for a few frames, as in drawn fights."""
@@ -422,6 +480,11 @@ class Shot:
             points = np.concatenate(rows).reshape(-1, 3)
         move_points(self.trail, points)
 
+    def _loud(self, t):
+        """How far the mouth is open around this moment, 0 to 1, without the flutter of single sounds."""
+        middle, wide = round((t - self.shot["line_start"]) * FPS), range(-4, 5)
+        return min(1, sum(sum(values[middle + n] for values in self.mouth.values() if 0 <= middle + n < len(values)) for n in wide) / len(wide))
+
     def _face(self, name, actor, t, body):
         doing = actor.part.doing(body)
         voice = int(round((t - self.shot["line_start"]) * FPS))
@@ -445,20 +508,22 @@ class Shot:
         return {"face": face, "strength": strength, "mouth": mouth, "blink": blink, "look": 0, "gap": gap}
 
     def frame(self, number):
-        """Sets up one frame, counted from 0. The body follows the chosen cadence, the camera moves every frame."""
-        # Keep attack contact on its original two-frame cadence.
-        hold = 2 if self.fight else self.studio.hold
-        t, held = number / FPS, number // hold * hold / FPS
+        """Sets up one frame, counted from 0. The camera moves every frame, and so does everybody who acts.
+        A chosen cadence of 2 or 3 frames is only for calm bodies."""
+        busy = self.fight or any(actor.part.doing(freeze(number / FPS, self.stops)) for actor in self.actors.values())
+        drawn = number if busy else number // self.studio.hold * self.studio.hold
+        t, held = number / FPS, drawn / FPS
         body = freeze(held, self.stops)
         fast = self.effects.names & {"speed_lines"} and not self.shot["actions"]
         performances = []
         for name, actor in self.actors.items():
-            pose, face, doing = actor.part.at(body), self._face(name, actor, held, body), actor.part.doing(body)
+            pose, face, doing = dict(actor.poses[drawn]), self._face(name, actor, held, body), actor.part.doing(body)
             move = doing["move"] if doing else actor.part.base
             if actor is self.speaker and self.acting and move not in ATTACKS and "gait" not in MOVES[move] and not MOVES[move].get("gesture"):
-                pose = actor.person.moves.speak(pose, self.acting["body"], self.shot["strength"], min(1, sum(face["mouth"].values())))
+                pose = actor.person.moves.speak(pose, self.acting["body"], self.shot["strength"], self._loud(held))
             if MOVES[move].get("tremble") and body - doing["start"] > .35:
-                pose["side"] += MOVES[move]["tremble"] * (1 if number // 2 % 2 else -1)
+                x, y, z = pose["hips"]
+                pose["hips"] = (x + MOVES[move]["tremble"] * (1 if number // 2 % 2 else -1), y, z)
             fast = fast or move == "run" or move in ATTACKS and body - doing["start"] < MOVES[move]["contact"] + .2
             if move == "think":
                 face["thinking"] = min(1, (body - doing["start"]) * 5)

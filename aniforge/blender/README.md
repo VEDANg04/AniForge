@@ -7,6 +7,7 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `render_job.py` | Start, progress, errors, reuse of finished frames |
 | `shoot.py` | One shot: who stands where, when a hit lands, every frame |
 | `moves.py` | The 28 moves for people, ten temperaments, and the body of each voice direction. Plain Python |
+| `footing.py` | Feet that do not slide, head and arms that follow late. Plain Python |
 | `beasts.py` | The same 28 moves for bodies on four legs, birds and bodies without legs. Plain Python |
 | `people.py` | Skeleton solver, and the characters of the character maker: body, face, hair, cloth |
 | `detailed.py` | Designed people: 57 bones, drawn face, 8 hairstyles, 6 outfits, swinging hair and cloth |
@@ -25,7 +26,11 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 
 ## How it works
 
-- **The camera moves every frame.** Bodies hold a pose for one to three frames as directed, with a two-frame hold for combat and legacy scenes.
+- **Everything moves on every frame**, camera and bodies. A cadence of 2 or 3 frames, if the director asks for it, is only for calm bodies.
+- **A move takes over the speed of the one before it** (`Part._join` in `moves.py`), so nothing jerks where a new action starts. Whoever walks brakes before the next move.
+- **A foot stands or steps, but never slides.** `footing.py` goes over all poses of a shot before it is drawn, finds every shift of a foot on the ground and turns it into steps. The same file lets head and arms arrive late. Around a blow everything stays exact.
+- **Nobody freezes.** Breath, weight shifts, steps and feints on guard, a winner who lets the hands sink, somebody on the ground who tries to get up.
+- **A blow that meets nothing swings on**, and pulls the body with it.
 - **A pose says where hands and feet are**, not how joints bend. So one move fits every size, and also an imported character.
 - **Every blow touches.** The attacker steps forward by the measured gap. A small fighter who cannot reach leaps. A block stops the blow at the hands, and a dodge makes it miss.
 - **Both bodies stand still for 2 or 4 frames at a hit.** Then the other one reacts with the `reaction` from the catalogue.

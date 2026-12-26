@@ -153,3 +153,24 @@ def test_art_and_sculpted_landmarks_are_bounded_and_cacheable(tmp_path):
     second = build()
     layer["profile"][0] = .1
     assert len({first["key"], second["key"], build()["key"]}) == 3
+
+
+def test_two_attacks_at_once_become_an_attack_and_a_counter():
+    def act(*moves):
+        return [{"who": who, "move": move, "start": start, "target": target} for who, move, start, target in moves]
+    both = director._counter(act(("a", "kick_high", 0, "b"), ("b", "kick_spin", .1, "a")))
+    assert [(a["who"], a["move"], a["start"]) for a in both] == [("a", "kick_high", 0), ("b", "dodge", 0), ("b", "kick_spin", .75)]
+    blocked = director._counter(act(("b", "block", 0, None), ("a", "punch_jab", 0, "b"), ("b", "punch_cross", 0, "a")))
+    assert [(a["who"], a["move"], a["start"]) for a in blocked] == [("b", "block", 0), ("a", "punch_jab", 0), ("b", "punch_cross", .75)]
+    for fine in (act(("a", "punch_jab", 0, "b"), ("b", "punch_jab", 1.2, "a")), act(("a", "punch_jab", 0, "b"), ("a", "punch_cross", .3, "b")), []):
+        assert director._counter(fine) == fine
+
+
+def test_a_fight_shot_ends_soon_after_its_last_action():
+    def shot(line=None, seconds=6.0, *moves):
+        return {"line": line, "seconds": seconds, "actions": [{"who": "a", "move": move, "start": start} for move, start in moves]}
+    assert director._tight(shot(None, 6.0, ("punch_jab", 0)))["seconds"] == 1.7
+    assert director._tight(shot(None, 6.0, ("final_blow", .5)))["seconds"] == 3.0  # time to fall down
+    assert director._tight(shot(None, 1.2, ("punch_jab", 0)))["seconds"] == 1.2  # never longer than planned
+    for other in (shot("line_01", 6.0, ("punch_jab", 0)), shot(None, 6.0, ("wave", 0)), shot(None, 6.0)):
+        assert director._tight(other) == other

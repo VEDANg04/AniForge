@@ -41,6 +41,7 @@ def seat_detail(points, shell):
 
 
 class Constructed(Body):
+    feet = ()  # its legs turn at the hip and do not bend, so they cannot hold on to a spot
     def __init__(self, character, collection):
         plan = character["source"]["plan"]
         errors = check_build(plan)

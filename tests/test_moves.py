@@ -1,5 +1,6 @@
 """The moves are plain Python, so most of what they promise can be checked without Blender."""
 
+import math
 import sys
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 from aniforge.shared.formats import CATALOGUE
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "aniforge" / "blender"))
+from footing import apart, drag, plant  # noqa: E402
 from moves import ATTACKS, BODIES, MANNERS, MOVES, REST, Part, freeze, sample, speak, speed  # noqa: E402
 
 
@@ -93,3 +95,94 @@ def test_gestures_have_distinct_poses_and_return_to_rest():
         assert pose != REST and pose not in poses
         poses.append(pose)
     assert len(poses) == 8
+
+
+def test_one_move_flows_into_the_next_without_a_jolt():
+    """The speed of every part changes gradually, also where a new move starts in the middle of another one."""
+    part, step = Part("idle", .9, 6.0, phase=.3), 1 / 120
+    for name, start in (("walk", 0), ("bow", 1.3), ("wave", 2.6), ("run", 3.4), ("jump", 4.3)):
+        part.add(name, start)
+    part.settle()
+    poses = [part.at(n * step) for n in range(round(6 / step))]
+    for name, most in (("lean", 4), ("nod", 4), ("twist", 4), ("fwd", .02)):  # largest change of speed from one step to the next
+        ways = [b[name] - a[name] for a, b in zip(poses, poses[1:])]
+        assert max(abs(b - a) for a, b in zip(ways, ways[1:])) < most, name
+    for hand in ("lh", "rh"):
+        assert max(max(abs(x - y) for x, y in zip(a[hand], b[hand])) for a, b in zip(poses, poses[1:])) < .22  # the arms of a jump are the fastest
+
+
+def test_nobody_is_ever_quite_still_and_two_people_do_not_breathe_as_one():
+    one, two = (Part("idle", .9, 4.0, phase=phase) for phase in (.1, .47))
+    for part in (one, two):
+        poses = [part.alive(part.at(n / 24), n / 24) for n in range(96)]
+        assert all(a != b for a, b in zip(poses, poses[1:]))
+    assert one.alive(one.at(1), 1)["lean"] != two.alive(two.at(1), 1)["lean"]
+    machine = Part("idle", .9, 4.0, manner="mechanical")
+    assert machine.alive(machine.at(.8), .8) == machine.at(.8)
+
+
+def test_a_blow_without_resistance_swings_on_and_a_hit_stops():
+    def path(missed):
+        part = Part("guard", .9, 3.0)
+        part.add("punch_cross", .5)
+        part.acts[0]["missed"] = missed
+        return [part.at(.8 + n / 100)["hip_yaw"] for n in range(6)]
+    hit, swung = path(False), path(True)
+    assert hit[0] == pytest.approx(swung[0]) and swung[5] - hit[5] > 1
+
+
+def test_a_body_in_the_air_falls_as_things_fall():
+    for name in ("jump", "thrown_back"):
+        begin, end, *_ = flight = MOVES[name]["flight"]
+        step = (end - begin) / 20
+        heights = [sample(name, begin + n * step)["up"] for n in range(1, 20)]
+        pulls = [a - 2 * b + c for a, b, c in zip(heights, heights[1:], heights[2:])]
+        assert max(pulls) < 0 and max(pulls) - min(pulls) < 1e-6, name
+        assert max(heights) == pytest.approx(flight[2] + flight[4], abs=.02)
+
+
+@pytest.mark.parametrize("acts", [[("punch_heavy", .3)], [("dodge", .2), ("kick_high", 1.0)], [("walk", 0), ("bow", 1.2)], [("jump", .4)], [("hit_heavy", .5)], []])
+def test_a_foot_stands_or_steps_but_never_slides(acts):
+    leg, times = .9, [n / 24 for n in range(72)]
+    part = Part("guard" if acts and acts[0][0] in ("punch_heavy", "dodge", "hit_heavy") or not acts else "idle", leg, 3.0, phase=.2)
+    for name, start in acts:
+        part.add(name, start, lunge=.5 if name in ATTACKS else 0)
+    part.settle()
+    poses = [part.at(t) for t in times]
+    plant(poses, times, leg)
+    slid, stood = 0, 0
+    for foot, sign in (("lf", 1), ("rf", -1)):
+        spots = [(p["side"] + sign * p[foot][0] * leg, p["fwd"] + p[foot][1] * leg) for p in poses]
+        for a, b, one, two in zip(spots, spots[1:], poses, poses[1:]):
+            if max(one[foot][2], two[foot][2], one["up"], two["up"]) < .005 and abs(one["turn"]) + abs(two["turn"]) == 0:
+                stood += 1
+                slid = max(slid, math.dist(a, b))
+    assert stood > 40 and slid < .012
+
+
+def test_loose_parts_arrive_late_but_a_blow_stays_exact():
+    times = [n / 24 for n in range(48)]
+    poses = [pose_of(fwd=0 if t < .5 else min(1, (t - .5) * 3)) for t in times]
+    before = [dict(p) for p in poses]
+    drag(poses, times, .9, blows=[times[20]])
+    assert poses[20]["nod"] == before[20]["nod"] and poses[20]["lh"] == before[20]["lh"]
+    assert min(p["nod"] - q["nod"] for p, q in zip(poses, before)) < -1  # the head stays behind when the body starts
+    assert abs(poses[-1]["nod"] - before[-1]["nod"]) < .5
+
+
+def test_two_people_never_stand_in_the_same_place():
+    one, two = ([pose_of(fwd=.75 * math.sin(math.pi * n / 40)) for n in range(41)] for _ in range(2))
+    times = [min(n, 20) / 24 + max(0, n - 24) / 24 for n in range(41)]  # time stands still for 4 frames
+    far = lambda: [1.7 - a["fwd"] - b["fwd"] for a, b in zip(one, two)]
+    assert min(far()) < .3
+    apart(one, two, times, far(), .54)
+    assert min(far()) > .53 and one[0]["fwd"] == pytest.approx(0, abs=.001)
+    ways = [b["fwd"] - a["fwd"] for a, b in zip(one, one[1:])]
+    assert max(abs(b - a) for a, b in zip(ways, ways[1:])) < .03
+    one, two = ([pose_of(fwd=.75) for _ in times] for _ in range(2))
+    apart(one, two, times, far(), .54, blows=[times[20]])
+    assert [p["fwd"] for p in one[20:25]] == [.75] * 5 and one[5]["fwd"] < .6  # a hit stays as it is, also while it freezes
+
+
+def pose_of(**changes):
+    return {**REST, **changes}

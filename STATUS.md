@@ -2,6 +2,30 @@
 
 Updated 26 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## Film quality, stage 1: smooth movement, Mac side, 26 December
+
+The goal is the quality of four reference videos, not their looks. The stages after this one: own moves and held objects, camera, places and objects, light and effects, direction. Eight fixed test ideas were made into films through the app before anything was changed.
+
+| Measured in every shot, with the same scripts. Before: seven films, because the robot film crashed. Now: all eight | Before | Now |
+|---|---|---|
+| Frames in which a body does not move at all, middle value | 51 %, never under 50 % | 4 %. Robots with the temperament "mechanical" still stop on purpose, up to 83 % |
+| Feet dragging over the ground, in each second | 4.6 cm, at worst 43 cm | 0 cm, at worst 3.8 cm |
+| Sudden change of speed of head, chest or hands, away from hits | 5.2 metres per second, at worst 24 | 1.6, at worst 20, in a heavy punch that misses |
+| Blows, people | Largest gap 0.6 cm | 0.5 cm |
+| Drawing time of the duel, 500 frames, nothing else running | 140 seconds | 138 seconds |
+
+`tests/probe_motion.py` measures this for any finished job.
+
+New: moves join without a jerk, bodies in the air fall as things fall, a dodged blow swings on, fighters step and feint between blows, breath and small weight shifts everywhere. A fight shot now ends soon after its last action, instead of two people waiting on guard. Two attacks at the same moment become an attack and a counter, because the bodies went through each other.
+
+**Which model can write a new move?** Tested with 12 wishes such as a slide, a backflip, drawing a sword and an overhead kick, in a language of named places instead of joint numbers. GLM-5.3 Flash gave a readable movement for all 12. DeepSeek V4.1 Flash was as good in 7 and refused 5 because of too many requests at once. Sarvam 105B was clearly weaker. Judged from stick figures by the agent that wrote the test. Not yet part of the app.
+
+**Problems found and fixed:** a robot with armour stopped the renderer. A fighter fell at the start of a kick instead of when it landed, if the director had planned the fall itself.
+
+**Still weak, seen in the eight films:** a runner leaves the picture or runs through the camera. Swords, a guitar and a ball are missing. Lanterns stand in a flower field. The same guard stance fills most of a fight. These are the next stages.
+
+**Untested:** Windows. The look was judged only by the agent that made it.
+
 ## Designed characters and new fight movement, Mac side, 26 December
 
 | Item | Result |
