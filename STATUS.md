@@ -2,6 +2,27 @@
 
 Updated 26 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## Film quality, stage 2: own moves, objects and one action over several shots, Mac side, 26 December
+
+A film no longer consists of the 28 ready-made moves. GLM-5.3 Flash plans the action of the idea and writes the moves and the objects for this one film. They are data, checked by `shared/motion.py` and `shared/world.py`, and never code. The ready-made moves remain for small acting and as the safety net.
+
+| Item | Result |
+|---|---|
+| Eight ideas through the app window, from the idea to the preview | Works, 8 of 8 without an error: duel, flower field, station, guitar, dragon, kitchen, robot and fox, football. 16 to 26 seconds each |
+| Moves written by the model | 6 to 9 for each film, such as an overhead kick, a sweep kick, a tumbling roll, a dragon that lowers its head |
+| Objects | Swords, an electric guitar, a football, a rolling pin and a crooked roti, a dragon's egg. A goal net could not be built in a trial and was left out with a note |
+| Time and cost of this step | About 20 seconds and 0.7 credits for each film |
+| Drawing time | 144 seconds for a duel of 512 frames with nothing else running. Before stage 1 a duel of 500 frames took 140 seconds |
+| Measured in Blender with people, a child against a tall man, a wolf and a robot | Works, also for a character from the maker. Workshop characters run, but have no hands to hold anything. Nobody more than 5 cm in the ground. Blows and cuts of people and robots within 3 cm. A held object never leaves the hand before it is let go. At a cut in the middle of an action everybody is in the same place |
+
+**How somebody stays on the ground:** who falls is still there in the next shot, until a move brings them up again.
+
+**Problems found and fixed:** a character from the workshop that strikes somebody stopped the renderer, because it has no elbows. A low camera looked up at somebody who had fallen, from the feet. Now everybody on the ground is seen from the side and from above, and a test measures this for every camera. The story model turned a robot and a fox into an old man and a young woman. The app now asks again if a being of the idea has no role.
+
+**Not solved yet:** in a chase both still face each other, because every pair is placed face to face. Close cameras lose somebody who moves far. The set still has lanterns in a flower field and a train in a classroom. These are the stages camera and places.
+
+**Untested:** Windows. The look was judged only by the agent that made it.
+
 ## Film quality, stage 1: smooth movement, Mac side, 26 December
 
 The goal is the quality of four reference videos, not their looks. The stages after this one: own moves and held objects, camera, places and objects, light and effects, direction. Eight fixed test ideas were made into films through the app before anything was changed.
@@ -45,7 +66,7 @@ New: moves join without a jerk, bodies in the air fall as things fall, a dodged 
 
 **Problems found and fixed:** a voice up to one frame longer than its shot passed the check in the app, but stopped the film at the end. A red dragon vanished in front of a red valley, so the set now turns to ash where it has the colour of a creature. The camera filmed whoever stood still while the other one roared. In the style `vivid` skin became orange.
 
-**Still weak:** nothing can be held in a hand. City towers and power lines appear in places that should have none, because the model picks them for the set. Robots and spirits have simple hands. The free shapes of the workshop remain for things without a body plan.
+**Still weak at that time:** nothing could be held in a hand, see stage 2. City towers and power lines appear in places that should have none, because the model picks them for the set. Robots and spirits have simple hands. The free shapes of the workshop remain for things without a body plan.
 
 ## Windows character workshop
 

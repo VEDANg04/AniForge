@@ -51,6 +51,7 @@ class Body:
 
     moves, manner = moves, None  # how this kind of body moves, and its temperament
     feet = ("lf", "rf")  # the limbs of a pose that carry it
+    clock = 0.0  # body time, which stands still at a hit. The shot sets it
 
     def __init__(self, armature, roles, rest):
         self.rest = {name: Vector(at) for name, at in rest.items()}
@@ -173,11 +174,11 @@ class Body:
 
     def tip(self, limb):
         """The bone of the hand or foot that strikes, in the world."""
-        return self.point({"lh": "leftHand", "rh": "rightHand", "rf": "rightFoot"}[limb])
+        return self.point({"lh": "leftHand", "rh": "rightHand", "rf": "rightFoot", "lf": "leftFoot"}[limb])
 
     def elbow(self, limb):
         """The joint before it."""
-        return self.point({"lh": "leftLowerArm", "rh": "rightLowerArm", "rf": "rightLowerLeg"}[limb])
+        return self.point({"lh": "leftLowerArm", "rh": "rightLowerArm", "rf": "rightLowerLeg", "lf": "leftLowerLeg"}[limb])
 
     def apply(self):
         self.armature.matrix_world = self.world

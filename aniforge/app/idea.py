@@ -6,7 +6,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLineEdit, QInputDialog, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget
 
 from .. import config
-from ..sarvam import designer, director
+from ..sarvam import choreographer, designer, director
 from ..shared.formats import CATALOGUE, DEFAULT_STYLE, FPS
 from .recorder import MAX_SECONDS, Recorder
 from .scene import ART, Hero, PictureCard, PictureChoice
@@ -330,7 +330,7 @@ class IdeaPage(Page):
 
         def write(tell):
             try:
-                script = director.write_script(self.app.sarvam(), brief, seconds, languages, **options)
+                script = director.write_script(self.app.sarvam(), brief, seconds, languages, invent=choreographer.invent, **options)
             except director.PlanError as error:
                 if "shots" not in (error.plan or {}):  # it failed before there was a film to correct
                     raise RuntimeError("Sarvam 105B could not turn this idea into a script. Try again, or describe it differently.") from None
@@ -374,6 +374,10 @@ class IdeaPage(Page):
             if error and not isinstance(error, director.PlanError):
                 return self.app.fail(f"Script saved. Finish the designs on Characters. {error}")
             chosen = f" Base look: {CATALOGUE['styles'][script['style']]['label']}." if script.get("style") else ""
+            if script.get("moves"):
+                chosen += f" {len(script['moves'])} moves" + (f" and {len(script['things'])} objects" if script.get("things") else "") + " were written for this film."
+            if script.get("notes"):
+                chosen += " " + " ".join(script["notes"])
             if script.get("proposals"):
                 chosen += " Review suggestions in Shots → Story continuity."
             self.app.say(("The script is ready." if not error else "The script needs a few corrections. They are listed on the Shots screen.") + chosen)

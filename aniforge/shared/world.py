@@ -1,0 +1,102 @@
+"""A film's own objects, built from simple forms that a Sarvam model describes for this one film.
+
+An object is only ever data: forms, sizes and colours. The renderer sculpts and paints it and puts it into a hand, onto a body
+or onto the ground. Standard library only: the app, the tests and Blender all import this.
+"""
+
+import re
+
+COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
+OWN = re.compile(r"own_[a-z0-9_]{1,27}")
+SHAPES = ("ellipsoid", "box", "sweep", "mesh")
+FINISHES = ("cel", "facet", "metal", "light")
+HOLDS = {
+    "fist": "in one closed hand, like a sword, a torch, an umbrella or a mug",
+    "palm": "on the open hand or between both hands, like a letter, a ball, a book or a bread",
+    "body": "hangs in front of the belly on a strap or on both arms, and the hands play or carry it, like a guitar, a drum or a basket",
+    "ground": "stands or lies on the ground right in front of the person, like a stove, a low table or a football",
+}
+MAX_FORMS, MAX_COPIES, FARTHEST = 40, 24, 300  # centimetres
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and abs(value) != float("inf")
+
+
+def is_vector(value, size, limit=FARTHEST):
+    return isinstance(value, list) and len(value) == size and all(is_number(n) and abs(n) <= limit for n in value)
+
+
+def _is_triangle(face, points):
+    if not isinstance(face, list) or len(face) != 3 or any(type(i) is not int or not 0 <= i < len(points) for i in face):
+        return False
+    a, b, c = [points[i] for i in face]
+    v, w = ([p - q for p, q in zip(point, a)] for point in (b, c))
+    return any(abs(v[i] * w[i-1] - v[i-1] * w[i]) > 1e-5 for i in range(3))
+
+
+def check_shape(form, number):
+    """One form of a character or an object: its points and, for a mesh, its triangles."""
+    points, triangles, shape = form["points"], form["triangles"], form["shape"]
+    if (not isinstance(points, list) or not 2 <= len(points) <= 32
+            or not all(is_vector(p, 5 if shape == "sweep" else 3) for p in points)
+            or not isinstance(triangles, list) or (shape != "mesh" and triangles)):
+        return [f"Check the points of form {number}. Only sweep has five numbers per point. Only mesh takes triangles."]
+    if shape == "mesh":
+        if (not 1 <= len(triangles) <= 48 or not all(_is_triangle(f, points) for f in triangles)
+                or {v for face in triangles for v in face} != set(range(len(points)))):
+            return [f"Mesh {number} needs nondegenerate triangles with zero-based indices using every vertex."]
+    elif shape == "sweep":
+        if (any(min(p[3:]) < .05 for p in points)
+                or any(sum((x-y)**2 for x, y in zip(a[:3], b[:3])) < .0025 for a, b in zip(points, points[1:]))):
+            return [f"Sweep {number} needs positive radii and distinct consecutive centres."]
+    elif len(points) != 2 or min(points[1]) < .05:
+        return [f"Form {number} needs a centre and three positive radii."]
+    return []
+
+
+def check_thing(thing):
+    """Plain sentences about everything that is wrong. An empty list means "fine"."""
+    if not isinstance(thing, dict) or set(thing) != {"id", "name", "because", "hold", "second", "end", "forms"}:
+        return ["An own object needs id, name, because, hold, second, end and forms."]
+    if not isinstance(thing["id"], str) or not OWN.fullmatch(thing["id"]):
+        return ["The ID of an own object starts with own_ and has only lower-case letters, digits and _."]
+    where = thing["id"]
+    if any(not isinstance(thing[name], str) or not 1 <= len(thing[name].strip()) <= 200 for name in ("name", "because")):
+        return [f"{where}: give the object a name and the words of the idea it comes from."]
+    if thing["hold"] not in HOLDS or thing["second"] is not None and not is_vector(thing["second"], 3) or not is_vector(thing["end"], 3):
+        return [f"{where}: say how it is held, and where the second hand and its far end are."]
+    forms = thing["forms"]
+    if not isinstance(forms, list) or not 1 <= len(forms) <= MAX_FORMS:
+        return [f"{where}: use 1 to {MAX_FORMS} forms."]
+    for number, form in enumerate(forms):
+        if (not isinstance(form, dict) or set(form) != {"shape", "finish", "colour", "points", "triangles", "copies", "step"} or form["shape"] not in SHAPES
+                or form["finish"] not in FINISHES or not isinstance(form["colour"], str) or not COLOUR.fullmatch(form["colour"])
+                or type(form["copies"]) is not int or not 1 <= form["copies"] <= MAX_COPIES or not is_vector(form["step"], 3)):
+            return [f"{where}: check shape, finish, hex colour, copies and step of form {number}."]
+        problems = check_shape(form, number)
+        if problems:
+            return [f"{where}: {problems[0]}"]
+    return []
+
+
+def check_things(things):
+    if not isinstance(things, list) or len(things) > 24:
+        return ["Own objects must be a list of at most 24."]
+    problems = [problem for thing in things for problem in check_thing(thing)]
+    names = [thing["id"] for thing in things if isinstance(thing, dict) and isinstance(thing.get("id"), str)]
+    return problems + (["Two own objects have the same ID."] if len(set(names)) < len(names) else [])
+
+
+def thing_schema():
+    """The fixed answer format for the model that builds one object."""
+    def closed(properties):
+        return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+    def listed(items, low, high):
+        return {"type": "array", "items": items, "minItems": low, "maxItems": high}
+    size = {"type": "number", "minimum": -FARTHEST, "maximum": FARTHEST}
+    form = closed({"shape": {"type": "string", "enum": list(SHAPES)}, "finish": {"type": "string", "enum": list(FINISHES)}, "colour": {"type": "string", "pattern": f"^{COLOUR.pattern}$"},
+                   "points": listed(listed(size, 3, 5), 2, 32), "triangles": listed(listed({"type": "integer", "minimum": 0, "maximum": 31}, 3, 3), 0, 48),
+                   "copies": {"type": "integer", "minimum": 1, "maximum": MAX_COPIES}, "step": listed(size, 3, 3)})
+    return closed({"two_hands": {"type": "boolean"}, "second": listed(size, 3, 3), "end": listed(size, 3, 3), "forms": listed(form, 1, MAX_FORMS)})

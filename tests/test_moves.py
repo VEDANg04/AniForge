@@ -186,3 +186,15 @@ def test_two_people_never_stand_in_the_same_place():
 
 def pose_of(**changes):
     return {**REST, **changes}
+
+
+def test_who_lies_stays_down_until_a_move_brings_them_up():
+    part = Part("idle", .9, 4.0)
+    part.lying = "thrown_back"
+    part.add("wave", 1.5)
+    part.settle()
+    down = MOVES["thrown_back"]["keys"][-1][1]
+    assert part.at(0)["pitch"] == part.at(1.4)["pitch"] == down["pitch"] and part.at(0)["fwd"] == 0
+    assert part.at(1.8)["pitch"] > down["pitch"] and part.at(2.4)["pitch"] == pytest.approx(0, abs=1e-6)
+    pitches = [part.at(1.4 + n / 48)["pitch"] for n in range(48)]
+    assert max(abs(b - a) for a, b in zip(pitches, pitches[1:])) < 8  # getting up is no jump

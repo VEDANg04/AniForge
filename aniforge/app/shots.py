@@ -200,7 +200,7 @@ class ShotsPage(Page):
         panel.add(row(button("Save technique…", lambda: techniques.library(self, True)),
                       button("Use technique…", lambda: techniques.library(self, False))))
         self.camera = combo(names("cameras"), self.push_shot)
-        self.seconds = spin(formats.MIN_SHOT, formats.MAX_SHOT, self.push_shot)
+        self.seconds = spin(formats.SHORTEST, formats.MAX_SHOT, self.push_shot)
         self.line_start = spin(0, formats.MAX_SHOT, self.push_shot)
         self.strength = slider(0, 1, self.push_shot)
         fields = form()
@@ -303,9 +303,9 @@ class ShotsPage(Page):
         actions = [dict(a) for a in self.shot["actions"]]
         actions[number].update(values)
         others = [i for i in formats.visible_ids(self.shot, self.app.store.project["characters"]) if i != actions[number]["who"]]
-        attack = CATALOGUE["moves"].get(actions[number]["move"], {}).get("kind") == "attack"
-        if actions[number].get("target") not in others or not attack:
-            actions[number]["target"] = others[0] if attack and others else None
+        aimed = _aimed(self.app.store.project, actions[number]["move"])
+        if actions[number].get("target") not in others or not aimed:
+            actions[number]["target"] = others[0] if aimed and others else None
         self.after(self.app.store.change_shot(self.selected, actions=actions))
 
     def move_action(self, number, start):
@@ -535,7 +535,7 @@ class ShotsPage(Page):
             who = combo(people)
             choose(who, action["who"])
             who.activated.connect(lambda _, n=number, w=who: self.change_action(n, who=w.currentData()))
-            move = combo(names("moves"))
+            move = combo([(key, item["label"]) for key, item in sorted(formats.menu(project.get("moves", ())).items(), key=lambda pair: not pair[0].startswith("own_"))])
             choose(move, action["move"])
             move.activated.connect(lambda _, n=number, m=move: self.change_action(n, move=m.currentData()))
             start = spin(0, formats.MAX_SHOT, lambda: None)
@@ -548,7 +548,7 @@ class ShotsPage(Page):
             remove.setAccessibleName(f"Remove action {number + 1}")
             remove.setFixedWidth(36)
             self.actions.addWidget(row(who, move, start, remove, stretch=move))
-            if CATALOGUE["moves"].get(action["move"], {}).get("kind") == "attack":
+            if _aimed(project, action["move"]) or action.get("target"):
                 partner = combo([(i, name) for i, name in people if i != action["who"]])
                 choose(partner, action.get("target"))
                 partner.activated.connect(lambda _, n=number, w=partner: self.change_action(n, target=w.currentData()))
@@ -575,6 +575,12 @@ class ShotsPage(Page):
         self.lengthen.setVisible(short is not None)
         if short is not None:
             self.too_long.setText(f"This version needs {short:.1f} s, but the shot is {round(self.shot['seconds'], 1):g} s long. Use another version, or make the shot longer.")
+
+
+def _aimed(project, move):
+    """True for a move that is meant for somebody: an attack, or one of the film's own moves that touches another person."""
+    found = formats.menu(project.get("moves", ())).get(move, {})
+    return found.get("kind") == "attack" or bool(found.get("partner"))
 
 
 def _clear(layout):

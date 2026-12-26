@@ -18,10 +18,13 @@ sys.path.insert(0, str(HERE.parent / "shared"))
 sys.dont_write_bytecode = True
 
 from design import check_design  # noqa: E402
-from formats import check_setting, check_parts, check_build  # noqa: E402
+from formats import check_setting, check_parts, check_build, menu  # noqa: E402
+from motion import check_moves  # noqa: E402
+from world import check_things  # noqa: E402
 from film import make_film, pictures  # noqa: E402
 from moves import VERSION  # noqa: E402
 from shoot import Shot, Studio, featured  # noqa: E402
+from written import learn  # noqa: E402
 
 
 def tell(**event):
@@ -38,6 +41,7 @@ def read_job(folder):
     if job.get("mode") not in ("still", "preview", "final"):
         raise ValueError("Unknown render mode.")
     problems = check_setting(job["setting"]) if "setting" in job else []
+    problems += check_moves(job.get("moves", [])) + check_things(job.get("things", []))
     for character in job["characters"]:
         if character["source"]["type"] == "vrm":
             path = (folder / character["source"]["file"]).resolve()
@@ -95,9 +99,10 @@ def render_still(studio, shot, catalogue, target):
         frame = shot["frames"] // 2
         for action in shot["actions"]:
             move = catalogue["moves"][action["move"]]
-            if move["kind"] == "gesture":
+            if move["kind"] in ("gesture", "own"):
                 # A short gesture may already have ended at the middle of the shot.
-                frame = min(shot["frames"] - 1, round((action["start"] + move["seconds"] * .42) * studio.scene.render.fps))
+                late = shot["take"]["first"] if shot.get("take") else 0
+                frame = min(shot["frames"] - 1, max(0, round((action["start"] + move["seconds"] * .42) * studio.scene.render.fps) - late))
                 break
         for number in range(frame + 1):
             scene.frame(number)
@@ -128,6 +133,8 @@ def render_job(folder):
     folder = folder.resolve()
     job = read_job(folder)
     catalogue = json.loads((HERE.parent / "shared" / "catalogue.json").read_text(encoding="utf-8"))
+    catalogue["moves"] = menu(job.get("moves", ()))
+    learn(job.get("moves", ()))
     out, still, studio = folder / "out" / job["mode"], job["mode"] == "still", None
     out.mkdir(parents=True, exist_ok=True)
     if not still:

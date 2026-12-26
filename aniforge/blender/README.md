@@ -7,6 +7,8 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `render_job.py` | Start, progress, errors, reuse of finished frames |
 | `shoot.py` | One shot: who stands where, when a hit lands, every frame |
 | `moves.py` | The 28 moves for people, ten temperaments, and the body of each voice direction. Plain Python |
+| `written.py` | Turns the moves that a model wrote for one film into poses for every kind of body. Plain Python |
+| `holding.py` | Objects made for one film: in the fist, on the palms, in front of the belly, on the ground, in flight. Hands on the floor, on an object or on another person |
 | `footing.py` | Feet that do not slide, head and arms that follow late. Plain Python |
 | `beasts.py` | The same 28 moves for bodies on four legs, birds and bodies without legs. Plain Python |
 | `people.py` | Skeleton solver, and the characters of the character maker: body, face, hair, cloth |
@@ -30,6 +32,9 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 - **A move takes over the speed of the one before it** (`Part._join` in `moves.py`), so nothing jerks where a new action starts. Whoever walks brakes before the next move.
 - **A foot stands or steps, but never slides.** `footing.py` goes over all poses of a shot before it is drawn, finds every shift of a foot on the ground and turns it into steps. The same file lets head and arms arrive late. Around a blow everything stays exact.
 - **Nobody freezes.** Breath, weight shifts, steps and feints on guard, a winner who lets the hands sink, somebody on the ground who tries to get up.
+- **A film brings its own moves and objects.** `written.py` turns described beats into poses and adds balance, flight and heel lift. `_rest` in `shoot.py` puts lying and rolling bodies exactly on the ground. A weapon is turned onto its target by the wrist, and the distance follows from its length.
+- **Nobody is filmed from the feet upwards** (`_decent` in `shoot.py`). Whoever lies, rolls or lifts a leg is seen from the side and from above. With a dress, and with children, a low camera also comes up. Falls and long ways of a single character are staged sideways.
+- **One action can run through several shots** (`take`). Every shot computes the whole action and draws its own part, so nobody jumps at the cut.
 - **A blow that meets nothing swings on**, and pulls the body with it.
 - **A pose says where hands and feet are**, not how joints bend. So one move fits every size, and also an imported character.
 - **Every blow touches.** The attacker steps forward by the measured gap. A small fighter who cannot reach leaps. A block stops the blow at the hands, and a dodge makes it miss.
@@ -65,7 +70,7 @@ The source type `design` is a list of choices in [design.py](../shared/design.py
 - **Blows are aimed.** A long neck bends until the teeth are at the right height, a tail rises, a small fighter leaps. After the blow the smaller one steps out from under the larger one.
 - **Temperament** (`manner`) changes stance, tempo, walk and idle gestures, never the moment of a hit.
 - **A kick** loads, lifts the knee, snaps, stops at the hit, pulls back and sets the foot down. The hips turn first, the standing foot turns with them.
-- **Known limits:** nothing is held in a hand, so no swords or staffs. Robots and floating bodies have simple hands. In the fastest blows up to 5 % of a leg may come through a coat for a few frames. The style `vivid` makes strong colours very strong.
+- **Known limits:** creatures on four legs carry an object in the mouth. Robots and floating bodies have simple hands. In the fastest blows up to 5 % of a leg may come through a coat for a few frames. The style `vivid` makes strong colours very strong.
 
 `tests/test_design.py` builds twelve different creatures and measures soles, cloth and finger joints of a person in every move. `tests/test_renderer.py` lets designed people, walkers, birds, a robot, a snake and a ghost fight, and measures every blow.
 

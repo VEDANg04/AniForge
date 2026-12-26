@@ -12,7 +12,8 @@ import unicodedata
 
 from ..shared import formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
-from .client import Unfinished
+from . import staging
+from .client import SarvamError, Unfinished
 
 
 class PlanError(ValueError):
@@ -39,7 +40,7 @@ WRITER_RULES = f"""You write original anime scenes for the screen in English. Re
 - style is how the pictures are drawn. Follow requested art direction, otherwise pick the style that best expresses the story. Vary your palette and line weight with the genre.
 {chr(10).join(f"  - {name}: {style['label']}, {style['look']}" for name, style in CATALOGUE['styles'].items())}
 - characters: give each a fitting Indian first name. Never use names or designs from existing shows, games or films. description is how the character looks. For people it starts with "A man", "A woman", "A boy" or "A girl", then age, precise hair colour and silhouette, face and jaw shape, eye size and tilt, distinctive clothes and colours. When the idea names an animal, a dragon, a robot, a spirit or any other being, it stays exactly that: start with what it is, for example "A dragon", then body, covering, colours, markings, horns, wings and tail. End every description with one sentence about temperament. Vary proportions and silhouettes across the cast.
-- If there is combat, people fight with bare hands, creatures with claws, teeth, wings and tails. No weapons, neither in the lines nor in the looks, because the film cannot show them.
+- Objects that somebody holds, such as a sword, an umbrella or a guitar, belong into the story and not into the description of the looks. They are built separately. Creatures fight with claws, teeth, wings and tails.
 - lines: in the order they are spoken. who is the one-based character number in the supplied cast order. meaning is the spoken line in English.
 - Lines sound like real people under pressure: natural in the requested genre, at most 9 words. Never describe the action.
 - direction is how the line is spoken: {', '.join(CATALOGUE['directions'])}. Use several different ones, and let the scene build up.
@@ -114,12 +115,12 @@ def _name_id(name, taken):
     return candidate
 
 
-def _shot(raw, shot_id, people, line=None, **more):
-    """The full shot: the app adds the ID, and the target of each attack is always the other character."""
+def _shot(raw, shot_id, people, line=None, known=CATALOGUE["moves"], **more):
+    """The full shot: the app adds the ID, and the target of each attack is always the other character. known: every move of this film."""
     actions = []
     for action in raw["actions"]:
         others = [p for p in people if p != action["who"]]
-        attack = CATALOGUE["moves"][action["move"]]["kind"] == "attack"
+        attack = known[action["move"]]["kind"] == "attack" or known[action["move"]].get("partner")
         actions.append({"who": action["who"], "move": action["move"], "start": round(action["start"], 2), "target": action.get("target") or (others[0] if attack and len(others) == 1 else None)})
     for field in formats.SHOT_FIELDS:
         if field in raw:
@@ -204,6 +205,21 @@ def _one_person(description):
     return re.split(r"(?<=[.;,]) +(?=An? (?:old |young )?(?:man|woman|boy|girl)\b)", description.strip())[0].rstrip(" ;,")
 
 
+BEINGS = ("robot", "android", "golem", "dragon", "ghost", "spirit", "dog", "puppy", "wolf", "fox", "cat", "kitten", "tiger", "lion", "leopard", "panther", "bear", "panda", "horse", "deer", "stag", "bull", "cow", "elephant", "rabbit",
+          "monkey", "mouse", "eagle", "owl", "crow", "phoenix", "crane", "snake", "naga", "lizard", "dinosaur", "turtle", "frog", "fish", "shark", "whale", "dolphin", "octopus", "alien", "monster")
+HUMANS = re.compile(r"\b(?:man|woman|boy|girl|child|kid|lady|guy|grand\w+|mother|father|brother|sister|friend|thief|knight|king|queen|prince|princess|warrior|fighter|soldier|teacher|student|farmer|player|footballer|goalkeeper|singer|dancer|witch|wizard)\b", re.I)
+
+
+def not_human(idea, descriptions):
+    """What the idea names and the cast has lost: a robot and a fox must not become an old man and a girl."""
+    named = [being for being in BEINGS if re.search(rf"\b{being}\b", idea, re.I)]
+    free = max(0, len(descriptions) - len({word.lower() for word in HUMANS.findall(idea)}))
+    text = " ".join(descriptions).lower()
+    lost = [being for being in named if being not in text]
+    needed = min(len(named), free) - (len(named) - len(lost))
+    return [f"The idea is about a {being}. One character must be exactly that, so its description starts with \"A {being}\"." for being in lost[:max(0, needed)]]
+
+
 def frame_gesture(shot):
     """Keep gestures inside the frame on automatically directed shots."""
     moves = {a["move"] for a in shot["actions"]}
@@ -213,10 +229,11 @@ def frame_gesture(shot):
         shot["camera"] = "pull_back_slow"
 
 
-def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None):
+def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, invent=None):
     """Story in English, then the words in one language at a time, then the shots.
 
     Asked for everything at once, 105B mixed up Hindi and Marathi and reused lines.
+    invent: choreographer.invent, which writes moves and objects for this film. Without it only the catalogue is used.
     """
     studio = getattr(sarvam, "studio", False)
     roles = roles or {}
@@ -256,6 +273,8 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
             if errors:
                 return None, errors
         twins = ["Give each character a different name."] if len({c["name"].lower() for c in characters}) < len(characters) else []
+        if not roles:
+            twins += not_human(idea, [c["description"] for c in characters])
         return story, twins + formats.check_characters(characters) + formats.check_lines(lines, [c["id"] for c in characters])
 
     rules = WRITER_RULES.replace(LOCATION_RULES, "Describe the place and action in the story. The art director builds the set separately.") if studio else WRITER_RULES
@@ -302,6 +321,14 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         slots.insert(1 + len(ids) // 2, "visual_turn")
         slots.append("visual_ending")
     by_id = {line["id"]: line for line in lines}
+    if invent:
+        room = None if max_seconds is None else max(3.0, max_seconds - sum(speaking_seconds(line["text"]) for line in lines) - OPENING)
+        try:
+            made = invent(sarvam, idea, story["story"], characters, lines, room)
+        except (PlanError, SarvamError) as error:
+            script["notes"] = [f"No moves of its own could be written for this film, so it uses the ready-made ones. {'' if isinstance(error, PlanError) else error}".strip()]
+        else:
+            return _stage(sarvam, idea, story, script, people, made, max_seconds, silent)
 
     aura = fighting or re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy.?glow)\b", idea, re.I)
 
@@ -347,6 +374,72 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         return _ask(sarvam, "shots", formats.shots_schema(people, slots), [
             {"role": "system", "content": DIRECTOR_RULES + "\nFor groups, choose visible actor IDs including all speakers and action participants. Set independent camera focus and explicit attack targets."},
             {"role": "user", "content": f"Idea: {idea}\nStory: {story['story']}\nLocation: {story.get('setting', {}).get('name', '')}\nCharacters: {', '.join(people)}\nPlaces in the film:\n{listing}"}], build_shots, max(2500, len(slots) * 220))
+    except PlanError as error:
+        raise PlanError(error.problems, error.plan or {**script, "shots": []}) from None
+
+
+OPENING = 2.2  # seconds
+OWN_MOVES = "\nMoves written for this film. Keep them unless the user asks for something else:\n"
+
+
+def _stage(sarvam, idea, story, script, people, made, max_seconds, silent):
+    """The shots of a film that has moves of its own. Those are fixed, the director adds cameras, effects and what the others do."""
+    lines, moves = {line["id"]: line for line in script["lines"]}, {move["id"]: move for move in made["moves"]}
+    known, notes = formats.menu(made["moves"]), list(made["notes"])
+    slots = [{"line": None, "actions": [], "what": "", "big": False, "until": 0}, *staging.arrange(made["guide"], made["moves"], script["lines"])]
+
+    def long(slot):
+        spoken = speaking_seconds(lines[slot["line"]]["text"]) if slot["line"] else OPENING if not slot["actions"] else 1.0
+        return min(formats.MAX_SHOT, round(max(spoken, slot["until"] + (.2 if slot["line"] else .35)), 2))
+    while max_seconds is not None and sum(map(long, slots)) > max_seconds:  # the longest of the small moments goes first
+        spare = [slot for slot in slots[1:] if not slot["line"] and not slot["big"]] or [slot for slot in slots[1:] if not slot["line"]][1:]
+        if not spare:
+            break
+        slots.remove(max(spare, key=long))
+    names, n = [], 0
+    for slot in slots:
+        n += bool(slot["actions"] and not slot["line"])
+        names.append(slot["line"] or (f"act_{n}" if slot["actions"] else "opening"))
+    rain = excludes_rain(idea)
+    aura = re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy.?glow)\b", idea, re.I)
+
+    def build(answer):
+        shots = []
+        for name, slot in zip(names, slots):
+            raw, busy = answer[name], {action["who"] for action in slot["actions"]}
+            others = [a for a in raw["actions"] if a["who"] not in busy and known[a["move"]]["kind"] not in ("attack", "reaction")]
+            shot = _shot({**raw, "actions": others}, "shot", people, slot["line"], known, seconds=long(slot))
+            shot["actions"] = sorted([*slot["actions"], *(a for a in shot["actions"] if a["start"] < shot["seconds"] - .3)], key=lambda a: a["start"])
+            shot["effects"] = [e for e in shot["effects"] if (e != "energy_glow" or aura) and (e not in ("rain", "rain_slow") or not rain)]
+            shot["things"] = slot.get("things", {})
+            before = shots[-1][0]["camera"] if shots else None
+            if any(staging.needs_room(action, moves) for action in slot["actions"]) and (shot["camera"] not in staging.WHOLE_BODY or shot["camera"] == before):
+                shot["camera"] = next(camera for camera in staging.WHOLE_BODY if camera != before)
+            if slot["actions"] and not slot["line"] and not any(a["target"] for a in slot["actions"]) and shot["camera"] not in staging.WHOLE_BODY:
+                shot["focus_on"] = slot["actions"][0]["who"]
+            shots.append((shot, slot["big"]))
+        shown = staging.lie_down(staging.hand_out([shot for shot, _ in shots], made["moves"], made["things"], made["owners"]), made["moves"])
+        shown = [staging.show_speaker(shot, lines[shot["line"]]["who"], made["moves"]) if shot["line"] else shot for shot in shown]
+        cut = [part for shot, (_, big) in zip(shown, shots) for part in (staging.cut_up(shot, made["moves"]) if big else [shot])]
+        cut = [{**shot, "id": f"shot_{number:02}"} for number, shot in enumerate(cut, 1)]
+        used = {a["move"] for shot in cut for a in shot["actions"]} | {move for shot in cut for move in shot.get("rests", {}).values()}
+        held = {thing for shot in cut for thing in shot.get("holds", {}).values()}
+        film = {**script, "shots": cut, "moves": [m for m in made["moves"] if m["id"] in used], "things": [t for t in made["things"] if t["id"] in held], "notes": notes}
+        return film, formats.check_shots(cut, list(lines), people, max_seconds, film["moves"], film["things"])
+
+    def told(name, slot):
+        words = [f"{name}: {lines[slot['line']]['who']} says, {lines[slot['line']]['direction']}: {lines[slot['line']]['meaning']}" if slot["line"] else name]
+        if slot["actions"]:
+            words.append(f"Fixed action, {slot['until']:.1f} s: {slot['what']}" + (" This is a big moment of the film." if slot["big"] else ""))
+        return " ".join(words)
+    rules = (DIRECTOR_RULES + "\nThis film has moves of its own. They are written as fixed actions and are already in their shots. Add only what the other characters do meanwhile, from the list, and never an attack. "
+             "An empty list of actions is fine. Choose camera, effects and strength for each shot. impact_frame, shock_ring, dust and shake belong to the big moments. Use visible actor IDs.")
+    listing = "\n".join(told(name, slot) for name, slot in zip(names, slots))
+    try:
+        return _ask(sarvam, "shots", formats.shots_schema(people, names), [
+            {"role": "system", "content": rules},
+            {"role": "user", "content": f"Idea: {idea}\nStory: {story['story']}\nLocation: {story.get('setting', {}).get('name', '')}\nCharacters: {', '.join(people)}\nPlaces in the film:\n{listing}"}],
+            build, max(2500, len(names) * 220))
     except PlanError as error:
         raise PlanError(error.problems, error.plan or {**script, "shots": []}) from None
 
@@ -477,6 +570,7 @@ def apply_script(project, script, idea):
     style = script.get("style") or project.get("style", formats.DEFAULT_STYLE)
     if "setting" in script:
         project = {**project, "setting": script["setting"]}
+    project = {**{name: value for name, value in project.items() if name not in ("moves", "things")}, **{name: script[name] for name in ("moves", "things") if script.get(name)}}
     return {**project, "title": script["title"], "style": style, "idea": idea, "characters": characters, "lines": script["lines"], "shots": script["shots"]}
 
 
@@ -521,23 +615,23 @@ def propose_edit(sarvam, project, shot_id, wish):
     """{"summary", "shot", "new_line"} for one shot. Nothing is applied until the user approves."""
     shot = full_shot(next(s for s in project["shots"] if s["id"] == shot_id))
     line = next((l for l in project["lines"] if l["id"] == shot["line"]), None)
-    people = [c["id"] for c in project["characters"]]
+    people, own = [c["id"] for c in project["characters"]], project.get("moves", ())
 
     def build(answer):
         new = {k: answer["line"][k] for k in spoken} if line else None
-        edit = {"summary": answer["summary"], "shot": {**shot, **_shot(answer["shot"], shot_id, people, shot["line"], line_start=shot["line_start"])}, "new_line": new if new != spoken else None}
+        edit = {"summary": answer["summary"], "shot": {**shot, **_shot(answer["shot"], shot_id, people, shot["line"], formats.menu(own), line_start=shot["line_start"])}, "new_line": new if new != spoken else None}
         if edit["shot"] == shot and not edit["new_line"]:
             return edit, ["Nothing has changed. Apply what the user asks to the shot or to its line."]
         after = apply_edit(project, edit)
         return edit, (formats.check_lines(after["lines"], people)
-                      + formats.check_shots(after["shots"], [l["id"] for l in after["lines"]], people, project["max_seconds"]))
+                      + formats.check_shots(after["shots"], [l["id"] for l in after["lines"]], people, project["max_seconds"], own, project.get("things", ())))
 
     now = {k: v for k, v in shot.items() if k not in ("id", "line", "line_start")}
     spoken = {k: line[k] for k in ("direction", "sound", "meaning", "text")} if line else None
     language = next((formats.LANGUAGES[c["language"]] for c in project["characters"] if line and c["id"] == line["who"]), None)
     perspective = continuity.knowledge(project, line["who"], continuity.time_of(project, shot)) if line else []
-    return _ask(sarvam, "edit", formats.edit_schema(people, line is not None), [
-        {"role": "system", "content": f"{EDIT_RULES}\n\n{DIRECTOR_RULES}\n\nDirections for a line: {', '.join(CATALOGUE['directions'])}"},
+    return _ask(sarvam, "edit", formats.edit_schema(people, line is not None, own), [
+        {"role": "system", "content": f"{EDIT_RULES}\n\n{DIRECTOR_RULES}\n{OWN_MOVES if own else ''}{chr(10).join(f'- {move['id']}: {move['name']}' for move in own)}\n\nDirections for a line: {', '.join(CATALOGUE['directions'])}"},
         {"role": "user", "content": f"Speaker perspective only, preserve lies and uncertainties: {json.dumps(perspective, ensure_ascii=False)}\nCharacters: {', '.join(people)}\nThe shot now: {json.dumps(now, ensure_ascii=False)}\n"
          f"Its line now{', spoken by ' + line['who'] if line else ''}: {json.dumps(spoken, ensure_ascii=False)}" + (f" The words must stay in {language}." if language else "") + f"\nThe user asks: {wish}"}], build, 700)
 

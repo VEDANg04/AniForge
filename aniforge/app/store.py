@@ -8,9 +8,9 @@ import uuid
 from pathlib import Path
 
 from ..config import write_json
-from ..shared import formats, continuity
+from ..shared import continuity, formats, motion, world
 from ..shared.formats import COLOUR, FPS, SAFE_FILE, is_id, is_number
-from ..shared.job import build_job, design_inputs, digest
+from ..shared.job import build_job, design_inputs, digest, made_for, takes
 from ..voice.takes import MAX_TAKES, casting_key, saved_voice, said
 
 HOME = Path.home() / "AniForge"
@@ -65,7 +65,8 @@ PROJECT = {
                    for i, m in marks.items()),
                "cinematic?": lambda value: type(value) is bool, "look?": _text, "expressions?": {},
                "exchange?": ({"giver": is_id, "receiver": is_id},), "focus_on?": (_text,), "story_time?": _number,
-               "actions?": [_ACTION], "effects?": [_text]}],
+               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), **dict.fromkeys(("holds?", "rests?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
+    "moves?": lambda moves: not motion.check_moves(moves), "things?": lambda things: not world.check_things(things),
 }
 
 
@@ -289,8 +290,12 @@ class Store:
         design = [[continuity.actor_for_shot(project, shot, {"id": i, "source": cast.get(i, {}).get("source")})
                    for i in formats.visible_ids(shot, project["characters"])] for shot in shots]
         style = project.get("style", formats.DEFAULT_STYLE) if any("look" not in s for s in shots) else formats.DEFAULT_STYLE
+        made = [made_for(project, shot.get("actions", []), shot) for shot in shots]
+        if any(shot.get("goes_on") is not None for shot in project["shots"]):  # one action over several shots
+            played = takes([formats.full_shot(shot) for shot in project["shots"]])
+            made.append([played[shot["id"]] for shot in shots])
         return digest([project["title"] if shot_id is None else "", style, project["seed"],
-                       shots, lines, design, *design_inputs({**project, "shots": shots})])[:16]
+                       shots, lines, design, *design_inputs({**project, "shots": shots}), *([made] if any(made) else [])])[:16]
 
     def remember_made(self, project, job):
         """`project` is what Blender was given. The user may have gone on changing it since then."""

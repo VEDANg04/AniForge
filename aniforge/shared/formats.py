@@ -9,12 +9,16 @@ import re
 from pathlib import Path
 
 try:
+    from . import motion, world
     from .design import check_design
 except ImportError:  # inside Blender these files are not a package
+    import motion
+    import world
     from design import check_design
 
 FPS = 24
 MIN_SHOT, MAX_SHOT = 1.0, 8.0
+SHORTEST = .4  # seconds, for a shot in which nobody speaks
 DEFAULT_MAX_SECONDS = None  # JSON null lets the story determine the running time.
 LANGUAGES = {
     "hi-IN": "Hindi", "mr-IN": "Marathi", "bn-IN": "Bengali", "gu-IN": "Gujarati", "kn-IN": "Kannada",
@@ -56,6 +60,11 @@ def shot_frames(shot):
 def full_shot(shot):
     """A shot with every optional field filled in."""
     return {**json.loads(json.dumps(SHOT_DEFAULTS)), **shot}
+
+
+def menu(moves=()):
+    """Every move that a film can use: the catalogue, and what was written for this film."""
+    return {**CATALOGUE["moves"], **{move["id"]: motion.about(move) for move in moves}}
 
 
 def _known(value, group, where, problems):
@@ -102,7 +111,8 @@ def check_lines(lines, characters):
     return problems
 
 
-def _check_action(action, where, seconds, characters, problems):
+def _check_action(action, where, seconds, characters, problems, known, room):
+    """room: how long the action can be seen, also in the shots that go on with it."""
     if not isinstance(action, dict):
         problems.append(f"{where}: every action must be an object.")
         return
@@ -116,23 +126,25 @@ def _check_action(action, where, seconds, characters, problems):
     if not is_number(start) or not 0 <= start < seconds:
         problems.append(f"{where}: start must be between 0 and the shot length.")
         start = None
-    if _known(action.get("move"), "moves", f"{where} move", problems):
-        move = CATALOGUE["moves"][action["move"]]
+    if not isinstance(action.get("move"), str) or action["move"] not in known:
+        problems.append(f"{where} move: {action.get('move')!r} is not in the catalogue and was not written for this film. Use one of: {', '.join(known)}.")
+    else:
+        move = known[action["move"]]
         if move["kind"] == "attack":
             if target is None:
                 problems.append(f"{where}: {action['move']} is an attack and needs a target.")
-            if start is not None and move["contact"] is not None and start + move["contact"] >= seconds:
+            if start is not None and move["contact"] is not None and start + move["contact"] >= room:
                 problems.append(f"{where}: {action['move']} would land after the shot has ended.")
 
 
-SHOT_FIELDS = ("visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look")
+SHOT_FIELDS = ("visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "rests")
 
 
 def visible_ids(shot, characters):
     return shot.get("visible", [c["id"] for c in characters])
 
 
-def _check_stage(shot, characters, problems):
+def _check_stage(shot, characters, problems, things=(), known=CATALOGUE["moves"]):
     where = shot["id"] if "id" in shot else "Shot"
     cast = shot.get("visible", list(characters))
     if (not isinstance(cast, list) or not cast or any(not is_id(i) or i not in characters for i in cast)
@@ -165,22 +177,35 @@ def _check_stage(shot, characters, problems):
         problems.append(f"{where}: select two visible actors for the letter switch.")
     if "story_time" in shot and not is_number(shot["story_time"]):
         problems.append(f"{where}: use a numeric story time.")
+    holds = shot.get("holds", {})
+    if not isinstance(holds, dict) or any(who not in cast or not isinstance(thing, str) or thing not in things for who, thing in holds.items()):
+        problems.append(f"{where}: somebody who is not in the shot holds something, or it holds something that was not made for this film.")
+    rests = shot.get("rests", {})
+    if not isinstance(rests, dict) or any(who not in cast or not isinstance(move, str) or move not in known for who, move in rests.items()):
+        problems.append(f"{where}: somebody rests in the last pose of a move that does not exist.")
+    again = shot.get("goes_on")
+    if again is not None and (not is_number(again) or not 0 <= again <= 1):
+        problems.append(f"{where}: goes_on must be 0 to 1: how many seconds of the shot before are shown again.")
     return cast
 
 
-def check_shots(shots, line_ids, characters, max_seconds=DEFAULT_MAX_SECONDS):
-    problems = []
+def check_shots(shots, line_ids, characters, max_seconds=DEFAULT_MAX_SECONDS, moves=(), things=()):
+    """moves, things: what was made for this film. A shot that `goes_on` shows the action of the shot before from another place."""
+    problems, known, things = [], menu(moves), {thing["id"] for thing in things}
     if not isinstance(shots, list) or not shots or not all(isinstance(shot, dict) for shot in shots):
         return ["There must be at least one shot, and every shot must be an object."]
     _unique(shots, "Shot", problems)
-    total, used = 0.0, []
-    for raw in shots:
+    total, used, before = 0.0, [], None
+    for number, raw in enumerate(shots, 1):
         where, shot = raw.get("id"), full_shot(raw)
         _only(raw, ("id", "seconds", "camera", *SHOT_FIELDS, *SHOT_DEFAULTS), where, problems)
-        visible = _check_stage(shot, characters, problems)
-        seconds = shot.get("seconds")
-        if not is_number(seconds) or not MIN_SHOT <= seconds <= MAX_SHOT:
-            problems.append(f"{where}: length must be {MIN_SHOT:g} to {MAX_SHOT:g} seconds, not {seconds!r}.")
+        visible = _check_stage(shot, characters, problems, things, known)
+        if shot.get("goes_on") is not None and (before is None or set(before) != set(visible)):
+            problems.append(f"{where}: it can only go on with the action of a shot before it that shows the same people.")
+        before = visible
+        seconds, least = shot.get("seconds"), MIN_SHOT if shot["line"] else SHORTEST
+        if not is_number(seconds) or not least <= seconds <= MAX_SHOT:
+            problems.append(f"{where}: length must be {least:g} to {MAX_SHOT:g} seconds, not {seconds!r}.")
             seconds = MAX_SHOT
         total += seconds
         _known(shot.get("camera"), "cameras", f"{where} camera", problems)
@@ -197,11 +222,16 @@ def check_shots(shots, line_ids, characters, max_seconds=DEFAULT_MAX_SECONDS):
         else:
             for effect in shot["effects"]:
                 _known(effect, "effects", f"{where} effect", problems)
+        room = seconds
+        for later in shots[number:]:
+            if not is_number(later.get("goes_on")) or not is_number(later.get("seconds")):
+                break
+            room += later["seconds"] - later["goes_on"]
         if not isinstance(shot["actions"], list):
             problems.append(f"{where}: actions must be a list.")
         else:
-            for number, action in enumerate(shot["actions"], 1):
-                _check_action(action, f"{where} action {number}", seconds, visible, problems)
+            for place, action in enumerate(shot["actions"], 1):
+                _check_action(action, f"{where} action {place}", seconds, visible, problems, known, room)
     for line in line_ids:
         if used.count(line) != 1:
             problems.append(f"Line {line} is used {used.count(line)} times. Every line must be used exactly once.")
@@ -340,7 +370,10 @@ def check_project(project):
     if not isinstance(project.get("lines"), list):
         return problems
     line_ids = [line.get("id") for line in project["lines"] if isinstance(line, dict)]
-    problems += check_shots(project.get("shots"), line_ids, people, project.get("max_seconds", DEFAULT_MAX_SECONDS))
+    own = motion.check_moves(project.get("moves", [])) + world.check_things(project.get("things", []))
+    if own:
+        return problems + own
+    problems += check_shots(project.get("shots"), line_ids, people, project.get("max_seconds", DEFAULT_MAX_SECONDS), project.get("moves", ()), project.get("things", ()))
     if not problems:
         speakers = {line["id"]: line["who"] for line in project["lines"]}
         for shot in project["shots"]:
@@ -468,14 +501,14 @@ def words_schema(line_ids, language):
     return _object(**{line: _object(english=_TEXT, **{language.lower(): _TEXT}) for line in line_ids})
 
 
-def _shot(people):
+def _shot(people, own=()):
     """Every shot has the same fields in the same order, and no list in it needs a minimum.
 
     When the format forbids what 105B wants to write next, it writes blank space until it is cut off.
     So the format stays easy to follow, and the app checks the rest afterwards.
     """
     # Alone on screen there is nobody to hit.
-    moves = [name for name, move in CATALOGUE["moves"].items() if len(people) > 1 or move["kind"] != "attack"]
+    moves = [name for name, move in menu(own).items() if len(people) > 1 or move["kind"] != "attack"]
     action = _object(who=_one_of(people), move=_one_of(moves), start=_number(0, MAX_SHOT))
     stage = {}
     if len(people) > 2:
@@ -490,10 +523,10 @@ def shots_schema(people, slots):
     return _object(**{slot: _shot(people) for slot in slots})
 
 
-def edit_schema(people, has_line):
+def edit_schema(people, has_line, own=()):
     """The line is always sent back in full. Given the choice, 105B says "no change" even when there is one."""
     line = {"line": _object(**_acting(), meaning=_TEXT, text=_TEXT)} if has_line else {}
-    return _object(summary=_TEXT, **line, shot=_shot(people))
+    return _object(summary=_TEXT, **line, shot=_shot(people, own))
 
 
 def parts_schema():
@@ -514,7 +547,7 @@ def parts_schema():
 # Construction plans are data. These bounds also apply to jobs opened directly by Blender.
 MOTIONS = ("body", "head", "jaw", "left_arm", "right_arm", "left_leg", "right_leg",
            "left_wing", "right_wing", "tail", "ear", "fixed")
-SHAPES = ("ellipsoid", "box", "sweep", "mesh")
+SHAPES = world.SHAPES
 FINISHES = ("cel", "facet", "light", "eye")
 MAX_BONES, MAX_FORMS = 24, 48
 
@@ -532,16 +565,6 @@ def build_schema():
 
 def check_build(plan):
     """Validate the entire hierarchy and geometry before making any Blender data."""
-    def vector(v, size):
-        return isinstance(v, list) and len(v) == size and all(is_number(n) and abs(n) <= 300 for n in v)
-
-    def valid_triangle(face, vertices):
-        if not isinstance(face, list) or len(face) != 3 or any(type(i) is not int or not 0 <= i < len(vertices) for i in face):
-            return False
-        a, b, c = [vertices[i] for i in face]
-        v, w = ([p - q for p, q in zip(point, a)] for point in (b, c))
-        return any(abs(v[i] * w[i-1] - v[i-1] * w[i]) > 1e-5 for i in range(3))
-
     if not isinstance(plan, dict) or set(plan) != {"bones", "forms"}:
         return ["Use bones and forms only."]
     bones, forms = plan["bones"], plan["forms"]
@@ -550,7 +573,7 @@ def check_build(plan):
     parents = {}
     for i, b in enumerate(bones):
         if (not isinstance(b, dict) or set(b) != {"name", "parent", "pivot", "motion"}
-                or not is_id(b["name"]) or b["name"] in parents or not vector(b["pivot"], 3)
+                or not is_id(b["name"]) or b["name"] in parents or not world.is_vector(b["pivot"], 3)
                 or not isinstance(b["parent"], str) or b["motion"] not in MOTIONS
                 or (i == 0 and (b["parent"] or b["motion"] != "body"))
                 or (i > 0 and (b["parent"] not in parents or b["motion"] == "body"))):
@@ -566,21 +589,9 @@ def check_build(plan):
                 or form["finish"] not in FINISHES or not isinstance(form["colour"], str) or not COLOUR.fullmatch(form["colour"])):
             return [f"Check bone, mirror, shape, finish and hex colour of form {i}."]
         used.update([form["bone"], form["mirror"]])
-        points, triangles, shape = form["points"], form["triangles"], form["shape"]
-        if (not isinstance(points, list) or not 2 <= len(points) <= 32
-                or not all(vector(p, 5 if shape == "sweep" else 3) for p in points)
-                or not isinstance(triangles, list) or (shape != "mesh" and triangles)):
-            return [f"Check the points of form {i}. Only sweep has five numbers per point. Only mesh takes triangles."]
-        if shape == "mesh":
-            if (not 1 <= len(triangles) <= 48 or not all(valid_triangle(f, points) for f in triangles)
-                    or {v for face in triangles for v in face} != set(range(len(points)))):
-                return [f"Mesh {i} needs nondegenerate triangles with zero-based indices using every vertex."]
-        elif shape == "sweep":
-            if (any(min(p[3:]) < .05 for p in points)
-                    or any(sum((x-y)**2 for x, y in zip(a[:3], b[:3])) < .0025 for a, b in zip(points, points[1:]))):
-                return [f"Sweep {i} needs positive radii and distinct consecutive centres."]
-        elif len(points) != 2 or min(points[1]) < .05:
-            return [f"Form {i} needs a centre and three positive radii."]
+        problems = world.check_shape(form, i)
+        if problems:
+            return problems
     for b in reversed(bones):
         if b["name"] in used:
             used.add(b["parent"])

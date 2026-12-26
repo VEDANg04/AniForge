@@ -168,6 +168,12 @@ class Constructed(Body):
             return super().point(self.root, offset)
         return super().point(role, offset)
 
+    def elbow(self, limb):
+        """Its limbs do not bend, so the trail of a blow starts where the limb is attached."""
+        side = "left" if limb[0] == "l" else "right"
+        part = self.by_motion.get(side + ("_arm" if limb[1] == "h" else "_leg"), self.root)
+        return super().point(part)
+
     def solve(self, pose, aim=None):
         self.pose = pose
         return self.rotations(0, 0)

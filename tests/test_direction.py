@@ -155,6 +155,15 @@ def test_art_and_sculpted_landmarks_are_bounded_and_cacheable(tmp_path):
     assert len({first["key"], second["key"], build()["key"]}) == 3
 
 
+def test_a_robot_and_a_fox_do_not_become_people():
+    idea = "An old rusty robot finds a freezing little fox in the snow."
+    assert len(director.not_human(idea, ["A man, 70, long beard.", "A woman, 20, white dress."])) == 2
+    assert director.not_human(idea, ["A rusty robot, two metres tall.", "A small fox, orange."]) == []
+    assert ["fox" in problem for problem in director.not_human(idea, ["A rusty robot.", "A girl."])] == [True]
+    assert director.not_human("A girl rides a horse through the rain.", ["A girl, 15."]) == []  # the horse has no role
+    assert director.not_human("A small thief has stolen an egg. A huge dragon chases him.", ["A boy, thin.", "A dragon, green."]) == []
+
+
 def test_two_attacks_at_once_become_an_attack_and_a_counter():
     def act(*moves):
         return [{"who": who, "move": move, "start": start, "target": target} for who, move, start, target in moves]

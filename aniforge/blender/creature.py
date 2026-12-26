@@ -1494,7 +1494,7 @@ class Creature(Features, Plates, Body):
         if limb == "wing":
             return self.point("chest", (self.frame.shoulder[0] + self.frame.span * .9, 0, .1))
         if self.stance == "four_legs":
-            return self.point({"lh": "leftPaw", "rh": "rightPaw", "rf": "rightFoot"}[limb])
+            return self.point({"lh": "leftPaw", "rh": "rightPaw", "rf": "rightFoot", "lf": "leftFoot"}[limb])
         return super().tip(limb)
 
     def elbow(self, limb):
@@ -1507,7 +1507,7 @@ class Creature(Features, Plates, Body):
             return self.point(names[len(names) * 2 // 3])
         if limb == "wing":
             return self.point("chest")
-        return self.point({"lh": "leftLowerArm", "rh": "rightLowerArm", "rf": "rightHock"}[limb])
+        return self.point({"lh": "leftLowerArm", "rh": "rightLowerArm", "rf": "rightHock", "lf": "leftHock"}[limb])
 
     def mark(self, name):
         """Where a blow lands on this body, and how far in front of that point the skin is."""

@@ -47,7 +47,13 @@ If your system is set to show less motion, the app does not move by itself.
 
 Describe any person, animal, dragon, robot or spirit in **Characters**, with body, colours and temperament, and select **Make from the description**. A film written from an idea designs its whole cast by itself. One request to Sarvam picks a design from fixed lists, and the app sculpts, paints and rigs it on your computer. All of them know every move, so a wolf and a robot can fight.
 
-Change anything afterwards: every choice is a field below the picture, and undo works. Wishes that the lists cannot show, such as a sword, are named under the description.
+Change anything afterwards: every choice is a field below the picture, and undo works. Wishes that the lists cannot show, such as a scar, are named under the description. A sword or a guitar comes from the idea of the film, see below.
+
+## Moves and objects made for your film
+
+A film is not limited to the ready-made moves. **Write the script** first plans the action of your idea, then writes the moves it needs: a slide under a table, an overhead kick, a boy who loses himself in a guitar solo. It also builds the objects that somebody holds, such as a sword, a rolling pin or a ball. Every request returns data that is checked, and the app works out balance, contact and flight by itself. If a move cannot be written, the nearest ready-made one is used and the app says so.
+
+You find these moves at the top of every move list on **Shots**. One or two big moments are shown from several sides in one go. This planning uses about 0.7 credits for a film of 25 seconds and takes about 20 seconds.
 
 ## Character workshop
 

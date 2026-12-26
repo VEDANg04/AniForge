@@ -189,7 +189,7 @@ class Repertoire:
 
     @lru_cache(maxsize=None)
     def track(self, name):
-        return line_up(self.MOVES[name]["keys"], self.MOVES[name].get("contact"))
+        return line_up(self.MOVES[name]["keys"], self.MOVES[name].get("contact"), self.MOVES[name].get("snaps", ()))
 
     def sample(self, name, t, manner=None):
         move = self.MOVES[name]
@@ -204,7 +204,7 @@ class Repertoire:
                 t = (whole + ease(min(1, (t * 4 - whole) / .5))) / 4
             t = t % move["seconds"] if move.get("loop") else min(max(t, 0), move["seconds"])
             now = read(self.track(name), REST, t, move)
-        if "contact" in move or move.get("face"):
+        if "contact" in move or move.get("face") or move.get("own"):
             return now
         much = SHARE.get(name, .5 * math.sin(math.pi * min(1, t / move["seconds"])) if move.get("gesture") else 0)
         for part, value in add.items():
