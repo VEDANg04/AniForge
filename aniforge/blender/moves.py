@@ -12,7 +12,7 @@ import math
 from functools import lru_cache
 
 FPS = 24
-VERSION = 5  # one more whenever the moves look different, so drafts are drawn again
+VERSION = 6  # one more whenever the moves look different, so drafts are drawn again
 REST = {
     "turn": 0, "pitch": 0, "fwd": 0, "up": 0, "side": 0,  # the whole body
     "hips": (0, 0, 0), "hip_yaw": 0, "lean": 2, "twist": 0, "bend": 0, "nod": 0, "look": 0, "tilt": 0,
@@ -25,6 +25,27 @@ REST = {
     "shrug": 0,  # 1: both shoulders are pulled up
     "blade": (.02, .62, .55),  # where a long thing in the right fist points
 }
+
+
+def exposure_frame(number, count, cue):
+    """Hold anticipation and settles, drawing fast changes on ones at 24 fps."""
+    if number == count - 1 or count < 12:
+        return number
+    if cue == "catch":
+        # Two frames of weight at first contact. Keep the reach and recoil exact.
+        contact = math.ceil(.47 * (count - 1))
+        if contact <= number <= contact + 1:
+            return contact
+        return number if number >= contact - 6 else number // 2 * 2
+    if cue == "pin":
+        return number if number >= .32 * (count - 1) else number // 2 * 2
+    if cue == "turn":
+        start, end = int(.13 * count), math.ceil(.65 * count)
+        if start <= number <= end:
+            return number
+        anchor = end if number > end else 0
+        return anchor + (number - anchor) // 3 * 3
+    return number // 2 * 2
 
 
 def pose(base=REST, **changes):

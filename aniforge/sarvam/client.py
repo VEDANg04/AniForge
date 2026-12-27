@@ -1,6 +1,7 @@
 """Sarvam speech, text and vision requests with per-model credit reservations."""
 
 import base64
+import io
 import json
 import wave
 
@@ -9,6 +10,7 @@ from sarvamai import SarvamAI
 from sarvamai.core.api_error import ApiError
 
 from .. import config
+from ..shared.formats import voice_seconds
 from ..shared.job import wav_seconds
 from .budget import Ledger
 from .voices import load_voice_model
@@ -30,6 +32,31 @@ DEPARTMENTS = {"character": ARTIST, "design": ARTIST, "inspect": ARTIST, "parts"
 
 class SarvamError(RuntimeError):
     """A message that is safe to show: no key, no request headers, no private model name."""
+
+
+def _recording(parts):
+    """Bulbul may return multiple WAVs. Concatenate PCM, never RIFF headers."""
+    if not parts:
+        raise SarvamError("The voice model returned no audio. Choose a different take.")
+    if len(parts) == 1:
+        return parts[0]
+    result = io.BytesIO()
+    try:
+        with wave.open(result, "wb") as output:
+            for index, part in enumerate(parts):
+                with wave.open(io.BytesIO(part), "rb") as audio:
+                    params = audio.getparams()[:3]
+                    if not index:
+                        output.setparams(audio.getparams())
+                    elif params != output.getparams()[:3]:
+                        raise wave.Error("inconsistent WAV format")
+                    data = audio.readframes(audio.getnframes())
+                    if not data or len(data) != audio.getnframes() * params[0] * params[1]:
+                        raise wave.Error("incomplete recording")
+                    output.writeframesraw(data)
+    except (wave.Error, EOFError, ValueError):
+        raise SarvamError("The voice model returned incompatible or damaged WAV segments. Choose a different take.") from None
+    return result.getvalue()
 
 
 class Unfinished(SarvamError):
@@ -149,17 +176,17 @@ class Sarvam:
         def send(settle):
             options = {"max_retries": 0, **({"additional_body_parameters": extra} if extra else {})}
             reply = self._sdk.text_to_speech.convert(**request, speech_sample_rate=SAMPLE_RATE, output_audio_codec="wav", request_options=options)
-            return b"".join(map(base64.b64decode, reply.audios))
+            return list(map(base64.b64decode, reply.audios))
 
         cost, length = self.voice.cost(request["text"]), len(request["text"])
         usage = {"unpriced_characters": length} if cost is None else {}
         audio = self._call(f"voice ({self.voice.name}), {length} characters", cost, purpose, send, **usage)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(audio)
+        path.write_bytes(_recording(audio))
         try:
-            seconds = wav_seconds(path)
-        except (wave.Error, EOFError):
+            seconds = voice_seconds(path, "Voice")
+        except ValueError:
             path.unlink()
-            raise SarvamError("The voice model returned something that is not a WAV file.") from None
-        return {"model": self.voice.name, "speaker": speaker, "seconds": round(seconds, 4),
+            raise SarvamError("The voice model returned an unreadable or incomplete 16-bit WAV.") from None
+        return {"model": self.voice.name, "speaker": speaker, "seconds": seconds,
                 "settings": {k: v for k, v in request.items() if k in ("pace", "pitch", "loudness", "temperature")}}

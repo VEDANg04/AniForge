@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QCheckBox, QColorDialog, QFileDialog, QGridLayout,
 
 from ..config import write_json
 from ..sarvam import designer, director
+from ..shared.cues import translation_source
 from ..shared.formats import CATALOGUE, DEFAULT_STYLE, LANGUAGES, chosen_take
 from ..shared.job import design_inputs, digest
 from ..voice.takes import audition, saved_voice, resolve_sample, make_take
@@ -149,7 +150,9 @@ class Card(Panel):
             self.app.refresh()
             self.app.say("Review the translation on Shots before making new recordings.")
 
-        self.app.run("Translating dialogue", lambda tell: director.dub_actor(self.app.sarvam(), project, key), done)
+        translate = self.character["language"] != "en-IN" and any(
+            translation_source(l).words for l in project["lines"] if l["who"] == key)
+        self.app.run("Translating dialogue", lambda tell: director.dub_actor(self.app.sarvam() if translate else None, project, key), done)
 
     def direct_voice(self):
         brief = self.voice.text().strip()
@@ -245,8 +248,7 @@ class Card(Panel):
     def picture_path(self):
         source, style = self.character.get("source"), self.app.store.project.get("style", DEFAULT_STYLE)
         look = source if style == DEFAULT_STYLE else [source, style]
-        if "setting" in self.app.store.project:
-            look = [look, *design_inputs(self.app.store.project)]
+        look = [look, *design_inputs(self.app.store.project)]
         return self.app.store.place() / "characters" / f"{self.id}-{digest(look)[:10]}.png" if source else None
 
     def draw(self):
@@ -261,7 +263,7 @@ class Card(Panel):
         if not line:
             return self.app.fail("There is no line for this character to speak yet.")
         take = chosen_take(line)
-        if take and take.get("model") == self.app.voice.name and (folder / take["file"]).is_file():
+        if take and take.get("model") in (self.app.voice.name, "Local effect") and (folder / take["file"]).is_file():
             return self.page.play(folder / take["file"])
 
         def done(take):
@@ -269,7 +271,7 @@ class Card(Panel):
                 self.page.play(folder / take["file"])
                 self.app.refresh()
 
-        self.app.run("Casting and recording the first line", lambda tell: make_take(self.app.sarvam(), folder, project, line["id"]), done)
+        self.app.run("Making the first line", lambda tell: make_take(self.app.voice_service(line), folder, project, line["id"]), done)
 
     def fill(self):
         character = self.character

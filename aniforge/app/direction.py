@@ -4,10 +4,9 @@ import re
 from copy import deepcopy
 
 from ..shared import formats
-from ..shared.job import digest
+from ..shared.job import RENDER_VERSION, digest
 from .characters import default_parts
 
-RENDER_VERSION = 6
 FITTING = dict(orbit_flatness=.68, spring=1., coat_ease_mm=22)
 
 QUESTIONS = {

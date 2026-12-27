@@ -72,6 +72,64 @@ def test_a_film_has_every_frame_sound_and_length(film):
     assert length / scale == pytest.approx(90 / 24, abs=.05)
 
 
+def test_local_growl_exports_without_spoken_words_or_caption(qt, tmp_path):
+    from aniforge.voice.takes import make_take
+
+    film = Film(tmp_path / "vocal-effect")
+    project = film.project
+    shot = dict(project["shots"][0], actions=[], effects=[], seconds=1.5, line_start=.125)
+    project["shots"] = [shot]
+    line = project["lines"][0]
+    line.update(text="[growl]", meaning="[growl]", sound="growl", takes=[], take=None)
+    take = make_take(None, film.place, project, line["id"])
+    line.update(takes=[take], take=take["id"])
+    job, _, events = film.render("final", captions=False)
+    assert job["shots"][0]["caption"] is None and events[-1]["event"] == "film_done"
+    assert b"mp4a" in (film.job_folder / "out/final/film.mp4").read_bytes()
+
+
+def test_voice_preflight_and_recovery_on_a_real_final(qt, tmp_path):
+    from aniforge.app.captions import draw_captions
+    from aniforge.app.store import Store
+
+    film = Film(tmp_path / "timing")
+    project = film.project
+    project["shots"] = project["shots"][:1]
+    shot = project["shots"][0]
+    shot.update(seconds=1.2, line_start=.25, actions=[], effects=[])
+    project["lines"][0]["takes"][0]["seconds"] = .8  # stale metadata, real WAV lasts 1.8 s
+    project["auto_lengthen"] = True
+    (film.place / "project.json").write_text(json.dumps(project), encoding="utf-8")
+    store = Store(film.place)
+    assert store.prepare_render() and not store.prepare_render()
+    job = store.build("final")
+    assert job["frames"] == 56
+    draw_captions(job, store.job_folder)
+    renderer = Blender(BLENDER)
+    renderer.run(store.job_folder)
+    out = store.job_folder / "out/final"
+    video = out / "film.mp4"
+    data = video.read_bytes()
+    assert b"avc1" in data and b"mp4a" in data
+    offset = data.index(b"mvhd") + 4
+    scale, length = struct.unpack(">II", data[offset+12:offset+20])
+    assert length / scale == pytest.approx(56 / 24, abs=.05)
+    frames = next(out.glob("shot_03-*"))
+    first, last = frames / "0001.png", frames / "0056.png"
+    kept = first.stat().st_mtime_ns
+    last.unlink()  # stale done.json must not hide a missing frame
+    job["shots"][0]["line_start"] = 1.1
+    (store.job_folder / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    events = []
+    with pytest.raises(BlenderError, match="shot_03: voice needs"):
+        renderer.run(store.job_folder, on_event=events.append)
+    assert video.read_bytes() == data and not last.exists()
+    assert not any(e["event"] in ("shot", "shot_done") for e in events)
+    store.build("final")
+    renderer.run(store.job_folder)
+    assert first.stat().st_mtime_ns == kept and last.stat().st_size > 0
+
+
 def test_bodies_flow_and_feet_stand(film):
     done = subprocess.run(command(BLENDER, HERE / "probe_motion.py", film.job_folder), capture_output=True, text=True, timeout=100)
     said = [line for line in done.stdout.splitlines() if line.startswith("MOTION ")]

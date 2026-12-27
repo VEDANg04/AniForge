@@ -3,6 +3,8 @@
 Plain Python and numpy, no Blender in here. The times come from `fight` in moves.py, which also moves the bodies.
 """
 
+import wave
+
 import numpy as np
 
 import acting  # noqa: F401  it adds the actions that a director can ask for
@@ -133,17 +135,34 @@ def _limit(sound):
     return sound * np.interp(np.arange(len(sound)), (np.arange(blocks) + .5) * size, gain)[:, None]
 
 
-def trimmed(voice, room, spare):
-    """The voice if it fits into the room, cut with a short fade if it is at most `spare` too long, else None."""
-    over = len(voice) - room
-    if over <= 0:
-        return voice
-    if over > spare:
-        return None
-    voice = voice[:room].copy()
-    fade = min(len(voice), round(.012 * RATE))
-    voice[len(voice) - fade:] *= np.linspace(1, 0, fade)
-    return voice
+def read_voice(path, room, shot_id):
+    """Read the exact WAV payload. Never fade out speech to hide a timing mismatch."""
+    try:
+        with wave.open(str(path), "rb") as source:
+            count, rate, channels = source.getnframes(), source.getframerate(), source.getnchannels()
+            if source.getsampwidth() != 2 or channels not in (1, 2) or not count or not rate:
+                raise wave.Error("invalid PCM format")
+            length = (count * RATE + rate - 1) // rate
+            if length > room:
+                raise ValueError(f"{shot_id}: voice exceeds the available frames. Rebuild with Auto-extend shots for voices.")
+            data = source.readframes(count)
+            if len(data) != count * channels * 2:
+                raise wave.Error("incomplete samples")
+    except (OSError, EOFError, wave.Error) as error:
+        raise ValueError(f"{shot_id}: cannot read the voice. Restore the WAV or choose a different take.") from error
+    samples = np.frombuffer(data, "<i2").reshape(-1, channels).mean(axis=1) / 32768
+    if rate == RATE:
+        return samples
+    # Older recordings may use another rate. Keep Blender's high quality
+    # resampler when it returns the intended duration, otherwise use PCM.
+    try:
+        import aud
+        voice = aud.Sound.file(str(path)).resample(RATE, 3).data().mean(1)
+        if len(voice) == length and np.isfinite(voice).all():
+            return voice
+    except (ImportError, RuntimeError, ValueError, OSError):
+        pass
+    return np.interp(np.arange(length) * (rate / RATE), np.arange(count), samples)
 
 
 def mix_windows(job):

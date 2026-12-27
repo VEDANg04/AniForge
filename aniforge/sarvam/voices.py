@@ -6,6 +6,7 @@ from typing import get_args
 from sarvamai.types.text_to_speech_speaker import TextToSpeechSpeaker
 
 from .. import config
+from ..shared.cues import LOCAL
 from ..shared.formats import CATALOGUE, LANGUAGES, is_number
 
 FLASH_MODEL = "bulbul:v4-flash"
@@ -97,7 +98,7 @@ class Preview(VoiceModel):
         account_billing = rate is None and data.get("account_billing") is True
         if not account_billing and (not is_number(rate) or not 0 < rate < 1e9):
             raise ValueError("Enter the preview price in credits per 1,000 characters in Settings first.")
-        missing = [d for d in CATALOGUE["directions"] if d not in data["directions"]] + [s for s in CATALOGUE["sounds"] if s not in data["sounds"]]
+        missing = [d for d in CATALOGUE["directions"] if d not in data["directions"]] + [s for s in CATALOGUE["sounds"] if s not in LOCAL and s not in data["sounds"]]
         if missing:
             raise ValueError(f"preview.local.json has no entry for: {', '.join(missing)}")
         # Projects and reports only ever see voice_1, voice_2 and so on. The real names stay in this file.
@@ -116,7 +117,7 @@ class Preview(VoiceModel):
 
     def request(self, text, language, speaker, direction, sound, strength):
         """Tags carry the direction. The strength only acts on face, body and camera with this model."""
-        if sound:
+        if sound and sound not in LOCAL:
             text = self.sounds[sound].replace("{text}", text)
         text = self.directions[direction].replace("{text}", text)
         if len(text) > 500:

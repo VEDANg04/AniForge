@@ -121,6 +121,18 @@ def test_speak_with_flash_sends_no_tags(make, tmp_path):
         assert 0.5 <= r["pace"] <= 2 and -0.5 <= r["pitch"] <= 0.5 and 0.1 <= r["loudness"] <= 2.5 and 0.01 <= r["temperature"] <= 1
 
 
+def test_multiple_voice_segments_make_one_complete_wav(make, tmp_path):
+    import wave
+    sarvam = make()
+    sarvam._sdk.text_to_speech.convert = lambda **kw: Reply(audios=[base64.b64encode(WAV)] * 2)
+    path = tmp_path / "joined.wav"
+    result = sarvam.speak("नमस्ते", "hi-IN", "ishita_hi_social", "shout", path=path)
+    assert result["seconds"] == 3.8
+    with wave.open(str(path)) as audio:
+        samples = audio.readframes(audio.getnframes())
+    assert samples[:len(samples)//2] == samples[len(samples)//2:]
+
+
 def test_preview_model_stays_private(make, tmp_path):
     config = json.loads((Path(__file__).parents[1] / "preview.local.example.json").read_text(encoding="utf-8"))
     config["model"], config["directions"]["shout"], config["sounds"]["cough"] = "hidden-model-x", "<loud>{text}", "{text}<cough>"
@@ -274,6 +286,32 @@ def test_words_must_be_in_the_right_script(make):
     sarvam = make(STORY, empty, HINDI, MARATHI, raw_shots())
     assert director.write_script(sarvam, "idea")["lines"][0]["text"] == "रुको!"
     assert "line_01: write the words of this line in Hindi." in sarvam._sdk.sent[2]["messages"][-1]["content"]
+
+
+def test_story_skips_translation_for_a_growl_and_preserves_its_shot(make):
+    story = copy.deepcopy(STORY)
+    story["lines"][0].update(meaning="Growls.", sound="growl")
+    api = make(story, {"line_03": HINDI["line_03"]}, MARATHI, raw_shots())
+    script = director.write_script(api, "A beast growls.")
+    assert script["lines"][0]["text"] == "[growl]"
+    assert script["shots"][1]["line"] == "line_01"
+    assert "line_01" not in api._sdk.sent[1]["messages"][-1]["content"]
+    assert "performs a growl without words" in api._sdk.sent[-1]["messages"][-1]["content"]
+
+
+def test_translation_retries_invented_stage_directions(make):
+    bad = {**HINDI, "line_01": {"hindi": "[growl] अब बस करो, रुको ज़रा!"}}
+    api = make(STORY, bad, HINDI, MARATHI, raw_shots())
+    assert director.write_script(api, "a fight")["lines"][0]["text"] == "रुको!"
+
+
+def test_swapped_source_ids_are_corrected_before_dubbing(make):
+    crossed = {"line_01": {"english": "Line 2", "hindi": "अब बस।"},
+               "line_03": {"english": "Line 0", "hindi": "रुको!"}}
+    api = make(STORY, crossed, HINDI, MARATHI, raw_shots())
+    script = director.write_script(api, "a fight")
+    assert script["lines"][0]["text"] == "रुको!"
+    assert "another ID" in api._sdk.sent[2]["messages"][-1]["content"]
 
 
 def test_junk_from_the_model_is_refused(make):

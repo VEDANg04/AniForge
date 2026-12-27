@@ -8,14 +8,14 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-from look import flat, glow, linear, mesh_object, move_points, STYLE, no_notes, render_path, set_impact, use_style
+from look import flat, glow, light_faces, linear, mesh_object, move_points, STYLE, no_notes, render_path, set_impact, use_style
 from footing import apart, drag, plant
 from holding import Holder, Thing, has_hands
 import acting
 from framing import Framing
 import motion
 from motion import ACTIONS
-from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, fight, freeze, in_order, mix, tipped
+from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, exposure_frame, fight, freeze, in_order, mix, tipped
 from people import FORWARD, LEFT, Person, toward
 from stage import box, FPS, Effects, camera_plan, courtyard, location, look_from, shake
 
@@ -327,6 +327,7 @@ class Studio:
         self.setting = job.get("setting")
         self.things = {thing["id"]: thing for thing in job.get("things", [])}
         self.scenery = bpy.data.collections.new(self.setting["name"] if self.setting else "courtyard")
+        self.breeze = []
         scene.collection.children.link(self.scenery)
         if job.get("turntable"):
             world = scene.world.node_tree
@@ -341,7 +342,7 @@ class Studio:
                    and not shot.get("detail"))
             if wet:
                 scene.eevee.use_raytracing = True
-            location(self.scenery, self.setting, wet=wet)
+            self.breeze = location(self.scenery, self.setting, wet=wet)
         else:
             courtyard(self.scenery)
         articulated = STYLE["directed"] or bool(self.setting) or any(a.get("how") is not None or MOVES.get(a["move"], {}).get("gesture")
@@ -373,6 +374,7 @@ class Studio:
         person.show({"face": "calm", "strength": 1, "mouth": {}, "blink": 0, "look": 0, "gap": 0}, 0)
         person.lines(.0035 * STYLE["line"])
         self.sun.rotation_euler = (math.radians(50), 0, math.radians(18))
+        light_faces([person], self.sun)
         if hasattr(person, "span"):
             self.camera.data.type = "ORTHO"
             ratio = max(1, self.scene.render.resolution_y / self.scene.render.resolution_x)
@@ -381,6 +383,8 @@ class Studio:
             self.camera.matrix_world = look_from(middle + Vector((0, -4, .16)), middle)
         else:
             self.camera.matrix_world, self.camera.data.angle = look_from(view, Vector((0, 0, .93 * person.scale))), math.radians(34)
+        if hasattr(person, "clean_face"):
+            person.frame_face(view)
 
     def close_portrait(self, name, yaw=0, smile=0, blink=0, mouth=None, tilt=0):
         person = self.people[name]
@@ -391,9 +395,12 @@ class Studio:
                          mouth=mouth or {}, blink=blink, look=0, gap=0), 0)
         person.lines(.00085 * STYLE["line"])
         self.sun.rotation_euler = (math.radians(45), 0, math.radians(-56))
+        light_faces([person], self.sun)
         target = person.head_point() - Vector((0, 0, .058))
         self.camera.matrix_world = look_from(target + Vector((0, -1.15, .045)), target, tilt)
         self.camera.data.angle = math.radians(28)
+        if hasattr(person, "clean_face"):
+            person.frame_face(self.camera.location)
 
     def picture(self, path):
         self.scene.render.filepath = render_path(path)
@@ -546,7 +553,7 @@ class Shot:
     def _direct(self, name, actor, pose, face, t):
         mark = self.shot.get("marks", {}).get(name, {})
         look = mark.get("look")
-        if ("bounce" in STYLE and not look and not self.exchange and not self.fight
+        if (not self.performance and not look and not self.exchange and not self.fight
                 and name in self.expressions and actor is not self.speaker and not actor.part.acts):
             # A silent reaction starts in the eyes, then settles into the head and shoulders.
             # Leave authored actions, sightlines and contact poses alone.
@@ -565,6 +572,8 @@ class Shot:
                 pose["twist"] += yaw * .36 * ease(.4, .85)
                 face["look"] = (lead - .78 * follow) * math.copysign(.79, yaw)
                 face["strength"] = .12 + .88 * ease(.15, .80)
+                if face["face"] == "wide_eyes":
+                    face["gap"] = .34 * lead - .19 * ease(.54, .46)
         if look:
             delta = self.actors[look].place - actor.place
             yaw = math.degrees(math.atan2(delta.x, -delta.y))
@@ -936,7 +945,7 @@ class Shot:
         doing = actor.part.doing(body)
         entry, local = (doing["entry"], body - doing["start"]) if doing else ({}, 0.0)
         blow = "contact" in entry and not entry.get("touch")
-        voice = int(round((t - self.shot["line_start"]) * FPS))
+        voice = round(t * FPS) - round(self.shot["line_start"] * FPS)
         long = max(map(len, self.mouth.values()), default=0)
         # Before and after the voice the face belongs to what the body does: who laughs first and speaks then is seen to laugh.
         talking = actor is self.speaker and self.acting and (not long or -3 <= voice <= long + 4 or not entry.get("mood") and not entry.get("mouth"))
@@ -975,12 +984,18 @@ class Shot:
         here = number + self.first
         busy = self.fight or any(actor.part.doing(self.times[here]) for actor in self.actors.values())
         drawn = here if busy else here // self.studio.hold * self.studio.hold
+        if self.performance and not self.fight and not (self.studio.setting or {}).get("art"):
+            drawn = self.first + exposure_frame(number, self.shot["frames"], self.performance.cue)
         t, held = number / FPS, (drawn - self.first) / FPS
         body = self.times[drawn]
+        for gust, phase in self.studio.breeze:
+            gust.value = .63*math.sin(t*2.7+phase) + .28*math.sin(t*4.6-phase)
+            if self.performance:
+                gust.keyframe_insert("value", frame=number+1)
         fast = self.effects.names & {"speed_lines"} and not self.shot["actions"]
         performances, poses, faces = [], {}, {}
         for name, actor in self.actors.items():
-            pose, face, doing = dict(actor.poses[drawn]), self._face(name, actor, held, body), actor.part.doing(body)
+            pose, face, doing = dict(actor.poses[drawn]), self._face(name, actor, t, body), actor.part.doing(body)
             entry, since = (doing["entry"], body - doing["start"]) if doing else (MOVES["idle"], 0.0)
             blow = "contact" in entry and not entry.get("touch")
             if actor is self.speaker and self.acting and self.talks[drawn] > .01:
@@ -995,7 +1010,7 @@ class Shot:
                 face["open_hand"] = min(1, since * 5, 1 if entry["loop"] else max(0, (entry["seconds"] - since) * 5))
             self._direct(name, actor, pose, face, held)
             if self.performance:
-                self.performance.act(name, pose, face, t)
+                self.performance.act(name, pose, face, held)
             poses[name], faces[name] = pose, face
             strong = self.glow[0] is actor and "energy_glow" in self.effects.names and t >= self.glow[1]
             wind = .35
@@ -1004,11 +1019,13 @@ class Shot:
             performances.append((actor.person, face, 1.1 if strong else wind))
         self._stand(body, poses, faces)
         for person, face, wind in performances:
-            person.show(face, held, wind)
+            person.show(face, t, wind)
         for actor in self.actors.values():
             actor.holder.place(body)
         if self.performance:
-            self.performance.hands(number)
+            self.performance.hands(number, drawn - self.first)
+        else:
+            light_faces(self.studio.people.values(), self.studio.sun)
         if self.trail:
             self._arc(t, body)
         at, target, fov = self.look(t)
@@ -1037,7 +1054,12 @@ class Shot:
             view @= Matrix.Rotation(roll, 4, "Z")
         camera, scene = self.studio.camera, self.studio.scene
         camera.matrix_world, camera.data.angle = view, math.radians(fov)
-        if self.cinematic:
+        if not self.performance:
+            for person in self.studio.people.values():
+                if hasattr(person, "clean_face"):
+                    person.frame_face(at)
+        portrait = self.shot["camera"] in ("close_up", "push_in_slow", "drift_slight")
+        if self.cinematic or (portrait and self.studio.setting and "cinematic" not in self.shot):
             camera.data.dof.use_dof = True
             camera.data.dof.focus_distance = (at - target).length
             camera.data.dof.aperture_fstop = 3.2 if self.shot["camera"] != "wide_two" else 7.1

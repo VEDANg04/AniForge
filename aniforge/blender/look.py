@@ -67,7 +67,8 @@ def _finished_picture(wide):
     if STYLE["bloom"]:
         glare = tree.nodes.new("CompositorNodeGlare")
         glare.inputs["Type"].default_value = "Bloom"
-        glare.inputs["Threshold"].default_value, glare.inputs["Strength"].default_value = .55, STYLE["bloom"]
+        threshold = .87 if "bounce" in STYLE else .55
+        glare.inputs["Threshold"].default_value, glare.inputs["Strength"].default_value = threshold, STYLE["bloom"]
         nodes.set(glare.inputs["Image"], picture)
         picture = glare.outputs["Image"]
     if not STYLE["colour"]:  # weighed for the eye: without this, a dark red would become white
@@ -106,7 +107,7 @@ def _exposure(nodes, picture, size):
     key = nodes.add("VectorMath", uv, (.03, 1.05, 0), operation="DISTANCE").outputs["Value"]
     veil = nodes.math("MAXIMUM", 0, nodes.math("SUBTRACT", 1., key))
     scattering = nodes.add("VectorMath", STYLE["edge"][:3], operation="SCALE")
-    intensity = {"impact": .03, "nocturne": .11, "waterlight": .20, "jewel": .15}[STYLE["name"]]
+    intensity = {"impact": .03, "nocturne": .075, "waterlight": .095, "jewel": .09}[STYLE["name"]]
     nodes.set(scattering.inputs["Scale"], nodes.math("MULTIPLY", intensity, nodes.math("MULTIPLY", veil, veil)))
     return nodes.add("VectorMath", shade.outputs[0], scattering.outputs[0], operation="ADD").outputs[0]
 
@@ -196,6 +197,82 @@ def _finish(nodes, end, colour, light):
     nodes.tree.links.new(nodes.add("Emission", nodes.mix(impact, colour, grey)).outputs[0], end.inputs[0])
 
 
+def face_fields(points):
+    """Signed horizontal distances to mirrored cuts, in units of half a face.
+
+    Trace the temple, lower lid, nose tip and chin in rest space. Deforming
+    the mesh carries the cuts with it, independent of the camera and UVs.
+    """
+    x, y, z = points.T
+    profile = np.interp(z, (-1, -.72, -.48, -.36, -.25, -.12, .16, 1),
+                        (-.24, -.08, .01, .18, .06, -.06, -.12, -.36))
+    profile -= np.clip(y + .28, 0, 1) * .68
+    return {"key_left": profile - x, "key_right": profile + x}
+
+
+def face_paint(name, skin, flush, fringe=None):
+    material, nodes, end = _material(name)
+    def field(key):
+        return nodes.add("Attribute", attribute_name=key).outputs["Fac"]
+
+    blush = nodes.mix(field("blush"), skin, flush)
+    if fringe:
+        blush = nodes.mix(nodes.math("GREATER_THAN", field("fringe"), 0), blush, fringe)
+    side = nodes.value("Key side", 1)
+    cut = nodes.value("Cheek cut", -.6)
+    left, right = field("key_left"), field("key_right")
+    distance = nodes.math("ADD", left, nodes.math("MULTIPLY", side, nodes.math("SUBTRACT", right, left)))
+    lit = nodes.add("MapRange", nodes.math("SUBTRACT", distance, cut), -.028, .028, 0, 1,
+                    interpolation_type="SMOOTHSTEP").outputs[0]
+    lit = nodes.math("MULTIPLY", lit, field("open"))
+    cool = (.65, .52, .68, 1) if STYLE.get("name") == "waterlight" else (.77, .49, .56, 1)
+    shadow = nodes.mix(min(1, STYLE["shade"]), blush, cool, "MULTIPLY")
+    colour = nodes.mix(lit, shadow, blush)
+    edge = nodes.math("GREATER_THAN", nodes.add("LayerWeight", .5).outputs["Facing"], .81)
+    rim = STYLE.get("rim", STYLE.get("edge", (1., .74, .57, 1.)))
+    _use(nodes, _flat(), end, Colour=nodes.mix(nodes.math("MULTIPLY", edge, .26), colour, rim))
+    return material
+
+
+def light_faces(people, sun, frame=None):
+    key = sun.rotation_euler.to_matrix().col[2]
+    for person in people:
+        if not hasattr(person, "cheeks"):
+            continue
+        head = person.world.to_quaternion() @ person.turns["head"]
+        local = head.inverted() @ key
+        # Blend sides only under frontal light, when both edges are out of view.
+        side = min(1., max(0., .5 + local.x * 6))
+        cut = max(-1.2, min(.54, .08 + local.y * 1.23))
+        for name, value in (("Key side", side), ("Cheek cut", cut)):
+            socket = person.cheeks.node_tree.nodes[name].outputs[0]
+            socket.default_value = value
+            if frame is not None:
+                socket.keyframe_insert("default_value", frame=frame)
+
+
+def lantern_spill(light, people):
+    """Tint cel surfaces in lamp space. The editable point light drives the falloff."""
+    trees = [p.cheeks.node_tree for p in people if hasattr(p, "cheeks")]
+    for name in ("AniForge Toon", "AniForge Detailed"):
+        if name in bpy.data.node_groups:
+            trees.append(bpy.data.node_groups[name])
+    for tree in trees:
+        nodes = Nodes(tree)
+        output = next(n for n in tree.nodes if n.type in ("EMISSION", "GROUP"))
+        socket = output.inputs[0]
+        base = socket.links[0].from_socket
+        delta = nodes.add("TexCoord", object=light).outputs["Object"]
+        distance = nodes.add("VectorMath", delta, operation="LENGTH").outputs["Value"]
+        falloff = nodes.add("MapRange", distance, .10, .94, 1., 0., interpolation_type="SMOOTHSTEP").outputs[0]
+        direction = nodes.add("VectorMath", delta, operation="NORMALIZE").outputs[0]
+        facing = nodes.add("VectorMath", direction, nodes.add("NewGeometry").outputs["Normal"],
+                           operation="DOT_PRODUCT").outputs["Value"]
+        band = nodes.add("MapRange", facing, -.35, .12, 1., .13, interpolation_type="SMOOTHSTEP").outputs[0]
+        amount = nodes.math("MULTIPLY", falloff, band)
+        nodes.set(socket, nodes.mix(amount, base, (.64, .146, .026, 1), "ADD"))
+
+
 def _toon():
     if "AniForge Toon" in bpy.data.node_groups:
         return bpy.data.node_groups["AniForge Toon"]
@@ -275,17 +352,7 @@ def toon(name, colour, shade=CLOTH_SHADE, rim=.5, zones=(), texture=None, cutout
         if width:
             inside = nodes.math("MULTIPLY", inside, nodes.math("LESS_THAN", distance, width))
         colour, shades = nodes.mix(inside, colour, over), nodes.mix(inside, shades, over_shade)
-    if STYLE.get("directed") and name.endswith(" face"):
-        # Keep the fringe wash. Cut a single warm shadow on the smoothed cheek normals.
-        normal = nodes.add("NewGeometry").outputs["Normal"]
-        key = nodes.add("VectorMath", normal, (-.71, -.66, .24), operation="DOT_PRODUCT").outputs["Value"]
-        dark = nodes.mix(1., colour, (.74, .48, .55, 1.), "MULTIPLY")
-        threshold = .21 if STYLE["name"] == "nocturne" else -.07
-        colour = nodes.mix(nodes.math("GREATER_THAN", key, threshold), dark, colour)
-        edge = nodes.math("GREATER_THAN", nodes.add("LayerWeight", .5).outputs["Facing"], .83)
-        _use(nodes, _flat(), end, Colour=nodes.mix(nodes.math("MULTIPLY", edge, .29), colour, STYLE.get("edge", (1.,.8,.5,1.))))
-    else:
-        _use(nodes, _toon(), end, Colour=colour, Shade=shades, Rim=rim)
+    _use(nodes, _toon(), end, Colour=colour, Shade=shades, Rim=rim)
     if texture and cutout is not None:  # the picture is see-through where its alpha is not above `cutout`
         seen = nodes.math("GREATER_THAN", painting.outputs[1], cutout)
         nodes.set(end.inputs[0], nodes.add("MixShader", seen, nodes.add("BsdfTransparent").outputs[0], end.inputs[0].links[0].from_socket).outputs[0])
@@ -351,6 +418,19 @@ def painted(name, colour, second=None, scale=1.2, brick=None, glow=0.0, far=16.0
         gloss = nodes.math("ADD", .08, nodes.math("MULTIPLY", pools, .49))
         surface = nodes.add("MixShader", gloss, surface, reflected.outputs[0]).outputs[0]
     nodes.tree.links.new(surface, end.inputs[0])
+    return material
+
+
+def paper_light():
+    """A luminous core fading through amber paper to a red silhouette."""
+    material, nodes, end = _material("Rice paper")
+    z = nodes.add("SeparateXYZ", nodes.add("TexCoord").outputs["Generated"]).outputs[2]
+    height = nodes.math("ABSOLUTE", nodes.math("SUBTRACT", z, .5))
+    edge = nodes.add("LayerWeight", .5).outputs["Facing"]
+    radius = nodes.math("ADD", height, nodes.math("MULTIPLY", edge, .38))
+    core = nodes.add("MapRange", radius, .04, .57, 1., 0., interpolation_type="SMOOTHSTEP").outputs[0]
+    colour = nodes.mix(core, (.72, .044, .024, 1), (2.4, .92, .22, 1))
+    nodes.set(end.inputs[0], nodes.add("Emission", colour).outputs[0])
     return material
 
 

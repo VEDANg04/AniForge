@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget
 
 from . import scene
 
@@ -255,6 +255,27 @@ class TextBox(QPlainTextEdit):
         if text != self.toPlainText():
             with QSignalBlocker(self):
                 self.setPlainText(text)
+
+
+class AutoLengthen(QCheckBox):
+    """One project setting, available both while editing and before making voices."""
+
+    def __init__(self, app):
+        super().__init__("Auto-extend shots for voices")
+        self.app = app
+        self.setToolTip("Fit all current and future takes in this project. The film may exceed its original length. Undo restores the previous timing.")
+        self.clicked.connect(self.change)
+
+    def change(self, enabled):
+        try:
+            self.app.store.set_auto_lengthen(enabled)
+        except (OSError, ValueError) as error:
+            self.app.fail(error)
+        self.app.refresh()
+
+    def refresh(self):
+        self.setChecked(self.app.store.project.get("auto_lengthen", False))
+        self.setEnabled(not self.app.worker.busy)
 
 
 class Page(QWidget):

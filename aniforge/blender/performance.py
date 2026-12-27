@@ -9,7 +9,7 @@ import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 
-from look import flat, glow, linear, mesh_object, move_points, painted, toon
+from look import flat, glow, lantern_spill, light_faces, linear, mesh_object, move_points, painted, paper_light, toon
 from people import ball, join, tube, reach
 from stage import box
 
@@ -81,27 +81,36 @@ def details(where, world):
     if kind == "canal":
         draw("Ferry", [tube([(x,0,.05+.18*(abs(x)/1.9)**5) for x in np.linspace(-1.9,1.9,19)],
                             [(.145,.58*(1.04-(abs(x)/1.9)**3)) for x in np.linspace(-1.9,1.9,19)], 9)], "#533443", where)
-        ribs, lanterns, cyan, stalls = [], [], [], []
+        ribs, lanterns, cyan, stalls, trim = [], [], [], [], []
         for i in range(-6,7):
             x, y, z = i*1.85, rng.uniform(3.8,5.2), rng.uniform(1.7,2.55)
             for dx in (-.88,.88):
                 ribs.append(box((x+dx,y, z/2),(.066,.075,z)))
             ribs.append(box((x,y,z),(1.9,.12,.14)))
             ribs.append(box((x,y,.44),(1.86,.69,.11)))
+            # Layer the market behind carved eaves and scalloped awnings.
+            ribs.append(box((x,y-.11,z+.105),(2.08,.81,.17),.25))
+            for bay in (-.6,0,.6):
+                arch = [(x+bay+.30*math.cos(a),y-.37,z-.26+.22*math.sin(a))
+                        for a in np.linspace(0,math.pi,15)]
+                trim.append(tube(arch,[.016]*15,5))
             for dx in np.linspace(-.8,.8,6):
                 stalls.append(box((x+dx,y,z-.29),(.292,.035,rng.uniform(.32,.53))))
             for j in (-.56,0,.56):
                 h = z-.73+.12*abs(j)+rng.uniform(-.09,.09)
                 r = rng.uniform(.078,.14)
+                if rng.random() >= .8:
+                    continue
                 ribs.append(tube([(x+j,y-.12,z),(x+j,y-.12,h)],[.008]*2,5))
                 for end in (-1,1):
                     ribs.append(box((x+j,y-.12,h+r*1.15*end),(r*1.2,r,.046)))
-                (lanterns if i%3 else cyan).append(ball((x+j,y-.12,h),(r,r,r*1.34),12,8))
+                (lanterns if rng.random() < .84 else cyan).append(ball((x+j,y-.12,h),(r,r,r*1.34),12,8))
         draw("Pier and cords", ribs, "#11122e",where)
         draw("Indigo half curtains",stalls[::2],"#322349",where)
         draw("Wine half curtains",stalls[1::2],"#712539",where)
-        draw("Market lamps",lanterns,"#ff6f39",where,2.4)
-        draw("Blue lamps",cyan,"#2de5fa",where,1.65)
+        draw("Gilt eaves",trim,"#cb895e",where,.7)
+        draw("Market lamps",lanterns,"#ff7a4e",where,1.42)
+        draw("Blue lamps",cyan,"#59adc9",where,1.2)
         draw("Moorings",[tube([(x,-1.34,-.1),(x,-1.34,1.03)],[.11,.075],9) for x in (-2.25,2.25)],"#18172d",where)
         reflections = []
         for i in range(25):
@@ -271,7 +280,7 @@ def iris_widths(scene, person, rot, points):
     cam = scene.camera
     w, h = scene.render.resolution_x, scene.render.resolution_y
     projection = cam.calc_matrix_camera(bpy.context.evaluated_depsgraph_get(), x=w, y=h)
-    model = Matrix.LocRotScale(person.head_point(), rot, Vector((person.scale,)*3))
+    model = Matrix.LocRotScale(person.head_point(), rot, Vector((person.scale*getattr(person, "big", 1.),)*3))
     transform = np.asarray(projection @ cam.matrix_world.inverted() @ model)
     result = []
     for indices in person.iris_indices.values():
@@ -301,11 +310,11 @@ def steer(person, side, goal, direction, normal, weight, elbow=None):
     person.apply()
 
 
-def grip(person, side):
+def grip(person, side, reach=.058):
     size = person.shape["hand"]
     forward = (person.rest[side+"Hand"]-person.rest[side+"LowerArm"]).normalized()
     palm = Vector((0,1,0)).cross(forward).normalized() * (1 if side=="left" else -1)
-    return person.point(side+"Hand", (.058*forward + .023*palm)*size)
+    return person.point(side+"Hand", (reach*forward + .023*palm)*size)
 
 
 def ink(where, name, colour):
@@ -350,7 +359,6 @@ class Performance:
         self.length = shot.shot["frames"]
         self.board = shot.shot["board"]
         studio.scene.frame_end = self.length
-        studio.hold = 1
         if self.board:
             studio.scene.eevee.taa_render_samples = 3
         details(studio.scenery, self.notes["world"])
@@ -362,13 +370,15 @@ class Performance:
                  [box((0,1.52,2.1),(1.3,.12,.12))], "#ab3e35",studio.scenery)
         for name, person in studio.people.items():
             self.panels += wardrobe(person, self.notes["wardrobe"][name])
+            if hasattr(person, "cheeks"):
+                self.bakes[person.drawing] = []
             if hasattr(person, "face"):
                 for obj in person.coat_parts:
                     self.bakes[obj] = []
-                for obj in [person.face,person.hair_object,*[c["thing"] for c in person.tails+([person.cape] if person.cape else [])]]:
+                for obj in [person.hair_object,*[c["thing"] for c in person.tails+([person.cape] if person.cape else [])]]:
                     self.bakes[obj] = []
         self.lines = ink(studio.scene.collection, "Cheek hatching", "#bb574d")
-        self.accents = ink(studio.scene.collection, "Light trails", "#ffdb90")
+        self.accents = ink(studio.scene.collection, "Light trails", "#e5f8ff" if self.cue == "catch" else "#ffefbd")
         key = bpy.data.lights.new("Portrait fill", "AREA")
         self.fill = bpy.data.objects.new("Portrait fill", key)
         studio.scene.collection.objects.link(self.fill)
@@ -385,9 +395,16 @@ class Performance:
                     obj.parent = self.river
         self.lantern = None
         if self.notes.get("prop") == "lantern":
-            self.lantern = draw("Paper lantern", [ball((0,0,-.174),(.109,.109,.136),24)], "#ff942a", studio.scene.collection, 2.8)
-            hoops = [tube([(.11*math.cos(a),.11*math.sin(a),z) for a in np.linspace(0,math.tau,33)],[.003]*33,5)
-                     for z in (-.145,-.174,-.203)]
+            self.lantern = mesh_object("Paper lantern", *ball((0,0,-.174),(.109,.109,.136),32,20),
+                                       paper_light(), where=studio.scene.collection)
+            hoops = []
+            for i in range(-5, 6):
+                dz = i*.023
+                r = .110*math.sqrt(1-(dz/.136)**2)
+                hoops.append(tube([(r*math.cos(a),r*math.sin(a),dz-.174) for a in np.linspace(0,math.tau,33)],
+                                  [.005 if abs(i)==5 else .0014]*33,5))
+            for z in (-.301, -.047):
+                hoops.append(tube([(0,0,z-.011),(0,0,z+.011)],[.057,.057],24))
             hoops += [tube([(-.06,0,-.06),(0,0,0),(.06,0,-.06)],[.005]*3,7)]
             draw("Bamboo", hoops, "#713440", studio.scene.collection).parent = self.lantern
             lamp = bpy.data.lights.new("Warm spill", "POINT")
@@ -395,6 +412,7 @@ class Performance:
             studio.scene.collection.objects.link(light)
             light.parent, light.location = self.lantern, (0,-.14,-.14)
             lamp.energy, lamp.color = 8, (1,.36,.08)
+            lantern_spill(light, self.cast)
         self.pin = None
         if self.cue == "pin":
             self.pin = draw("Setting", [disc(0,0,0,.039,.012)], "#ffb34c", studio.scene.collection, 1.2)
@@ -403,20 +421,42 @@ class Performance:
                                     for a in np.linspace(0,math.tau,18)], "#ffdc9a",studio.scene.collection,1.6)
             rim.parent = self.pin
             stone.parent = self.pin
+            cut = [(((-.021,-.021,0),(-.004,-.027,.025),(.007,-.027,.008)), [(0,1,2)]),
+                   (((.021,-.021,0),(.004,-.027,-.025),(-.007,-.027,-.008)), [(0,1,2)])]
+            draw("Cut facets", cut, "#91ffef", studio.scene.collection, 1.3).parent = self.pin
 
     def act(self, name, pose, face, t):
-        f = t*24/(self.length-1)
+        f = t*24/max(1,self.length-1)
         a = ease((f-.12)/.53)
+        silent = self.shot.actors[name] is not self.shot.speaker
         if name == self.lead:
-            pose["look"] += self.notes["turn"]*a
+            turn = self.notes["turn"]
+            recoil = math.sin(math.pi*ease(f/.18)) if self.cue == "turn" else 0
+            pose["look"] += turn*(a-.06*recoil)
             pose["tilt"] += 4*math.sin(a*math.pi)
             face["look"] = self.notes["gaze"]*(ease(f*7)-.75*a)
-            face["strength"] = .08+.92*ease((f-.22)/.64)
-            face["blink"] = max(face["blink"], max(0,1-abs(f-.32)*12))
+            if silent:
+                face["strength"] = .08+.92*ease((f-.15)/.58)
+                if face["face"] in ("wide_eyes", "raised_brows"):
+                    face["gap"] = .37*ease(f/.24)-.23*ease((f-.43)/.5)
+            if self.cue == "turn":
+                pose["nod"] += 5*math.sin(math.pi*a)
+                face["blink"] = max(face["blink"], max(0, 1-abs(t-min(.28,self.length/96))*11))
+            elif self.lantern:
+                pose["nod"] += 12*math.sin(math.pi*a)
         if self.lantern and name == self.lead:
             face["left_curl"] = self.curls(f, .04, .94)
         if self.cue in ("pin", "catch"):
             first = name == self.shot.shot["visible"][0]
+            if silent and face["face"] == "calm":
+                if self.cue == "catch":
+                    face.update(face="hard_brows_tight_mouth" if first else "wide_eyes",
+                                strength=.48+.52*ease(f/.32), gap=(.30 if first else .48)*(1-.84*ease((f-.56)/.35)))
+                elif not first:
+                    face.update(face="smile_soft_eyes", strength=ease((f-.4)/.45))
+                    pose["nod"] += 12*ease(f/.5)
+                else:
+                    face.update(face="narrow_eyes_small_mouth", strength=.54*a)
             if first or self.cue == "catch":
                 pose["lean"] += 12*a
                 pose["nod"] += 8*a
@@ -430,11 +470,15 @@ class Performance:
                     pose["lean"] += (7 if first else 17)*load
                     pose["nod"] += (10 if first else -15)*load
                     pose["bend"] += (-7 if first else 12)*load
-                    pose["lh" if first else "rh"] = (.74, -.32, .28 if first else .68)
-                    face["right_curl" if first else "left_curl"] = self.curls(f,.47,.72)
+                    pose["lh" if first else "rh"] = (.43+.19*load, -.54, -.70+.32*load if first else -.24+.46*load)
+                    face["open_hand"] = .81
+                    face["right_curl" if first else "left_curl"] = self.curls(f,.47,.60 if first else .44)
                 else:
                     pose["fwd"] += .098*ease((f-.05)/.46)*(1-ease((f-.84)/.16))
-                    face["right_curl"] = self.curls(f,-.24,.87*(1-ease((f-.66)/.14)))
+                    # Index and thumb present the stone. The other fingers fold away.
+                    pinch = 1-ease((f-.62)/.14)
+                    face["right_curl"] = [[.08 + amount*pinch*v for v in (.82, 1, .72)]
+                                          for amount in (.12, .38, .55, .67, .49)]
 
     @staticmethod
     def curls(f, touch, strength):
@@ -442,13 +486,13 @@ class Performance:
         return [[.06 + strength*ease((f-touch-delay-j*.016)/.094) for j in range(3)]
                 for delay in (0,.012,.025,.038,.052)]
 
-    def hands(self, n):
+    def hands(self, n, sample):
         for person in self.cast:
             for finger in getattr(person, "fingers", ()):
                 finger.keyframe_insert("value", frame=n+1)
         if self.cue not in ("catch","pin"):
             return
-        f = n/(self.length-1)
+        f = sample/max(1,self.length-1)
         a,b = self.cast
         start = a.point("rightUpperArm")
         if self.pin:
@@ -460,16 +504,21 @@ class Performance:
             if axis.length < .01:
                 axis = normal.orthogonal().normalized()
             weight = ease((f-.08)/.48)*(1-ease((f-.78)/.22))
-            wrist = goal-(axis*.058+normal*.023)*a.scale*a.shape["hand"]
+            reach = .106
+            wrist = goal-(axis*reach+normal*.023)*a.scale*a.shape["hand"]
             steer(a,"right",wrist,axis,normal,weight)
             self.pin.rotation_mode = "QUATERNION"
             self.pin.rotation_quaternion = rotation
-            self.pin.location = grip(a,"right")
-            gap = clearance(prop_surface(self.pin), hand_surface(a,"right"), -normal, 0, .16)
-            pull = .075*ease((f-.65)/.13)
-            corrected = a.point("rightHand")-normal*(gap+pull)
-            steer(a,"right",corrected,axis,normal,weight)
-            self.pin.location = grip(a,"right")+normal*gap if f < .56 else goal
+            # Before release solve for the stone against the final hand surface.
+            # Once attached the stone is fixed and the wrist must yield instead.
+            self.pin.location = grip(a,"right",reach) if f < .56 else goal
+            gap = clearance(prop_surface(self.pin), hand_surface(a,"right"), -normal, -.035, .16)
+            if f < .56:
+                self.pin.location += normal*gap
+            else:
+                pull = .075*ease((f-.65)/.13)
+                corrected = a.point("rightHand")-normal*(max(0,gap)+pull)
+                steer(a,"right",corrected,axis,normal,weight)
             key_transform(self.pin,n+1)
             return
 
@@ -498,46 +547,57 @@ class Performance:
         place(.106+offset)
 
     def frame_camera(self, t, at, target, fov):
-        f = t*24/(self.length-1)
+        f = t*24/max(1,self.length-1)
         roll = 0
         if not self.door and any(action["move"] in ("walk","recoil") for action in self.shot.shot["actions"]):
             face = self.studio.people[self.lead].head_point()
             at, target, fov = face+Vector((.14,-1.66,.035)), face-Vector((0,0,.07)), 36
         if self.cue in ("pin","catch"):
             target = (self.cast[0].point("chest")+self.cast[1].point("chest"))*.5+Vector((0,0,.17))
-            at = target+Vector((.04,-2.65+.87*ease(f),.06))
-            fov, roll = 39, math.radians((1-ease(f))*5)
+            fov = 39
             if self.cue == "catch":
-                impact = ease((f-.32)/.33)
-                target.z -= .23*(1-impact)
-                at = target + Vector((.36-.56*impact, -3.95+2.08*impact, -.34+.45*impact))
-                roll = math.radians(11-14*impact)
+                # Keep screen direction through a cut from the fall to the catch.
+                if f < .41:
+                    target.z -= .16
+                    at = target + Vector((.38,-3.88,-.28))
+                    roll = math.radians(10)
+                else:
+                    jolt = math.exp(-((f-.52)/.06)**2)
+                    target.z += .04-.037*jolt
+                    at = target + Vector((-.16,-2.23+.10*jolt,.12))
+                    roll = math.radians(-4 + 3*ease((f-.6)/.4))
             if self.pin:
-                t = ease((f-.26)/.44)
-                target = target.lerp(self.cast[1].point("chest",self.cast[1].clasp),t)
-                at = target + Vector((-.12,-2.42+1.66*t,.055))
-                fov -= 12*t
+                if f < .51:
+                    target.z += .058
+                    at = target + Vector((-.16,-2.72+.14*ease(f*2),.055))
+                else:
+                    target = self.cast[1].point("chest",self.cast[1].clasp)
+                    at = target + Vector((.12,-1.12+.08*ease((f-.55)/.45),.085))
+                    fov = 29
         elif self.cue == "cross":
             at = Vector((-1.4+2.8*f,-5.4,.54))
             target, fov = Vector((0,0,1)), 44
+        elif self.lantern and self.shot.shot["camera"] == "orbit":
+            target.z += .127
+            fov *= 1.08
         elif self.shot.shot["camera"] == "low_side_track":
             target = sum((p.world.translation for p in self.cast), Vector())/len(self.cast)+Vector((0,0,.84))
             at = target+Vector((.65,-4.6,-.39))
             fov, roll = 44, -.09
         elif self.shot.shot["camera"] in ("close_up","push_in_slow","drift_slight"):
             target += Vector((.045*(1-2*f),0,.008))
-            fov *= .87
+            fov *= .98
             if self.stage == "stage":
                 fov *= .74
             if self.stage == "clock":
-                fov *= .91
-                target.x += .055
+                target.x += .06
+                target.z += .032
         return at, target, fov, roll
 
     def frame(self, n):
         from people import points_of
         studio = self.studio
-        u = n/(self.length-1)
+        u = n/max(1,self.length-1)
         if self.river:
             self.river.location.x = 1.6-3.2*u
             key_transform(self.river,n+1)
@@ -547,6 +607,7 @@ class Performance:
             self.fill.data.energy = 12+26*ease(u)
             self.fill.data.keyframe_insert("energy", frame=n+1)
             key_transform(studio.sun,n+1)
+        light_faces(self.cast, studio.sun, n+1)
         layer, trails = [], []
         if self.lantern:
             person = studio.people[self.lead]
@@ -570,6 +631,13 @@ class Performance:
                         margin = min(margin,.48-abs(pt.x))
             self.metrics.append(dict(frame=n+1, door_clearance=round(margin,4)))
         for p in self.cast:
+            if not hasattr(p, "clean_face"):
+                continue
+            self.bakes[p.drawing].append(p.clean_face.astype("f"))
+            raw = p.frame_face(cam.location) if self.notes["correction"] else p.clean_face
+            rot = p.world.to_quaternion() @ p.turns["head"]
+            widths = iris_widths(studio.scene, p, rot, raw-p.head_centre)
+            self.eyes.append(dict(actor=p.id,frame=n+1,iris_px=widths))
             if not hasattr(p,"face"):
                 continue
             if p.coat_parts:
@@ -578,33 +646,6 @@ class Performance:
                 lag = p.spring("hem",push,n/24,15)
                 for obj,(points,flex) in p.coat_parts.items():
                     move_points(obj,points+flex[:,None]*lag)
-            rot = p.world.to_quaternion() @ p.turns["head"]
-            eye = rot.inverted() @ (cam.location - p.head_point()).normalized()
-            # Ease the drawing toward the visible cheek as the nose crosses the far eye.
-            raw = points_of(p.face.data)
-            self.bakes[p.face].append(raw.astype("f"))
-            offset = raw-p.head_centre
-            if self.notes["correction"]:
-                amount = ease((abs(eye.x)-.13)/.82)
-                k = p.shape["skull"]
-                for sign in (-1,1):
-                    indices = p.eye_side == sign
-                    near = sign*eye.x > 0
-                    centre = raw[p.iris_indices[sign],0].mean()-p.head_centre[0]
-                    widen = .045 if near else .14
-                    shift = .006 if near else .009 + .011*ease((abs(eye.x)-.70)/.22)
-                    offset[indices,0] += amount*(eye.x*k*shift+widen*(offset[indices,0]-centre))
-                offset[p.eye_side == 0,0] += amount*eye.x*k*.006
-                projected = p._lay(offset[:,[0,2]],0)
-                origin = p._lay((raw-p.head_centre)[:,[0,2]],0)
-                offset[:,1] += projected[:,1]-origin[:,1]
-                # At grazing angles, thick drawing layers can project beyond the
-                # silhouette. Seat the far layers closer to the cheek in order.
-                far = p.eye_side*eye.x < 0
-                lift = projected[far,1]+.0012-offset[far,1]
-                offset[far,1] += .71*ease((abs(eye.x)-.65)/.30)*lift
-                move_points(p.face, offset+p.head_centre)
-            self.eyes.append(dict(actor=p.id,frame=n+1,iris_px=iris_widths(studio.scene,p,rot,offset)))
             for sign in (-1,1):
                 for i in range(5):
                     x, z = sign*(.043+i*.0036), -.041 + i*.0008
@@ -620,11 +661,19 @@ class Performance:
             else:
                 metric.update(target="hand", **contact(hand_surface(a,"right"),hand_surface(b,"left")))
             self.metrics.append(metric)
-            if .55<u<.83:
-                for i in range(9):
-                    d = math.tau*i/9
-                    size = math.sin(math.pi*(u-.55)/.28)
-                    trails.append([goal+Vector((math.sin(d)*t,-.12,math.cos(d)*t)) for t in (.06,.07+.06*size,.08+.12*size)])
+            if self.pin and .79 < u < .96:
+                size = math.sin(math.pi*(u-.79)/.17)
+                glint = self.pin.location + self.pin.rotation_quaternion @ Vector((.016,-.034,.018))
+                for dx, dz in ((.022,.005),(-.008,.038)):
+                    trails.append([glint+Vector((dx*t,0,dz*t))*size for t in (-1,0,1)])
+            elif not self.pin and .33 < u < .55:
+                # Short curved brush strokes follow the two wrists into contact.
+                length = math.sin(math.pi*(u-.33)/.22)
+                for at, side in ((wrist,-1),(goal,1)):
+                    for j in range(2):
+                        trails.append([at+Vector((side*(.035+.17*q*length),-.087,
+                                                 -(.05+.023*j+.073*q*q*length)))
+                                       for q in np.linspace(0,1,7)])
         if self.shot.shot["camera"] == "low_side_track":
             for j in range(17):
                 rng = random.Random(117+j+n//3)
@@ -636,7 +685,7 @@ class Performance:
                     pos = p.point("chest")
                     trails.append([pos+Vector((-x,.23,.18*j-.12+math.sin(x*3+u*9)*.09)) for x in np.linspace(.17,1.4,16)])
         strokes(self.lines,n+1,layer,.00057)
-        strokes(self.accents,n+1,trails,.006)
+        strokes(self.accents,n+1,trails,.0022 if self.pin else .0045)
         for p in self.cast:
             key_transform(p.armature,n+1)
             for bone in p.armature.pose.bones:

@@ -4,6 +4,8 @@ import math
 import re
 from typing import NamedTuple
 
+from ..shared.cues import reading
+
 
 class Step(NamedTuple):
     name: str
@@ -43,6 +45,8 @@ def next_step(store, has_key, has_blender):
         return Step("lengthen" if short else "problem", "Shots", in_words(project, problems[0]) + more, "Make the shot longer" if short else "Show me")
     silent, lines = store.lines_without_voice(), project["lines"]
     if silent:
+        if not any(reading(line).words for line in lines if line["id"] in silent):
+            return Step("voices", "Export", "The remaining sounds can be made locally.", "Make the sounds")
         return Step("voices", "Export", f"{len(silent)} of {len(lines)} lines {'have' if len(silent) > 1 else 'has'} no voice yet.", "Make the voices") if has_key else key
     if store.film_is_current():
         return Step("watch", "Export", "Your film is up to date.", "Watch it")

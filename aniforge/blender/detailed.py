@@ -370,13 +370,14 @@ class Detailed(Features, Body):
         ends = [tuple(reversed(range(around))), tuple(range((rows - 1) * around, rows * around))]
         x, y, z = points.T
         jaw = np.interp(y, (-.080, -.05, -.02, .01, .03), (.006, .014, .024, .040, .070))  # the edge of the jaw, from the side
-        # Shade under the jaw, with a clean edge. The rest of the face stays lit.
+        # Shade under the jaw, with a clean edge. The key also crosses the cheeks.
         under = np.clip(.5 + (z - jaw) * 60, 0, 1)
         blush = np.exp(-((np.abs(x) - .046) / .017) ** 2 - ((z - .272 * TALL) / .0085) ** 2) * (y < -.03) * (.42 if self.design["body"] != "man" else .12)
         tone = self.colour["skin_colour"]
-        material = paint(f"{self.id} face", tone, SKIN_SHADE, rim=0, wash=("blush", warm(tone, 1.0, .58, .52)), open_to_light=True)
+        self.cheeks = look.face_paint(f"{self.id} face", tone, warm(tone, 1.0, .48, .46))
+        fields = look.face_fields((points - (0, 0, .42*TALL)) / (.074, .095, .48*TALL))
         place = np.array((0, 0, CHIN))
-        head = self.put("head", points + place, [*map(tuple, faces.tolist()), *ends], material, {"head": 1.0}, warm(tone, 1.0, .5, .42), open=under, blush=blush)
+        head = self.put("head", points + place, [*map(tuple, faces.tolist()), *ends], self.cheeks, {"head": 1.0}, warm(tone, 1.0, .5, .42), open=under, blush=blush, **fields)
         egg = unit((points - (0, 0, .5 * TALL)) * (1, 1, .75))
         head.data.normals_split_custom_set_from_vertices(egg.tolist())
         if self.design["ears"] == "none":
@@ -430,12 +431,21 @@ class Detailed(Features, Body):
     def _finish_face(self):
         """The hair is known now, so its shadow can be drawn on the forehead too."""
         points, faces, slots, count = [], [], [], 0
+        sides = []
+        self.face_origin_z, self.face_scale = CHIN, 1.
+        self.iris_indices = {1: [], -1: []}
         for name, curves, layer in self._draw({"face": "calm", "strength": 1, "mouth": {}, "blink": 0, "look": 0}):
             m = len(curves) // 2
+            centre = curves[:,0].mean()
+            sign = int(np.sign(centre)) if abs(centre) > .008 and name != "shadow" else 0
+            sides.extend([sign] * len(curves))
+            if name == "iris":
+                self.iris_indices[sign].extend(range(count, count+len(curves)))
             faces += [(count + i, count + m + i, count + m + i + 1, count + i + 1) for i in range(m - 1)]
             slots += [self.face_names.index(name)] * (m - 1)
             points.append(self._lay(curves, layer))
             count += 2 * m
+        self.eye_side = np.asarray(sides)
         self.drawing = mesh_object(f"{self.id} drawing", np.concatenate(points), faces, self.face_materials, smooth=False, where=self.where)
         self.drawing.data.polygons.foreach_set("material_index", slots)
         self.drawing.visible_shadow = False
@@ -453,7 +463,7 @@ class Detailed(Features, Body):
         """Every drawn shape as (colour, upper curve then lower curve, layer). The number of points never changes."""
         parts, out = self.parts, []
         calm, goal = np.array(FACES["calm"], float), np.array(FACES[want["face"]], float)
-        turn, high, wide, iris_size, corners, size, down, smile = calm + (goal - calm) * (.45 + .55 * want["strength"])
+        turn, high, wide, iris_size, corners, size, down, smile = calm + (goal - calm) * want["strength"]
         opened = max(0.0, min(1.12, .25 + .75 * wide) * (1 - want["blink"]))
         scale, middle = EYE_SIZE * parts.get("eyes", 1), EYE_X * parts.get("spacing", 1)
         tall, slant = parts.get("opening", 1), .09 + parts.get("tilt", 0) * .22
@@ -1652,5 +1662,6 @@ class Detailed(Features, Body):
     def express(self, face):
         want = (face["face"], face["strength"], dict(face["mouth"]), face["blink"], face["look"], face.get("gap", 0))
         if want != self.drawn:  # most frames only repeat the face
-            move_points(self.drawing, np.concatenate([self._lay(points, layer) for _, points, layer in self._draw(face)]))
+            self.clean_face = np.concatenate([self._lay(points, layer) for _, points, layer in self._draw(face)])
+            move_points(self.drawing, self.clean_face)
             self.drawn = want

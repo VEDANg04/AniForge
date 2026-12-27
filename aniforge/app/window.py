@@ -12,6 +12,7 @@ from ..sarvam.budget import Ledger
 from ..sarvam.client import Sarvam
 from ..sarvam.voices import Flash, load_voice_model
 from ..shared.formats import LANGUAGES
+from ..shared.cues import reading
 from ..shared import formats
 from ..shared.job import available_mb
 from . import series
@@ -23,7 +24,7 @@ from .idea import IdeaPage
 from .settings import SettingsPage
 from .scene import BurningButton, Wipe, calm
 from .shots import ShotsPage
-from .steps import done, next_step, problem_shot
+from .steps import done, in_words, next_step, problem_shot
 from .store import HOME, Store, recent
 from .ui import STYLE, button, label, step_icon
 from .work import Worker
@@ -241,6 +242,9 @@ class Window(QMainWindow):
             self._sarvam = Sarvam()
         return self._sarvam
 
+    def voice_service(self, line):
+        return self.sarvam() if reading(line).words else None
+
     def forget_sarvam(self):
         self._sarvam = None
 
@@ -262,21 +266,52 @@ class Window(QMainWindow):
 
     def start_render(self, mode, shots, text, done, event=lambda event, job: None, always=lambda: None):
         """Build the job and let Blender work on it."""
-        store, blender, project = self.store, self.blender(), self.store.project
+        store, blender = self.store, self.blender()
+        if self.worker.busy:
+            always()
+            return self.say_busy()
+        try:
+            if store.prepare_render():
+                self.refresh()
+            project = store.project
+            problems = store.problems()
+            if problems:
+                message = in_words(project, problems[0])
+                if " is too short for " in problems[0]:
+                    message += " Use Make the shot longer in Shots or turn on Auto-extend shots for voices in Export."
+                raise ValueError(message)
+        except (ValueError, OSError) as error:
+            always()
+            return self.fail(error)
+        if mode != "still":
+            self.pages["Export"].forget()  # Release Windows playback handles after any preflight refresh.
 
         def task(tell):
             job = store.build(mode, shots, memory=available_mb())
             draw_captions(job, store.job_folder)
-            try:
-                blender.run(store.job_folder, on_event=lambda e: tell(lambda e: event(e, job), e))
-            except BlenderError as error:
-                if mode == "final":
-                    saved = " The previous final is still available." if store.film("final") else ""
-                    raise BlenderError(f"Final render failed.{saved} {error}") from error
-                if job["mode"] != "preview" or not any(word in str(error).lower() for word in ("memory", "allocation", "vram")):
-                    raise
-                job = store.build("still", shots, memory=0)
-                blender.run(store.job_folder)
+            for attempt in range(2):
+                try:
+                    previous = store.film(mode) if mode == "final" else None
+                    stamp = previous.stat().st_mtime_ns if previous else None
+                    blender.run(store.job_folder, on_event=lambda e: tell(lambda e: event(e, job), e))
+                    if mode == "final" and shots is None:
+                        film = store.film(mode)
+                        if not film or not film.stat().st_size or film.stat().st_mtime_ns == stamp:
+                            raise BlenderError("Blender finished without writing a new final.")
+                    break
+                except BlenderError as error:
+                    memory = any(word in str(error).lower() for word in ("memory", "allocation", "vram"))
+                    if mode == "final":
+                        if not attempt and memory:
+                            tell(self.progress, "Restarting Blender once to resume the full-quality final")
+                            continue
+                        saved = " The previous final is still available." if store.film("final") else ""
+                        raise BlenderError(f"{error}\nFinished frames are kept. Retry to resume.{saved}") from error
+                    if job["mode"] != "preview" or not memory:
+                        raise
+                    job = store.build("still", shots, memory=0)
+                    blender.run(store.job_folder)
+                    break
             return job
 
         def finished(job):

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinB
 from .. import config
 from ..sarvam import director
 from ..shared import formats, motion
+from ..shared.cues import LOCAL, reading
 from ..shared.formats import CATALOGUE, full_shot
 from ..voice.takes import make_take, said
 from .build import image_png
@@ -18,7 +19,7 @@ from .timeline import Timeline, clips
 from .blocking import Blocking
 from .story import Story
 from . import techniques
-from .ui import ICONS, Page, Panel, TextBox, button, choose, combo, form, label, row, set_slider, slider
+from .ui import ICONS, AutoLengthen, Page, Panel, TextBox, button, choose, combo, form, label, row, set_slider, slider
 
 INSPECTOR = 424  # width of the fields beside the picture
 
@@ -45,6 +46,7 @@ def title_of(group, key):
 
 def spin(low, high, changed):
     made = QDoubleSpinBox()
+    made.setDecimals(4)
     made.setRange(low, high)
     made.setSingleStep(0.25)
     made.setSuffix(" s")
@@ -131,6 +133,7 @@ class ShotsPage(Page):
         self.who = combo([], self.push_line)
         self.direction = combo(names("directions"), self.push_direction)
         self.sound = combo([(None, "None"), *names("sounds")], self.push_line)
+        self.sound.setToolTip("Choose Growl for a growl before dialogue. For sound alone, type [growl] in the words field.")
         fields = form()
         fields.addRow("Speaker", self.who)
         fields.addRow("Direction", self.direction)
@@ -147,7 +150,8 @@ class ShotsPage(Page):
         self.line_panel.box.addLayout(self.archived)
         self.too_long = label("", "warning")
         self.lengthen = button("Make the shot longer", self.make_longer)
-        self.line_panel.add(self.too_long, row(self.lengthen))
+        self.auto_lengthen = AutoLengthen(self.app)
+        self.line_panel.add(self.too_long, row(self.lengthen), self.auto_lengthen)
         self.column.addWidget(self.line_panel)
 
     def _ask_panel(self):
@@ -268,9 +272,10 @@ class ShotsPage(Page):
     def push_line(self):
         if self._filling or not self.line:
             return
-        text = self.words.toPlainText().strip() or self.line["text"]
+        sound = self.sound.currentData()
+        text = self.words.toPlainText().strip() or (f"[{sound}]" if sound in LOCAL else self.line["text"])
         project = director.change_line(self.app.store.project, self.line["id"], text=text, meaning=self.meaning.text().strip(), who=self.who.currentData(),
-                                       direction=self.direction.currentData(), sound=self.sound.currentData())
+                                       direction=self.direction.currentData(), sound=sound)
         self.after(self.app.store.apply(project))
 
     def push_direction(self):
@@ -352,7 +357,8 @@ class ShotsPage(Page):
 
     def retake(self):
         self.commit()
-        store, line_id = self.app.store, self.line["id"]
+        store, line = self.app.store, self.line
+        line_id = line["id"]
         project, folder = store.project, store.place()
 
         def done(take):
@@ -360,7 +366,7 @@ class ShotsPage(Page):
                 self.app.say("The line changed while its voice was being made, so that version was not used.")
             self.app.refresh()
 
-        self.app.run("Making the voice", lambda tell: make_take(self.app.sarvam(), folder, project, line_id), done)
+        self.app.run("Making the voice", lambda tell: make_take(self.app.voice_service(line), folder, project, line_id), done)
 
     def play(self, take):
         self.player.setSource(QUrl.fromLocalFile(str(self.app.store.place() / take["file"])))
@@ -460,6 +466,8 @@ class ShotsPage(Page):
         try:
             self._fill_still(shot)
             choose(self.camera, shot["camera"])
+            self.seconds.setMaximum(formats.MAX_DIALOGUE if line else formats.MAX_SHOT)
+            self.line_start.setMaximum(max(formats.MAX_SHOT, shot["seconds"]))
             set_spin(self.seconds, shot["seconds"])
             set_spin(self.line_start, shot["line_start"])
             set_slider(self.strength, shot["strength"])
@@ -545,7 +553,7 @@ class ShotsPage(Page):
             move = combo(sorted(((key, item["label"]) for key, item in words.items()), key=lambda pair: pair[1]))
             choose(move, action["move"])
             move.activated.connect(lambda _, n=number, m=move: self.change_action(n, move=m.currentData()))
-            start = spin(0, formats.MAX_SHOT, lambda: None)
+            start = spin(0, max(formats.MAX_SHOT, shot["seconds"]), lambda: None)
             set_spin(start, action["start"])
             start.valueChanged.connect(lambda value, n=number: self.move_action(n, round(value, 4)))
             for widget, name in ((who, "Who"), (move, "Move"), (start, "Start")):
@@ -568,12 +576,16 @@ class ShotsPage(Page):
                 self.actions.addWidget(row(label("Target"), partner, stretch=partner))
 
     def _fill_takes(self, line):
+        self.auto_lengthen.refresh()
         _clear(self.takes)
         _clear(self.archived)
-        current = [t for t in line.get("takes", []) if t.get("said", said(line)) == said(line)]
+        delivery = reading(line)
+        current = [t for t in line.get("takes", []) if t.get("said", said(line)) == said(line) and t.get("effect") == delivery.effect]
         for number, take in enumerate(current, 1):
             check = take.get("check") or {}
             verdict = {True: "words match", False: "check the words: Saaras heard “%s”" % check.get("heard"), None: "words not checked"}[check.get("ok")]
+            if delivery.effect:
+                verdict = f"Local {delivery.effect}" + (f" · {verdict}" if delivery.words else "")
             used = take["id"] == line.get("take")
             text = label(f"Version {number}, {take['seconds']:.1f} s, {verdict}", "warning" if check.get("ok") is False else "soft")
             use = button("In use" if used else "Use this", lambda t=take: self.after(self.app.store.use_take(line["id"], t["id"])))
@@ -582,12 +594,13 @@ class ShotsPage(Page):
         for take in [*line.get("previous_takes", []), *(t for t in line.get("takes", []) if t not in current)]:
             language = take.get("cast", {}).get("language", "")
             self.archived.addWidget(button(f"Play earlier recording · {language} · {take['id']}", lambda t=take: self.play(t)))
-        self.make.setText("Make a new version" if current else "Make the voice")
+        self.make.setText(f"Make {delivery.effect} locally" if not delivery.words else "Make a new version" if current else "Make the voice")
         short = next((need for shot, _, need in formats.check_speech_fits(self.app.store.project) if shot == self.selected), None)
         self.too_long.setVisible(short is not None)
-        self.lengthen.setVisible(short is not None)
+        self.lengthen.setVisible(short is not None and short <= formats.MAX_DIALOGUE)
         if short is not None:
-            self.too_long.setText(f"This version needs {short:.1f} s, but the shot is {round(self.shot['seconds'], 1):g} s long. Use another version, or make the shot longer.")
+            advice = "Use another version, or make the shot longer." if short <= formats.MAX_DIALOGUE else "Split the line or choose a shorter take."
+            self.too_long.setText(f"This version needs {short:.3f} s. The shot is {self.shot['seconds']:g} s. {advice}")
 
 
 def _aimed(move):

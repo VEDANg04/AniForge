@@ -7,13 +7,12 @@ from PySide6.QtCore import QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QSlider, QVBoxLayout
 
-from ..shared.job import JobError
 from ..voice.takes import make_take
 from .captions import draw_captions
 from .scene import Theatre
 from .steps import in_words, without_look
 from .timeline import Timeline, clips
-from .ui import ICONS, Page, Panel, button, label, row
+from .ui import ICONS, AutoLengthen, Page, Panel, button, label, row
 
 
 def clock(milliseconds):
@@ -53,7 +52,10 @@ class ExportPage(Page):
         self.voices = Panel("Voices")
         self.voices_text = label()
         self.make_voices = button("Make the missing voices", self.speak_all)
-        self.voices.add(self.voices_text, self.make_voices)
+        self.auto_lengthen = AutoLengthen(app)
+        self.voices.add(self.voices_text, self.auto_lengthen,
+                        label("Applies to this project, including new takes. The film can grow past its original limit.", "soft"),
+                        self.make_voices)
         self.take_out = Panel("Take it with you")
         self.save_preview = button("Save preview as…", lambda: self.save_film("preview"))
         self.save_final = button("Save final as…", self.save_film, main=True)
@@ -87,9 +89,11 @@ class ExportPage(Page):
         folder, project, missing = store.place(), store.project, store.lines_without_voice()
 
         def work(tell):
-            sarvam, casts = self.app.sarvam(), {}
+            casts = {}
+            lines = {line["id"]: line for line in project["lines"]}
             for number, line in enumerate(missing, 1):
                 tell(self.app.progress, f"Making voice {number} of {len(missing)}")
+                sarvam = self.app.voice_service(lines[line])
                 tell(lambda pair: store.add_take(*pair) and self.app.refresh(), (line, make_take(sarvam, folder, project, line, casts)))
 
         self.app.run("Making the voices", work, self.after_voices)
@@ -99,7 +103,6 @@ class ExportPage(Page):
         self.app.say("All voices are made. You can listen to them on the Shots screen.")
 
     def render_film(self, mode):
-        self.forget()  # Windows cannot replace a file that is being played
         self.app.start_render(mode, None, "Blender is starting", lambda: self.show_film(mode), self.show_progress)
         if self.app.worker.busy:
             self.stage.put(text="Blender is starting. The pictures appear here as they are drawn.")
@@ -171,15 +174,20 @@ class ExportPage(Page):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.film.parent)))
 
     def save_job(self):
+        if self.app.worker.busy:
+            return self.app.say_busy()
         try:
+            if self.app.store.prepare_render():
+                self.app.refresh()
             draw_captions(self.app.store.build("final"), self.app.store.job_folder)
-        except JobError as error:
+        except (OSError, ValueError) as error:
             return self.app.fail(error)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.app.store.job_folder)))
         self.app.say(f"Copy this folder to the other computer: {self.app.store.job_folder}")
 
     def refresh(self):
         project, missing = self.app.store.project, self.app.store.lines_without_voice()
+        self.auto_lengthen.refresh()
         self.voices.setVisible(bool(project["lines"]))
         self.voices_text.setText(f"{len(missing)} of {len(project['lines'])} lines have no voice yet." if missing else "Every line has a voice.")
         self.make_voices.setVisible(bool(missing))

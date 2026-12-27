@@ -4,7 +4,6 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-import wave
 
 import bpy
 
@@ -38,22 +37,20 @@ class WindowsChecks(unittest.TestCase):
     def test_speech_cannot_overrun_a_shot_or_the_film(self):
         folder = HERE.parent / "shared" / "sample_job"
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
-        with TemporaryDirectory() as temp:
-            output = Path(temp) / "mix.wav"
-            mix(job, folder, output)
-            with wave.open(str(output)) as audio:
-                self.assertEqual(audio.getnframes(), 408000)
-            for shot in job["shots"][:2]:
-                original = shot["line_start"]
-                shot["line_start"] = 2.9
-                with self.assertRaisesRegex(ValueError, shot["id"]):
-                    mix(job, folder, output)
-                shot["line_start"] = original
-            job["shots"] = job["shots"][:1]
-            job["frames"] = job["shots"][0]["frames"]
-            job["shots"][0]["line_start"] = 2.9
-            with self.assertRaisesRegex(ValueError, "shot_03"):
-                mix(job, folder, output)
+        moves = json.loads((folder.parent / "catalogue.json").read_text(encoding="utf-8"))["moves"]
+        reactions = {name: move.get("reaction") for name, move in moves.items()}
+        self.assertEqual(mix(job, folder, reactions).shape, (408000, 2))
+        for shot in job["shots"][:2]:
+            original = shot["line_start"]
+            shot["line_start"] = 2.9
+            with self.assertRaisesRegex(ValueError, shot["id"]):
+                mix(job, folder, reactions)
+            shot["line_start"] = original
+        job["shots"] = job["shots"][:1]
+        job["frames"] = job["shots"][0]["frames"]
+        job["shots"][0]["line_start"] = 2.9
+        with self.assertRaisesRegex(ValueError, "shot_03"):
+            mix(job, folder, reactions)
 
 
 if __name__ == "__main__":

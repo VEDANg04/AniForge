@@ -13,7 +13,7 @@ from mathutils import Matrix, Quaternion, Vector
 
 import moves
 from moves import tipped
-from look import STYLE, CLOTH_SHADE, INK, SKIN_SHADE, add_outline, flat, linear, mesh_object, move_points, tint, toon
+from look import STYLE, CLOTH_SHADE, INK, SKIN_SHADE, add_outline, face_fields, face_paint, flat, linear, mesh_object, move_points, tint, toon
 
 LEFT, FORWARD, UP = Vector((1, 0, 0)), Vector((0, -1, 0)), Vector((0, 0, 1))
 CHILDREN = {"leftUpperArm": "leftLowerArm", "leftLowerArm": "leftHand", "rightUpperArm": "rightLowerArm", "rightLowerArm": "rightHand",
@@ -230,6 +230,7 @@ class Body:
         """Every shot starts with hair and cloth at rest, so a shot never depends on the one before it."""
         self.last, self.speed = None, Vector((0, 0, 0))
         self.springs = {}
+        self.last_head = None
 
     def show(self, face, t, wind=.35):
         """Moves the body to where `stand` put it, then the face, then what hangs on the body."""
@@ -242,6 +243,38 @@ class Body:
 
     def head_point(self):
         return self.point("head", self.head_centre - np.array(self.rest["head"]))
+
+    def frame_face(self, camera):
+        """Re-seat the drawing for the current view, always starting at the clean pose."""
+        head = self.world.to_quaternion() @ self.turns["head"]
+        view = head.inverted() @ (camera - self.head_point()).normalized()
+        raw = self.clean_face
+        amount = max(0., min(1., (abs(view.x)-.15)/.77))
+        if amount == 0 or view.y > 0:
+            move_points(self.drawing, raw)
+            return raw
+        amount *= amount*(3-2*amount)
+        profile = max(0., min(1., (abs(view.x)-.77)/.21))
+        profile *= profile*(3-2*profile)
+        points = raw.copy()
+        for sign in (-1, 1):
+            indices = self.eye_side == sign
+            near = sign*view.x > 0
+            centre = raw[self.iris_indices[sign],0].mean()
+            # Keep both irises legible at three quarters. At profile let the
+            # nose occlude the far lash and bring the near iris back from the edge.
+            width = .04 if near else .12-.36*profile
+            shift = .005 if near else .009-.008*profile
+            points[indices,0] += amount*(view.x*self.face_scale*shift + width*(points[indices,0]-centre))
+        points[self.eye_side == 0,0] += amount*view.x*self.face_scale*(.005+.006*profile)
+        def surface(vertices):
+            return self._lay(vertices[:,[0,2]] - (0,self.face_origin_z), 0)[:,1]
+        base = surface(points)
+        points[:,1] += base-surface(raw)
+        far = self.eye_side*view.x < 0
+        points[far,1] += profile*(base[far]+.002-points[far,1])
+        move_points(self.drawing, points)
+        return points
 
     def express(self, face):
         """Each kind of character has its own way to show a face."""
@@ -404,7 +437,7 @@ class Person(Body):
         self.articulated = articulated
         self.fitting = character.get("fitting", {}) if STYLE.get("directed") else {}
         self.light = character.get("simplify", False)
-        self.finish = STYLE.get("name") if "bounce" in STYLE and not self.light else None
+        self.finish = STYLE.get("name") if not self.light else None
         self.cinematic = character.get("cinematic", False) or "portrait" in character["source"]["parts"]
         self.parts = parts = character["source"]["parts"]
         self.fit = parts.get("portrait", {})
@@ -522,7 +555,7 @@ class Person(Body):
         if self.finish:
             hair_zones = [("strand", tint(hair, .53), CLOTH_SHADE, None),
                           ("shine", shine, (.62, .60, .80, 1), None),
-                          ("glint", STYLE.get("rim", STYLE["edge"]), CLOTH_SHADE, None)]
+                          ("glint", STYLE.get("rim", STYLE.get("edge", tint(hair, 2.1))), CLOTH_SHADE, None)]
         self.hair = toon(f"{self.id} hair", hair, (.52, .50, .70, 1), .13 if self.finish else .55, hair_zones)
 
     def weights(self, points):
@@ -683,7 +716,7 @@ class Person(Body):
             sleeve_phase = 86 * down_arm + 37 * y + 12 * abs(x)
             tension = np.exp(-((down_arm - .49) / .22) ** 2)
             folds = np.sin(88 * (z - s["spine"]) - 20 * np.abs(x) + 6 * np.sin(x * 24))
-            wrinkle = np.where(down_arm > 0, np.sin(sleeve_phase) * tension * .006,
+            wrinkle = np.where(down_arm > 0, np.sin(sleeve_phase*.68) * tension * .0034,
                                folds * .003 * np.exp(-((z - s["spine"] - .088) / .086) ** 2))
             points[:, 1] += np.sign(y) * covered * wrinkle
         if self.fit.get("tailored"):
@@ -747,22 +780,32 @@ class Person(Body):
         ears = [ball((sign * .088 * k * self.fit.get("width", 1), .014 * k, -.012 * k), (.010 * k, .018 * k, .026 * k), 10, 8) for sign in (1, -1)]
         shape = join([(points, faces), *ears])
         skin = self.colour["skin_colour"]
-        zones, attributes, wash = [], {}, None
-        if self.finish:
-            # Place the fringe shadow and flushed cheeks in head space, so they turn with the face.
-            x, y, z = shape[0].T / k
-            blush = (skin[0], skin[1] * .77, skin[2] * .85, 1)
-            attributes["blush"] = np.exp(-((abs(x)-.049)/.025)**2 - ((z+.036)/.012)**2) * (y < 0)
-            wash = ("blush", blush)
-            fringe = .025 + .010 * np.sin(x * 162) - .014 * (abs(x) / .079)**2
-            attributes["fringe"] = np.minimum(-y, z - fringe)
-            zones = [("fringe", tint(skin, .68), SKIN_SHADE, None)]
-        plain = toon(f"{self.id} face", skin, SKIN_SHADE, .15, zones, wash=wash)
+        # Place the fringe shadow and flushed cheeks in head space, so they turn with the face.
+        x, y, z = shape[0].T / k
+        blush = (skin[0], skin[1] * .72, skin[2] * .78, 1)
+        attributes = face_fields(shape[0] / (k * np.array([.086, .093, .112])))
+        attributes["open"] = np.clip((z+.112)*150, 0, 1)
+        attributes["blush"] = np.exp(-((abs(x)-.049)/.025)**2 - ((z+.036)/.012)**2) * (y < 0)
+        fringe = .025 + .010 * np.sin(x * 162) - .014 * (abs(x) / .079)**2
+        attributes["fringe"] = np.minimum(-y, z - fringe)
+        self.cheeks = plain = face_paint(f"{self.id} face", skin, blush, tint(skin, .74))
         head = mesh_object(f"{self.id} head", shape[0] + self.head_centre, shape[1], plain, attributes=attributes, where=self.where)
         # A round face catches light in blotches. Softer directions keep the shadow edge clean.
         around = shape[0] / (np.linalg.norm(shape[0], axis=1)[:, None] + 1e-9)
         head.data.normals_split_custom_set_from_vertices((around * (1, 1, .55) / np.linalg.norm(around * (1, 1, .55), axis=1)[:, None]).tolist())
         self.dress(head, {"head": 1.0})
+        if self.finish:
+            # Fold the helix inside the ear silhouette, on both profile views.
+            folds = []
+            for sign in (-1,1):
+                arc = np.linspace(-.45, 3.9, 14)
+                x = sign*(.088*self.fit.get("width",1)+.009)
+                path = np.stack([np.full_like(arc,x), .013+.010*np.cos(arc), -.012+.016*np.sin(arc)],1)
+                folds.append(tube(path*k, k*np.linspace(.0018,.00035,len(path)), 6))
+            fold_points, polygons = join(folds)
+            detail = mesh_object(f"{self.id} ear folds", fold_points+self.head_centre, polygons,
+                                 flat("Ear ink", tint(skin,.44)), where=self.where)
+            self.dress(detail, {"head": 1.}, outline=False)
         # The nose would throw a ragged shadow on the cheek. A smaller head without a nose, which no camera sees, casts the shadow.
         head.visible_shadow = False
         shade = mesh_object(f"{self.id} head shade", smooth_skull * .97 + self.head_centre, faces, plain, where=self.where)
@@ -782,7 +825,7 @@ class Person(Body):
         colours = [("white", (.90, .92, .97, 1)), ("iris", tint(eye, .75)), ("iris low", tuple(min(1, c * 1.6 + .10) for c in eye[:3]) + (1,)), ("pupil", tint(eye, .10)), ("shine", (1, 1, 1, 1)),
                    ("line", INK), ("brow", line), ("mouth", (.17, .012, .025, 1)), ("tongue", (.62, .13, .14, 1)), ("nose", tuple(a * b for a, b in zip(self.colour["skin_colour"][:3], SKIN_SHADE)) + (1,))]
         if self.finish:
-            accent = STYLE.get("rim", STYLE["edge"])
+            accent = STYLE.get("rim", STYLE.get("edge", (.62, .74, 1., 1.)))
             iris_light = tuple(min(1., c * 1.75 + a * .16) for c, a in zip(eye[:3], accent)) + (1.,)
             colours.extend([("iris light", iris_light), ("reflection", tuple(v * .64 for v in accent[:3]) + (1.,)),
                             ("crease", tint(self.colour["skin_colour"], .48)),
@@ -804,7 +847,9 @@ class Person(Body):
             points.append(self._lay(flat_points, layer if self.finish else 0))
             count += m
         self.eye_side = np.asarray(self.eye_side)
+        self.face_scale, self.face_origin_z = k, self.head_centre[2]
         self.face = mesh_object(f"{self.id} drawing", np.concatenate(points) + self.head_centre, all_faces, [flat(f"{self.id} {name}", colour) for name, colour in colours], smooth=False, where=self.where)
+        self.drawing = self.face
         self.face.data.polygons.foreach_set("material_index", slots)
         self.face.visible_shadow = False
         self.dress(self.face, {"head": 1.0}, outline=False)
@@ -822,7 +867,7 @@ class Person(Body):
         """Every drawn shape as (colour, 2D points, layer, kind). The number of points never changes."""
         k, male = self.shape["skull"], self.male
         calm, goal = np.array(FACES["calm"], float), np.array(FACES[want["face"]], float)
-        turn, high, wide, iris, corners, size, down, smile = calm + (goal - calm) * (.45 + .55 * want["strength"])
+        turn, high, wide, iris, corners, size, down, smile = calm + (goal - calm) * want["strength"]
         if self.fit:
             smile *= .38
         wide = max(.03, wide * (1 - want["blink"]))
@@ -1175,6 +1220,15 @@ class Person(Body):
         hair.visible_shadow = False
         self.dress(hair, {"head": 1.0})
         self.hair_object, self.hair_rest, self.hair_flex = hair, points + self.head_centre, flex[:, None] ** 1.7
+        # Taper the shell toward fine tips without altering the underlying locks.
+        taper = hair.vertex_groups.new(name="Ink taper")
+        weights = np.rint(flex*8).astype(int)
+        for step in np.unique(weights):
+            taper.add(np.flatnonzero(weights == step).tolist(), 1.-.077*step, "REPLACE")
+        hair.modifiers["outline"].vertex_group = taper.name
+        if self.finish and STYLE["name"] not in ("manga", "vivid"):
+            from paint import line
+            hair.data.materials[1] = line("Hair ink", self.colour["hair_colour"], .11)
 
     def _portrait_details(self):
         k = self.shape["skull"]
@@ -1366,10 +1420,11 @@ class Person(Body):
             for key in self.fingers:
                 key.value = face.get("open_hand", 0)
         drawing = [self._lay(points, layer) for _, points, layer, _ in self._draw(face)]
-        move_points(self.face, np.concatenate(drawing) + self.head_centre)
+        self.clean_face = np.concatenate(drawing) + self.head_centre
+        move_points(self.face, self.clean_face)
 
     def spring(self, obj, target, t, frequency):
-        strength = self.fitting.get("spring", 0)
+        strength = self.fitting.get("spring", .62)
         if not strength:
             return target
         previous, pos, speed = self.springs.get(obj, (t, target.copy(), np.zeros_like(target)))
@@ -1396,6 +1451,15 @@ class Person(Body):
             breeze = np.stack([np.sin(4.2 * t + phase), np.cos(3.7 * t + phase), np.sin(5 * t + phase) * .3], 1)
             wave = wave + breeze * (.024 * wind)
         displacement = np.array(back) + np.array(drop) * .05 + wave
+        rotation = self.world.to_quaternion() @ self.turns["head"]
+        if self.last_head and 0 < t-self.last_head[0] < .25:
+            # Inertia carries loose locks against the head turn, then springs back.
+            delta = rotation.inverted() @ self.last_head[1]
+            spin = np.asarray(delta.to_exponential_map()) / (t-self.last_head[0])
+            drag = np.cross(spin, self.hair_rest-self.head_centre) * .058
+            displacement = displacement + np.clip(drag,-.036,.036)
+        self.last_head = t, rotation
+        displacement = np.broadcast_to(displacement, self.hair_rest.shape)
         move_points(self.hair_object, self.hair_rest + self.hair_flex * self.spring(self.hair_object, displacement, t, 24))
         for cloth in [*self.tails, *([self.cape] if self.cape else [])]:
             self._hang(cloth, t, wind)
