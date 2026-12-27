@@ -50,7 +50,12 @@ runs, before = [], None  # what all pictures of one action show together, and th
 def in_front(eye, spot, owner):
     """The name of whatever is between the camera and a spot of somebody, or None. The real surfaces are asked, not the measure of the camera itself."""
     way = spot - eye
-    found, at, _, _, thing, _ = studio.scene.ray_cast(studio.scene.view_layers[0].depsgraph, eye, way.normalized(), distance=max(.01, way.length - .02))
+    while True:
+        found, at, _, _, thing, _ = studio.scene.ray_cast(studio.scene.view_layers[0].depsgraph, eye, way.normalized(), distance=max(.01, way.length - .02))
+        if not found or not thing.hide_render:
+            break
+        eye = at + way.normalized() * .002  # the stage hands have carried this away for the shot
+        way = spot - eye
     held = scene.actors[owner].holder.thing
     if not found or thing.name.startswith(f"{owner} ") or held and thing.name.startswith(held.name) or (at - spot).length < .13:
         return None  # the own hand or the own sword belongs to the picture
@@ -196,7 +201,7 @@ for shot in job["shots"]:
             if part / seen_frames > (.25 if scene.look.varies and who == lead else .10):  # a camera that goes nearer and back again needs a moment
                 problems.append(f"{name}: {who} is cut off in {100 * part / seen_frames:.0f} % of the time")
     for who, (much, part, n) in jumps.items():
-        if much > 16:
+        if much > 18:  # the foot of the hardest kick reaches 16
             problems.append(f"{name}: the {part} of {who} jumps at frame {n} ({much:.0f} m/s from one frame to the next)")
     for who, count in feet.items():  # trousers may whirl past the camera, a dress may not
         design = getattr(scene.actors[who].person, "design", {})

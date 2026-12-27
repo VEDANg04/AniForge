@@ -13,13 +13,17 @@ from look import flat, glow, light_faces, linear, mesh_object, move_points, STYL
 from footing import apart, drag, plant
 from holding import Holder, Thing, has_hands
 import acting
+import layout
 from camera import NoPlace, View
 from framing import Framing
 import motion
 from motion import ACTIONS
 from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, exposure_frame, fight, freeze, in_order, mix, tipped
 from people import FORWARD, LEFT, Person, toward
+from scenery import Place
+from set_paint import blow as blow_wind
 from stage import box, FPS, Effects, camera_plan, courtyard, location, look_from, shake
+from view import PARTS
 
 GAP = 1.7  # metres between the two characters
 # How far in front of the bone the surface is: of what gets hit, and of the fist or foot that hits it.
@@ -27,6 +31,7 @@ DEPTH = {"head": .09, "chest": .12, "knee": .05, "ankle": .05, "guard": .02}
 TIP = {"lh": .07, "rh": .07, "rf": .06, "lf": .06}
 LINE_WIDTH = .0019  # of the picture's width
 UP = Vector((0, 0, 1))
+WETS = ("stone", "cobbles", "tiles", "wood", "asphalt", "concrete", "metal", "marble", "earth", "gravel")  # ground that mirrors when it is wet
 # These cameras stand in front of somebody and look at the face. For somebody on the ground that would be the view from the feet.
 FACING = ("fixed", "close_up", "over_shoulder", "low_angle", "push_in_slow", "push_in_gentle", "pull_back_slow", "snap_zoom", "drift_slight")
 
@@ -37,6 +42,9 @@ def smooth(track, seconds):
     away = np.arange(n)[:, None] - np.arange(n)[None]
     weight = np.exp(-(away / wide) ** 2)
     return weight @ track / weight.sum(1, keepdims=True)
+
+
+CROWN = {"spiky": .23, "bun": .19}  # hair that stands up needs room in the picture
 
 
 class Actor:
@@ -53,6 +61,7 @@ class Actor:
             self.part.wide = 1.0
         self.poses, self.first = [], 0  # a pose for each frame, once `follow` has run, and the frame at which the shot starts
         self.aims = []  # (from, to, limb, height) in body time
+        self.crown = .15  # how far the head and its hair stand up above the middle of the head, in the size of the head
         self.gaze = []  # (from this moment on, at what)
 
     def ground(self, pose):
@@ -256,7 +265,7 @@ class Actor:
         """Points around the face, around the upper body and around everything, with what is in the hands. The camera keeps them in the picture."""
         person, size = self.person, self.size
         head, big = person.head_point(), getattr(person, "big", 1.0) * size
-        face = [head + UP * .15 * big, head - UP * .17 * big, head + Vector((.13, 0, 0)) * big, head - Vector((.13, 0, 0)) * big]
+        face = [head + UP * self.crown * big, head - UP * .17 * big, head + Vector((.13, 0, 0)) * big, head - Vector((.13, 0, 0)) * big]
         if self.part.person and "hips" in person.rest:  # a body from the workshop has bones of its own
             chest, down = person.point("chest"), tipped(person.pose) > 50
             half, arms = [*face, chest, person.point("spine" if down else "hips")], []
@@ -382,7 +391,7 @@ class Studio:
         self.setting = job.get("setting")
         self.things = {thing["id"]: thing for thing in job.get("things", [])}
         self.scenery = bpy.data.collections.new(self.setting["name"] if self.setting else "courtyard")
-        self.breeze = []
+        self.breeze, self.place = [], None  # place: a place that is described in words
         scene.collection.children.link(self.scenery)
         if job.get("turntable"):
             world = scene.world.node_tree
@@ -395,9 +404,13 @@ class Studio:
             wet = (self.cinematic and self.setting["surface"] in ("stone", "metal", "wood")
                    and bool({"rain", "rain_slow"}.intersection(shot.get("effects", [])))
                    and not shot.get("detail"))
+            if "place" in self.setting:
+                wet = not shot.get("detail") and (self.setting["place"]["wet"] or bool({"rain", "rain_slow"}.intersection(shot.get("effects", [])))) and self.setting["surface"] in WETS
+                self.place, self.camera.data.clip_end = Place(self.scenery, self.setting, job["mode"], wet), 600
+            else:
+                self.breeze = location(self.scenery, self.setting, wet=wet)
             if wet:
                 scene.eevee.use_raytracing = True
-            self.breeze = location(self.scenery, self.setting, wet=wet)
         else:
             courtyard(self.scenery)
         articulated = STYLE["directed"] or bool(self.setting) or any(a.get("how") is not None or MOVES.get(a["move"], {}).get("gesture")
@@ -419,6 +432,8 @@ class Studio:
 
     def walls(self):
         """A tree of everything that stands in this place, to see what is in the way of a camera."""
+        if self.place:
+            return self.place
         if self.tree is None:
             points, faces, first = [], [], 0
             for thing in self.scenery.all_objects:
@@ -453,6 +468,16 @@ class Studio:
             self.camera.matrix_world, self.camera.data.angle = look_from(view, Vector((0, 0, .93 * person.scale))), math.radians(34)
         if hasattr(person, "clean_face"):
             person.frame_face(view)
+        self._clear(person)
+
+    def _clear(self, person):
+        """Nothing of the place stands in front of somebody who has a picture taken."""
+        if self.place:
+            head, turned = np.array(person.head_point()), self.camera.matrix_world.to_3x3()
+            look = tuple(np.array(turned.col[i]) * (1 if i < 2 else -1) for i in range(3))
+            spots = np.array([head * (1, 1, share) for share in (1, .75, .5, .2)])
+            render = self.scene.render
+            self.place.dress([np.array(self.camera.matrix_world.translation)], [look], [spots], np.insert(spots, 3, 0, 1), math.degrees(self.camera.data.angle), render.resolution_x / render.resolution_y)
 
     def close_portrait(self, name, yaw=0, smile=0, blink=0, mouth=None, tilt=0):
         person = self.people[name]
@@ -469,6 +494,7 @@ class Studio:
         self.camera.data.angle = math.radians(28)
         if hasattr(person, "clean_face"):
             person.frame_face(self.camera.location)
+        self._clear(person)
 
     def picture(self, path):
         self.scene.render.filepath = render_path(path)
@@ -581,6 +607,7 @@ class Shot:
             words = shot.get("view")
             for actor in self.actors.values():
                 actor.points, actor.frames = [], []
+                actor.crown = CROWN.get((getattr(actor.person, "design", None) or {}).get("hair"), .15) if words else .15
             for n, body in enumerate(times):  # once more, as they will be drawn: the heads have turned, and the hands hold something
                 self._stand(body, {name: dict(actor.poses[n]) for name, actor in self.actors.items()})
                 for actor in self.actors.values():
@@ -596,11 +623,44 @@ class Shot:
         # The light comes over the camera's shoulder, and in a talking shot from the side the speaker looks at.
         studio.sun.rotation_euler = (math.radians(50), 0, math.radians(studio.setting["sun"] if studio.setting else (34 * lead.ahead.x if shot["line"] else -10)))
         self.glow = (self.actors[powered["who"]], powered["start"] + .35 - self.first / FPS) if powered else (lead, shot["line_start"] if shot["line"] else 0)
-        self.effects = Effects(shot, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)), self.glow[0].person, studio.camera, studio.setting["ground"] if studio.setting and "begins" in shot else None, self._landings() if "begins" in shot else ())
+        if studio.place:
+            studio.place.dress(*self._for_the_set(), shot["seed"])
+        self.effects = Effects(shot, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)), self.glow[0].person, studio.camera, studio.setting["ground"] if studio.setting and "begins" in shot else None, self._landings() if "begins" in shot else (), bool(studio.place and studio.place.dark), layout.dry(studio.place.plan) if studio.place else None)
         chance = random.Random(shot["seed"])
         self.blinks = {name: [t for t in np.cumsum([chance.uniform(1.2, 3.8) for _ in range(12)])] for name in self.actors}
         for number in range(-min(self.first, 14), 0):  # hair and cloth are already in motion when this shot starts
             self.frame(number)
+
+    def _for_the_set(self):
+        """What the stage hands have to know: where the camera is and looks, what of the actors must be seen, and where bodies are."""
+        eyes, looks, spots, fovs, count = [], [], [], [], self.shot["frames"]
+        render = self.studio.scene.render
+        for number in sorted({round(f * (count - 1) / 14) for f in range(15)}):
+            at, target, fov = self.look(number / FPS)
+            turned = look_from(at, target).to_3x3()
+            eyes.append(np.array(at)), looks.append(tuple(np.array(turned.col[i]) * (1 if i < 2 else -1) for i in range(3))), fovs.append(fov)
+            seen = getattr(self.look, "seen", None) or [actor for name, actor in self.actors.items() if name in self.shot["focus"] or len(self.actors) < 3] or list(self.actors.values())
+            points = []
+            for actor in seen:
+                now = actor.frames[self.first + number] if getattr(actor, "frames", None) else None
+                if now:
+                    points += [now["head"], now["chest"], now["hips"], now["head"] + (0, 0, .10 * now["big"]), *now["limbs"].values()][: 4 if len(now["limbs"]) < 4 else 8]
+                else:
+                    foot, _ = actor.where((self.first + number) / FPS) if hasattr(actor.part, "acts") else (actor.place, 0)
+                    points += [np.array((foot[0], foot[1], z * actor.size)) for z in (1.62, 1.25, .95, .55)]
+            if isinstance(self.look, View) and self.shot["view"].get("show") in PARTS:
+                points.insert(0, self.look._part(self.first + number)[0])
+            spots.append(np.array(points))
+        ways = []
+        for actor in self.actors.values():
+            for number in range(0, count, 3):
+                now = actor.frames[self.first + number] if getattr(actor, "frames", None) else None
+                if now:
+                    down = float(now["hips"][2] < .45 * actor.size)
+                    ways.append(np.concatenate([np.insert(now["bones"][k], 3, down * (now["bones"][k][:, 2] < .7), 1) for k in (0, 1)]))
+                else:
+                    ways.append(np.array([(actor.place.x, actor.place.y, z * actor.size, 0) for z in (.1, .5, .9, 1.3, 1.6)]))
+        return eyes, looks, spots, np.concatenate(ways) if ways else np.zeros((0, 4)), max(fovs), render.resolution_x / render.resolution_y
 
     def _words(self, shot, moment, aspect):
         """The camera that is described in words, or None if no place fits them."""
@@ -1072,6 +1132,8 @@ class Shot:
             drawn = self.first + exposure_frame(number, self.shot["frames"], self.performance.cue)
         t, held = number / FPS, (drawn - self.first) / FPS
         body = self.times[drawn]
+        if self.studio.place:
+            blow_wind(self.shot["seed"] % 60 + here / FPS)
         for gust, phase in self.studio.breeze:
             gust.value = .63*math.sin(t*2.7+phase) + .28*math.sin(t*4.6-phase)
             if self.performance:
@@ -1160,13 +1222,16 @@ class Shot:
                 actor.holder.thing.lines(min(.012, max(.0006, weight * LINE_WIDTH * 2 * math.tan(math.radians(fov) / 2) * away)) * STYLE["line"])
             actor.person.lines(min(.012, max(.0006, weight * LINE_WIDTH * 2 * math.tan(math.radians(fov) / 2) * away)) * STYLE["line"])
         who, since = self.glow
-        self.studio.scenery.hide_render = self.effects.show(t, (view, fov, wide), (who.person.point("spine"), getattr(who.person, "height", 1.75 * who.size)) if t >= since else None, 1.0 if fast else 0.0)
+        self.studio.scenery.hide_render = self.effects.show(t, (view, fov, wide), (who.person.point("spine"), getattr(who.person, "height", 1.75 * who.size)) if t >= since else None, 1.0 if fast else 0.0,
+                                                               [actor.person.head_point() for actor in self.actors.values()] if "view" in self.shot else ())
 
     def remove(self):
         set_impact(False)
         if self.unseen:
             self.unseen.hide(False)
         self.studio.scenery.hide_render = False
+        if self.studio.place:
+            self.studio.place.undress()
         for thing in list(self.where.objects):
             data = thing.data
             bpy.data.objects.remove(thing)

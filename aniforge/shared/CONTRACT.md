@@ -21,7 +21,7 @@ job/
 |---|---|
 | `mode`, `resolution`, `fps` | `still` is one picture per shot, `preview` is small, `final` is 1920×1080 |
 | `style` | One name from `styles` in `catalogue.json`: how the whole film is drawn. Without it: `cel` |
-| `setting` | Optional location plan with `layers` and optional `art`. Validate with `check_setting` |
+| `setting` | Optional location plan with `layers` or with `place`, and optional `art`. Validate with `check_setting` |
 | `render` | The shot IDs to render in this run. Other shots are only listed for timing |
 | `characters[].source` | `{"type": "maker", "parts": {...}}`, `{"type": "design", "design": {...}}`, `{"type": "build", "plan": {...}}` or `{"type": "vrm", "file": "characters/..."}` |
 | `shots[].frames`, `first_frame` | Shot length, and its place in the film |
@@ -66,6 +66,14 @@ A shot with `begins` is directed: its actions come from the vocabulary of [motio
 `view` describes the picture with up to seven words from [view.py](view.py): `show` (`all`, `one`, `partner`, `hand`, `foot`, `object`, `eyes`), `size` (`far`, `whole`, `half`, `face`, `detail`), `side` (`front`, `quarter`, `side`, `behind`, `partner`, which looks through the eyes of the other one), `height` (`ground`, `low`, `level`, `high`, `top`), `lens` (`extreme`, `wide`, `normal`, `long`), `tilt` (`none`, `slight`, `strong`) and `move`, for example `push_in`, `whip` or `orbit`. A missing word means the usual one, and `tidy` puts contradictions right. `focus_on` says whom `one` means. **Nobody writes where a camera stands**: `aniforge/blender/camera.py` tries many places that fit the words, measures what can be seen from each and takes the best. If none is good, the simple camera is used, and the event `shot_done` carries a `note` with the reason. The shots of one action (`goes_on`) usually differ only in their `view`.
 
 An own object is checked by `check_thing` in `world.py`. It has `hold` (`weapon`, `fist`, `hang`, `palm`, `body` or `ground`), the words of the idea it comes from in `because`, and 1 to 40 `forms` in centimetres around the place where it is held. `second` is the place of the other hand, `end` its far end.
+
+### A place in words
+
+Optional. A setting has either `layers` of simple shapes, as before, or a `place`, never both. `check_place` in [place.py](place.py) refuses everything that it does not know.
+
+`place` says what kind of `space` it is (`open`, `street`, `yard`, `roof`, `platform`, `bridge`, `room`, `hall` or `cave`), its `size`, `age` and `time`, the colours of light and shadow, sky, ground, edges and walls, and lists what belongs to it: `plants`, `buildings`, `things` (one of about 150 words such as `school_desk` or `stall`), `own` things and what is `far` away. Every entry has a colour, a number, a word for where it is (`back`, `sides`, `wall_left`, `rows`, `on_last`, ...) and in `because` the words of the scene that ask for it. **Nobody writes a coordinate.** `layout.py` arranges everything from these words, the same way on every computer, and keeps the ground `free` that the actors of this film need (left, right, near and far in metres). For `own` things there is no word. They are built from the forms in `made`, one list for each of them: `box`, `ball`, `tube`, `turned`, `wheel` and `plate` in centimetres, with a `paint`, copies in a row or in a ring, and a mirrored twin. `seed` is the first name of the place. It decides where things stand, so a place keeps its order when its name or one of its things changes.
+
+With a place, `surface` may also be one of the grounds in `place.py`, such as `cobbles`, `tiles` or `leaves`.
 
 No part of a project is ever run as code.
 

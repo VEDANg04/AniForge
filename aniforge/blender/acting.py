@@ -529,7 +529,7 @@ def _admire(how, s, armed):
 @action("aim", stay=True, needs="up", mood=("hard_brows_tight_mouth", .8), ends="guard")
 def _aim(how, s, armed):
     low = how.get("at") == "legs" or how.get("to") == "down"
-    far = pose(ARMED, hips=(0, .08, -.10), hip_yaw=24, twist=20, lean=7, nod=12 if low else 3, rh=(-.04, .92, -.30 if low else -.04), lh=(.22, -.18, -.66), blade=(.0, .84, -.55) if low else (.0, 1, .0))
+    far = pose(ARMED, hips=(0, .08, -.10), hip_yaw=24, twist=20, lean=7, nod=12 if low else 3, rh=(.10, .42, -.68) if low else (-.04, .92, -.04), lh=(.22, -.18, -.66), blade=(.0, .84, -.55) if low else (.0, 1, .0))  # seen from the ground, a hand farther out would be in front of the face
     return [(0, s), (.24, pose(ARMED, twist=-14, hip_yaw=4, rh=(.16, .20, -.30), blade=(.1, .9, .3))), (.55, far), (1.3, pose(far, lean=8))]
 
 

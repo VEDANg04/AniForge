@@ -11,7 +11,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox  # noqa: E402
 
 from aniforge import config  # noqa: E402
 from aniforge.app import blender as launcher  # noqa: E402
@@ -430,14 +430,53 @@ def test_recording_checks(tmp_path):
 
 def test_change_location_without_replacing_the_cast(qt, window, monkeypatch):
     from test_direction import PLACE
-    page = window.pages["Idea"]
+    page = window.pages["Idea"].place
     project = window.store.project
+    window.pages["Idea"].refresh()
     monkeypatch.setattr(window._sarvam, "write", lambda *args: PLACE)
-    page.location.show_text("Glass dunes")
-    page.rebuild_location()
+    monkeypatch.setattr(window._sarvam, "studio", False, raising=False)  # without the studio models a place is made of simple shapes
+    page.design_new()
+    assert "Describe the new location first." in window.failures.pop()
+    page.wish.show_text("Glass dunes")
+    page.design_new()
     wait(qt, window)
-    assert window.store.project == {**project, "setting": PLACE}
+    assert window.store.project == {**project, "setting": PLACE} and page.wish.toPlainText() == ""
     window.undo_action.trigger()
+    assert window.store.project == project
+
+
+def test_the_place_in_words_can_be_changed_with_a_sentence_and_by_hand(qt, window, monkeypatch):
+    from test_place import answer, thing
+    page, project = window.pages["Idea"].place, window.store.project
+    answers, asked = [answer("yard", things=[thing("well"), thing("bench", count=3), thing("stall", "left")], named=[], edge="wall"), answer("yard", things=[thing("well"), thing("bench", count=3), thing("lanterns", "above")], named=[], edge="wall")], []
+
+    def write(messages, name, *rest, **more):
+        asked.append(messages[-1]["content"])
+        return answers.pop(0)
+    monkeypatch.setattr(window._sarvam, "write", write)
+    monkeypatch.setattr(window._sarvam, "studio", True, raising=False)
+    page.wish.show_text("The yard of an old inn")
+    page.design_new()
+    wait(qt, window)
+    setting = window.store.project["setting"]
+    assert setting["place"]["space"] == "yard" and len(setting["place"]["free"]) == 4 and not window.failures and window.store.problems() == []
+    assert window.store.project["shots"] == project["shots"]
+    texts = [one.text() for one in page.rows.findChildren(QLabel)]
+    assert any("Stall, on the left" in text for text in texts) and page.change.isVisibleTo(page)
+    page.wish.show_text("lanterns above, and no stall")
+    page.change_it()
+    wait(qt, window)
+    assert [row["what"] for row in window.store.project["setting"]["place"]["things"]] == ["well", "bench", "lanterns"] and "no stall" in asked[-1]
+    assert window.store.project["setting"]["place"]["free"] == setting["place"]["free"]  # nobody walks elsewhere because of it
+    boxes = [box for box in page.rows.findChildren(QSpinBox)]
+    boxes[1].setValue(5)
+    boxes[1].editingFinished.emit()
+    assert window.store.project["setting"]["place"]["things"][1]["count"] == 5
+    remove = [one for one in page.rows.findChildren(QPushButton) if one.accessibleName() == "Remove Well"][0]
+    remove.click()
+    assert [row["what"] for row in window.store.project["setting"]["place"]["things"]] == ["bench", "lanterns"]
+    for _ in range(4):
+        window.undo_action.trigger()
     assert window.store.project == project
 
 
@@ -685,7 +724,7 @@ def test_silent_script_keeps_manual_look_and_resets_on_new_project(qt, window, m
     page = window.pages["Idea"]
     window.show_page("Idea")
     film = window.store.project
-    def write(api, idea, seconds, languages, silent, roles, direct):
+    def write(api, idea, seconds, languages, silent, roles, direct, scout):
         assert roles[0]['id'] == film['characters'][0]['id']
         assert silent and "Required visual style: pastel" in idea
         return {**film, "style": "manga", "lines": [], "shots": [{**film["shots"][0], "line": None}]}

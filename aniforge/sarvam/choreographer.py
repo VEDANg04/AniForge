@@ -6,7 +6,6 @@ of its own. The answers are only ever data that is checked, never code.
 """
 
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
 
 from ..shared import formats, motion, view, world
@@ -15,6 +14,7 @@ from ..shared.job import takes, together
 from . import cutting, staging
 from .client import SarvamError
 from .director import PlanError, _ask, excludes_rain
+from .set_designer import _patient
 
 AT_ONCE = 3
 MOST_THINGS, MOST_ACTS, MOST_SHOTS, MOST_VIEWS = 4, 7, 24, 4
@@ -185,17 +185,6 @@ def _what(words):
     """The thing itself in a description: "A small fox with orange fur, two years old" is a fox."""
     first = re.split(r"[.,;:(]|\b(?:with|in|of|who|that|wearing|carrying|holding|from|made)\b", words.strip().lower())[0]
     return (re.findall(r"\w+", first) or [""])[-1]
-
-
-def _patient(task):
-    """Several requests at once can be too many. Then one of them waits a little."""
-    for wait in (2.5, 6, None):
-        try:
-            return task()
-        except SarvamError as error:
-            if wait is None or "Too many requests" not in str(error):
-                raise
-            time.sleep(wait)
 
 
 PEOPLE = re.compile(r"\b(man|woman|boy|girl|child|lady|guy|person|human|elder|grand\w+|robot|android|golem|elf|fairy|angel|demon|warrior|knight|king|queen|prince|princess)\b", re.I)

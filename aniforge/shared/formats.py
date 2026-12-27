@@ -12,11 +12,13 @@ from pathlib import Path
 
 try:
     from . import motion, world
+    from . import place as places
     from .cues import reading
     from .design import check_design
     from .view import check_view
 except ImportError:  # inside Blender these files are not a package
     import motion
+    import place as places
     import world
     from cues import reading
     from design import check_design
@@ -512,13 +514,15 @@ def check_setting(place):
 
     if not isinstance(place, dict) or not isinstance(place.get("name"), str) or not 1 <= len(place["name"].strip()) <= 160:
         return ["Give the location a short name."]
-    if place.get("surface") not in SURFACES or not within(place, LIGHT) or not all(colour(place.get(c)) for c in ("sky", "horizon", "ground")):
+    if place.get("surface") not in (*SURFACES, *(places.GROUNDS if "place" in place else ())) or not within(place, LIGHT) or not all(colour(place.get(c)) for c in ("sky", "horizon", "ground")):
         return ["Check the surface, lighting and hex colours of the location."]
     if "art" in place:
         art = place["art"]
         if (not isinstance(art, dict) or not within(art, ART) or type(art.get("hold")) is not int
                 or not colour(art.get("outline")) or not colour(art.get("rim"))):
             return ["Check ink and rim colours, shadow threshold, saturation, glow and held frames."]
+    if "place" in place:  # described in words, and not as layers of simple shapes
+        return places.check_place(place["place"]) + (["A place in words has no layers."] if "layers" in place else [])
     layers = place.get("layers")
     if not isinstance(layers, list) or not 1 <= len(layers) <= 12:
         return ["Use 1 to 12 layers of scenery."]

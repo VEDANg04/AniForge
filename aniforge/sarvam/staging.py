@@ -10,6 +10,7 @@ from ..shared.view import FIELDS, nearest
 from .cutting import around, pictures
 
 APART = {"touching": .75, "near": 1.15, "normal": 1.8, "far": 4.4}
+LYING = ("lie_back", "lie_front", "curl")
 TAIL, OPENING = .45, 2.2  # seconds: what remains visible after the last action, and the least for a first shot
 LEAD = .15, .40  # seconds before the first action of a shot, and before a blow or a jump: the eye has to find them first
 # Whoever leaps over somebody: (metres between the two at the start, metres of the leap, how much later it starts), so that it goes over them and not through them.
@@ -102,6 +103,7 @@ def timeline(acts, bodies, gap, tempo=1.0):
             group.append({**group[0], "who": group[0]["target"], "target": group[0]["who"]})  # it takes two
         lasting |= {act["who"]: act["do"] if ACTIONS[act["do"]].get("stays") and (ACTIONS[act["do"]]["kind"] in ("together", "acting") or act["do"] in BOTH_HANDS) else None for act in group}
         group = [act for act in group if not (ACTIONS[act["do"]]["kind"] == "posture" and act["do"] != "rise" and ACTIONS[act["do"]].get("ends") == bodies[act["who"]].posture)]  # already lies or sits there
+        group = [act for act in group if not (ACTIONS[act["do"]]["kind"] == "reaction" and motion.ends(act["do"], "stand") in LYING and bodies[act["who"]].posture in LYING)]  # nobody falls twice: the first fall is written as two of these words
         if not group:
             continue
         main = next((act for act in group if ACTIONS[act["do"]]["kind"] == "attack" and act["target"]), next((act for act in group if ACTIONS[act["do"]]["kind"] == "together"), group[0]))

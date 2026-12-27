@@ -9,10 +9,12 @@ import math
 import re
 import random
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 
 from ..shared import cues, formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
 from ..shared.job import together
+from ..shared.layout import free_ground
 from .client import SarvamError, Unfinished
 from .staging import speaking_seconds
 
@@ -270,11 +272,12 @@ def own_words(quoted, lines):
     return [{**next((line for line in lines if plain(line["meaning"]) == plain(words)), lines[min(n, len(lines) - 1)]), "meaning": words.strip()} for n, words in enumerate(quoted)]
 
 
-def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, direct=None):
+def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, direct=None, scout=None):
     """Story in English, then the words in one language at a time, then the shots.
 
     Asked for everything at once, 105B mixed up Hindi and Marathi and reused lines.
     direct: choreographer.direct, which turns the scene into shots action by action and builds its objects. Without it the 28 simple moves are used.
+    scout: set_designer.design, which describes the place in words. Without it, or if it fails, the place is made of layers of simple shapes.
     """
     studio = getattr(sarvam, "studio", False)
     roles = roles or {}
@@ -337,10 +340,27 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
     story = _ask(sarvam, "story", formats.story_schema(len(languages), fewest, most, studio), [
         {"role": "system", "content": rules},
         {"role": "user", "content": f"Write {len(languages)} character(s) and {line_count}.\nThe idea:\n{idea}"}], build_story, story_tokens)
-    characters, lines = story["characters"], story["lines"]
+    characters, lines, waiting, asked = story["characters"], story["lines"], None, None
     if studio:
         looks = " ".join(f"{c['name']}: {c.get('description', '')}" for c in characters)
-        story["setting"] = soften(redesign_location(sarvam, f"{idea}\nArt direction: {story['style']}. Story: {story['story']}\nThe actors, who are not part of the set but must stand out against it: {looks}"), story["style"])
+        asked = f"{idea}\nArt direction: {story['style']}. Story: {story['story']}\nThe actors, who are not part of the set but must stand out against it: {looks}"
+        if scout:  # a request of its own, while the others are still working
+            pool = ThreadPoolExecutor(1)
+            waiting = pool.submit(scout, sarvam, asked, f"{idea}\n{story['story']}")
+            pool.shutdown(wait=False)
+        else:
+            story["setting"] = soften(redesign_location(sarvam, asked), story["style"])
+
+    def settle_place():
+        """The place, once it is needed. If it cannot be described in detail, it is made of simple shapes."""
+        if not waiting:
+            return
+        try:
+            story["setting"], story["notes"] = waiting.result()
+        except (PlanError, SarvamError) as error:
+            story["notes"] = [f"The place could not be described in detail, so it is simple. {'' if isinstance(error, PlanError) else error}".strip()]
+            story["setting"] = soften(redesign_location(sarvam, asked), story["style"])
+        script["setting"] = story["setting"]
 
     for person in characters:
         own = [line for line in lines if line["who"] == person["id"]]
@@ -375,10 +395,16 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         try:
             made = direct(sarvam, idea, story["story"], characters, lines, max_seconds)
         except (PlanError, SarvamError) as error:
-            script["notes"] = [f"The scene could not be directed action by action, so the film uses the simple moves. {'' if isinstance(error, PlanError) else error}".strip()]
+            settle_place()
+            script["notes"] = [*story.get("notes", []), f"The scene could not be directed action by action, so the film uses the simple moves. {'' if isinstance(error, PlanError) else error}".strip()]
         else:
-            return {**script, **{part: made[part] for part in ("shots", "things", "notes")}}
+            settle_place()
+            if "place" in script.get("setting", {}):  # nothing stands where somebody goes in this film
+                script["setting"]["place"]["free"] = free_ground([full_shot(shot) for shot in made["shots"]])
+            return {**script, **{part: made[part] for part in ("shots", "things")}, "notes": [*story.get("notes", []), *made["notes"]]}
 
+    if "setting" not in script:
+        settle_place()
     aura = fighting or re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy.?glow)\b", idea, re.I)
 
     def build_shots(answer):
@@ -567,7 +593,7 @@ def redesign_location(sarvam, description):
 
 def soften(setting, style):
     """The vivid style makes every colour stronger. Large surfaces that are strong already would only glare, so they start calmer."""
-    if style != "vivid":
+    if style != "vivid" or "place" in setting:  # the renderer calms a place that is described in words
         return setting
 
     def calm(colour):
@@ -596,6 +622,9 @@ def stand_out(setting, colours):
             bright = near[2] + (.18 if bright >= near[2] and near[2] < .8 else -.18)
         return "#" + "".join(f"{round(255 * c):02x}" for c in colorsys.hsv_to_rgb(hue, strong * .35, max(.08, bright)))
 
+    if "place" in setting:
+        place = setting["place"]
+        return {**setting, "ground": ash(setting["ground"]), "place": {**place, **{part: ash(place[part]) for part in ("second", "wall_colour", "wall_low", "edge_colour")}, "buildings": [{**row, "colour": ash(row["colour"])} for row in place["buildings"]]}}
     return {**setting, **{part: ash(setting[part]) for part in ("sky", "horizon", "ground")},
             "layers": [layer if layer["kind"] in ("lantern", "stars", "water") else {**layer, "colour": ash(layer["colour"])} for layer in setting["layers"]]}
 

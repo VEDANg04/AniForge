@@ -353,6 +353,9 @@ class View:
         spots = [(x, y) for x in (-.8, -.4, 0, .4, .8) for y in (-.3, .2, .7)]
         for x, y in spots:
             way = Vector(ahead + right * x * t + up * y * t / self.aspect).normalized()
+            if hasattr(self.walls, "seen"):  # a place in words knows better what is a thing and what is only land
+                found += self.walls.seen(eye, way)
+                continue
             hit = self.walls.ray_cast(Vector(eye), way, 40)
             found += hit[0] is not None and hit[0].z > .25 and hit[3] > 1.2
         return found / len(spots)
@@ -438,7 +441,11 @@ class View:
                         add("hidden", 1.2 * share * weight * self._hidden(eye, n, now["chest"], one, .8))
                 add("wall", 4 * share * self._wall(eye, now["head"] if view["show"] not in PARTS else self._part(n)[0]))
                 if view["side"] != "behind" and view["show"] not in PARTS:
-                    add("face", (1.4 if SIZES[size] != WHOLE else .5 if "knees" in now else 1.0) * share * weight * max(0.0, min(1.0, (self._away(eye, now) - 62) / 50)))
+                    whole = (.5 if "knees" in now else 1.0) * (1.6 if view["show"] == "one" else 1.0)  # whoever is alone in the picture is not shown from behind
+                    add("face", (1.4 if SIZES[size] != WHOLE else whole) * share * weight * max(0.0, min(1.0, (self._away(eye, now) - 62) / 50)))
+                    crown, way = now["head"] - now["chest"], eye - now["head"]
+                    if one.part.person and abs(crown[2]) < .6 * np.linalg.norm(crown):  # somebody lies there: seen over the top of the head, hair hides the face
+                        add("face", 1.2 * share * weight * max(0.0, float(way @ crown) / max(1e-6, float(np.linalg.norm(way) * np.linalg.norm(crown))) - .02))
                 if SIZES[size] == WHOLE and "limbs" in now and len(now["limbs"]) == 4:  # arms and legs that stand out from the body can be read
                     right, up, _ = axes(turned, rise, math.radians(roll))
                     flat = lambda p: np.array((p @ right, p @ up))

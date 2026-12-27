@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from aniforge.sarvam import choreographer, director, staging
+from aniforge.sarvam import choreographer, director, set_designer, staging
 from aniforge.sarvam.client import SarvamError
 from aniforge.shared import formats, motion, view, world
 from aniforge.shared.design import blank
@@ -192,6 +192,15 @@ def test_somebody_far_away_comes_near_first():
     assert [a["move"] for a in made] == ["run", "punch_heavy"] and made[1]["start"] >= made[0]["start"] + made[0]["how"]["seconds"]
     made, _ = staging.timeline([one("walk", to="partner")], {"a": staging.Body("a", 0), "b": staging.Body("b", 1)}, 1.1)
     assert made == []  # already there
+
+
+def test_nobody_falls_twice():
+    """A model likes to write the fall once as what the kick does and once more as a word of its own. He would fly up from the ground."""
+    one = lambda who, do, when="then", to="none": {"who": who, "do": do, "when": when, "target": "b" if who == "a" else "a", "to": to, "manner": "none", "at": "none", "side": "none", "free_hand": "none", "metres": 0, "thing": 0}
+    for falls in (["swept", "knockdown"], ["knockdown", "thrown_back"], ["swept"]):
+        bodies = {"a": staging.Body("a", 0), "b": staging.Body("b", 1)}
+        made, _ = staging.timeline([one("a", "sweep", to="partner"), one("b", falls[0], "with"), *(one("b", word) for word in falls[1:])], bodies, 1.2)
+        assert [row["move"] for row in made if row["who"] == "b"] == falls[:1] and bodies["b"].posture in staging.LYING
 
 
 def test_the_goalkeeper_dives_the_girl_leaps_over_him_and_nobody_claps_on_the_belly():
@@ -440,7 +449,7 @@ def test_plain_words_tell_what_kind_of_body_it_is():
 
 
 def test_too_many_requests_are_tried_again(monkeypatch):
-    monkeypatch.setattr(choreographer.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(set_designer.time, "sleep", lambda seconds: None)
     calls = []
 
     def task():

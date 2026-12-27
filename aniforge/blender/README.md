@@ -22,7 +22,14 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `paint.py` | Two clean tones, crisp zones, coat patterns, coloured outlines |
 | `sculpt.py` | The shape tools and the swinging strands. Plain numpy, no Blender |
 | `imported.py` | Characters from `.vrm` files, versions 0 and 1 |
-| `stage.py` | Procedural sets, courtyard, 12 cameras, effects |
+| `scenery.py` | A place that is described in words: builds it once, and for every shot carries away what stands in front of the actors |
+| `surroundings.py` | Sky, ground, walls, edges, rails, water, the land at the horizon, and fields of grass and flowers where the camera looks |
+| `plants.py` | Plants grow from a description: form, height, leaf, flower, colours |
+| `buildings.py` | Houses are raised from a description: storeys, walls, 12 roofs, 12 windows, 18 extras |
+| `props.py`, `props_inside.py`, `props_outside.py` | About 150 things by their word, each in the two colours of this film |
+| `kit.py` | The forms from which places are built: boxes with worn edges, turned bodies, cloth, pierced walls. One mesh for each thing |
+| `set_paint.py` | Paint for places: light, shadow, lamps, air, ground, water, sky and clouds |
+| `stage.py` | The simple sets of older films, courtyard, 12 cameras, effects |
 | `look.py` | Cel shading, outlines, impact frames, compositing and ten anime styles |
 | `sounds.py` | Rain, swings, hits and falls, calculated without sound files, and the mix with the voices. Plain Python |
 | `film.py` | Frames, sound and captions to `film.mp4` |
@@ -43,6 +50,12 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 - **A camera in words is a search** (`camera.py`). A shot says what is seen, how large, from where, how high, through which lens and how the camera moves. For up to 28 places that fit, five or six moments of the shot are judged: does a body or a wall stand in between, is the face turned away, do arms and legs stand out, is a part of somebody else cut off at the edge, how much of the place is behind them. Whoever is alone in the picture stands a little aside, with room in front of the eyes. It costs no request. A place that looks at somebody from the feet upwards, sits inside a body or behind a wall is never taken. Then all other sides are tried, and only if these are bad too, a simple camera is used and the app says why.
 - **What comes at the audience may leave the picture.** If a blow, a jump or a throw happens in the picture, a camera with `side: partner`, or one that stands still with a very wide lens or for a hand or a foot, waits where it lands (`daring`), and only that moment has to be seen in full. The one who lends the camera the eyes is not drawn, but still has a shadow.
 - **Nobody is filmed from the feet upwards.** Whoever lies or lifts a leg is seen from the side. With a dress the camera also comes up. Older shots without `begins` keep their rule in `_decent` in `shoot.py`.
+- **A place is built from words** (`scenery.py`). The project says what belongs to it, for example six school desks at both sides and three windows in the left wall. [layout.py](../shared/layout.py) finds a spot for everything, always the same one, and keeps the ground free on which the actors move. No model writes a coordinate.
+- **Stage hands clear the view.** The place is the same in all shots. For each shot `Place.dress` follows the lines from the camera to heads, hands and feet, and hides what is in between, what somebody would run into, and walls behind which the camera stands. Then the room goes on for a few metres, so nobody sees its end. A wide picture gets something low near the camera, taken from this place.
+- **Grass grows where one looks** (`sow` in `surroundings.py`). For each shot up to 4,000 tufts are copied into one mesh. The same blade always stands on the same spot. It stays low where somebody goes, and never covers a face. The wind is calculated by the graphics card.
+- **Everything keeps its spot.** Chance depends on the first name of the place and on the name of a thing, not on its number in the list. So a place without its bin is the same place without the bin.
+- **Dust needs somebody who falls or lands.** Without that, the effect `dust` is the fine dust that floats in the light.
+- **Lamps can be told apart from the sun.** Their light has no blue, so a paint knows how much of each falls on it. At night the place is dark and blue, and warm around its lamps. The actors keep their light.
 - **One action can run through several shots** (`take`). Every shot computes the whole action and draws its own part, so nobody jumps at the cut.
 - **A blow that meets nothing swings on**, and pulls the body with it.
 - **A pose says where hands and feet are**, not how joints bend. So one move fits every size, and also an imported character.

@@ -6,8 +6,9 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLineEdit, QInputDialog, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget
 
 from .. import config
-from ..sarvam import choreographer, designer, director
-from ..shared.formats import CATALOGUE, DEFAULT_STYLE, FPS
+from ..sarvam import choreographer, designer, director, set_designer
+from ..shared.formats import CATALOGUE, DEFAULT_STYLE
+from .place import PlacePanel
 from .recorder import MAX_SECONDS, Recorder
 from .scene import ART, Hero, PictureCard, PictureChoice
 from .store import Store, poster
@@ -149,16 +150,13 @@ class IdeaPage(Page):
         name = form()
         name.addRow("Title", self.title)
         self.script.box.addLayout(name)
-        self.location = TextBox(68, "Describe a new place, light and landmarks. Keep the cast and script.")
-        self.location.setAccessibleName("Location direction")
-        self.location_store = self.script_mode = None
-        self.redesign = button("Redesign location", self.rebuild_location)
-        self.place_name = label("", "strong")
-        self.script.add(self.place_name, self.location, row(self.redesign))
+        self.settings_store = self.script_mode = None
+        self.place = PlacePanel(app)
         self.lines = QWidget()
         self.script_hint = label("", "soft")
         self.script.add(self.lines, self.script_hint)
         column.addWidget(self.script)
+        column.addWidget(self.place)
         column.addWidget(self.others)
         column.addStretch(1)
 
@@ -197,19 +195,6 @@ class IdeaPage(Page):
         except (ValueError, OSError, RuntimeError, sqlite3.Error, KeyError, TypeError, AttributeError) as error:
             self.app.fail(error)
         self.app.refresh()
-
-    def rebuild_location(self):
-        description = self.location.toPlainText().strip()
-        if not description:
-            return self.app.fail("Describe the new location first.")
-        store = self.app.store
-
-        def done(setting):
-            store.apply({**store.project, "setting": setting})
-            self.app.refresh()
-            self.app.say("Location updated. Render a still on Shots to see it.")
-
-        self.app.run("Designing the location", lambda tell: director.redesign_location(self.app.sarvam(), description), done)
 
     def recall_actor(self):
         try:
@@ -330,7 +315,7 @@ class IdeaPage(Page):
 
         def write(tell):
             try:
-                script = director.write_script(self.app.sarvam(), brief, seconds, languages, direct=choreographer.direct, **options)
+                script = director.write_script(self.app.sarvam(), brief, seconds, languages, direct=choreographer.direct, scout=set_designer.design, **options)
             except director.PlanError as error:
                 if "shots" not in (error.plan or {}):  # it failed before there was a film to correct
                     raise RuntimeError("Sarvam 105B could not turn this idea into a script. Try again, or describe it differently.") from None
@@ -387,9 +372,8 @@ class IdeaPage(Page):
 
     def refresh(self):
         self.offer_languages()
-        if self.location_store is not self.app.store:
-            self.location.show_text("")
-            self.location_store = self.app.store
+        if self.settings_store is not self.app.store:
+            self.settings_store = self.app.store
             limit = self.app.store.project["max_seconds"]
             self.automatic.setChecked(limit is None)
             self.length.setValue(30 if limit is None else max(1, min(self.length.maximum(), round(limit))))
@@ -409,12 +393,7 @@ class IdeaPage(Page):
             self.text.show_text(project["idea"])
         self.style.choose(project.get("style", DEFAULT_STYLE))
         names = {c["id"]: c["name"] for c in project["characters"]}
-        self.redesign.setEnabled(not self.app.worker.busy)
-        setting = project.get("setting", {})
-        art = setting.get("art")
-        details = f"   ·   {len(setting['layers'])} layers   ·   {FPS // art['hold']} poses/s" if art else ""
-        self.place_name.setTextFormat(Qt.TextFormat.PlainText)
-        self.place_name.setText(setting.get("name", "") + details)
+        self.place.refresh()
         written = bool(project["shots"])
         self.headline.setTextFormat(Qt.TextFormat.PlainText if written else Qt.TextFormat.RichText)  # a title may come from a model or a file
         self.headline.setText(project["title"] if written else '<p style="line-height: 78%">Speak a scene.<br>Watch it become anime.</p>')
@@ -422,6 +401,7 @@ class IdeaPage(Page):
         self.hero.setFixedHeight(300 if written else 380)
         self.hero.feature(next((picture for picture in (self.app.store.picture(s["id"])[0] for s in project["shots"]) if picture), None))
         self.script.setVisible(written)
+        self.place.setVisible(written)
         if not self.title.hasFocus():
             self.title.setText(project["title"])
         self.script_hint.setText("You can change every line on the Shots screen." if project["lines"] else
