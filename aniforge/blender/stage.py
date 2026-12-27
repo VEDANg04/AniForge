@@ -565,8 +565,9 @@ class Effects:
     """All effects of one shot. `hits` are (film time, world point), in order. Without a hit, effects start at `spot` at once.
     `landings` are the same for everybody who comes down on the ground: there the dust rises. `glowing` is the character that gets the aura."""
 
-    def __init__(self, shot, where, hits, spot, glowing, camera, ground=None, landings=()):
-        self.landings = landings or hits or [(0.0, spot)]
+    def __init__(self, shot, where, hits, spot, glowing, camera, ground=None, landings=(), dark=False, dry=None):
+        self.landings, self.simple = landings or hits or [(0.0, spot)], "view" not in shot
+        self.dry = dry  # (left, right, near, far) of what is under a roof
         self.names, self.hits, self.length, self.seed = set(shot["effects"]), hits or [(0.0, spot)], shot["frames"] / FPS, shot["seed"]
         self.struck, self.random = bool(hits), random.Random(self.seed)
         white = glow("white", (.86, .92, 1, 1))
@@ -580,7 +581,7 @@ class Effects:
             self.rings = mesh_object("splashes", np.zeros((m * k * 2, 3)), [(b + i, b + (i + 1) % k, b + k + (i + 1) % k, b + k + i) for b in range(0, m * k * 2, k * 2) for i in range(k)],
                                      glow("splash", (.30, .38, .56, 1)), smooth=False, where=where)
         if "speed_lines" in self.names or STYLE.get("name") == "impact" and self.struck:
-            self.streaks = mesh_object("speed lines", np.zeros((60 * 3, 3)), [(i * 3, i * 3 + 1, i * 3 + 2) for i in range(60)], white, smooth=False, where=where)
+            self.streaks = mesh_object("speed lines", np.zeros((60 * 3, 3)), [(i * 3, i * 3 + 1, i * 3 + 2) for i in range(60)], glow("night lines", (.36, .41, .54, 1)) if dark else white, smooth=False, where=where)
         if STYLE.get("name") == "impact" and self.struck:
             self.burst = mesh_object("contact sparks", np.zeros((96, 3)),
                                      [(i, i+1, i+2) for i in range(0, 96, 3)],
@@ -591,6 +592,11 @@ class Effects:
         if "shock_ring" in self.names:
             k = 48
             self.ring = mesh_object("shock ring", np.zeros((k * 2, 3)), [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)], white, smooth=False, where=where)
+        if "dust" in self.names and not self.simple and not landings and not hits:  # nobody falls, so it is the dust that floats in the light
+            self.names.discard("dust")
+            r, n = self.random, 170
+            self.motes = np.array([(spot.x + r.uniform(-4.5, 4.5), spot.y + r.uniform(-4, 4), r.uniform(.1, 3.2), r.uniform(.002, .0055), r.uniform(0, 6.28)) for _ in range(n)])
+            self.specks = mesh_object("motes", np.zeros((n * 4, 3)), [(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 3) for i in range(n)], glow("mote", (1, .92, .74, 1), .95), smooth=False, where=where)
         if "dust" in self.names:
             r = self.random
             self.puffs = [(r.uniform(0, 2 * math.pi), r.uniform(.20, 1.0), r.uniform(.18, .42) * (.62 if ground else 1), r.uniform(0, .10)) for _ in range(16)]
@@ -613,14 +619,19 @@ class Effects:
         for thing in where.objects:
             thing.visible_shadow = thing.name.startswith("dust")
 
+    def _sheltered(self, points):
+        left, right, near, far = self.dry
+        return (points[:, 0] > left) & (points[:, 0] < right) & (points[:, 1] > near) & (points[:, 1] < far)
+
     def fall(self, t):
         """How far the rain has fallen. In `rain_slow` it slows almost to a stop."""
         if "rain_slow" not in self.names:
             return t
         return t - .86 * t * t / (2 * self.length)
 
-    def show(self, t, camera, glowing=None, blow=0.0):
-        """camera: its world matrix and field of view. glowing: (world middle, height) of the character with the aura."""
+    def show(self, t, camera, glowing=None, blow=0.0, faces=(), glass=.5):
+        """camera: its world matrix and field of view. glowing: (world middle, height) of the character with the aura. faces: where heads are, no speed line crosses them.
+        glass: how far from the camera speed lines are, which is where the picture is sharp."""
         view, fov, wide = camera
         right, up, back = (view.to_3x3().col[i].normalized() for i in range(3))
         eye = view.translation
@@ -646,7 +657,9 @@ class Effects:
             thin = .0022 + near[:, None] * half * .0009
             if "bounce" in STYLE:
                 thin *= (.22 + .29 * (d[:, 3:4] - .22) / .20)
-            thin[near < 1.1] = 0
+            thin[near < (1.1 if self.simple else 1.1 * max(1.0, (.625 / half) ** .8))] = 0  # through a long lens a drop close by would be a bar across the picture
+            if self.dry:
+                thin[self._sheltered(low)] = 0
             across = np.array(right) * thin
             high = low + way * (d[:, 3] * slow)[:, None]
             move_points(self.rain, np.stack([low - across, low + across, high], 1))
@@ -656,10 +669,12 @@ class Effects:
             cycle = np.floor(self.splashes[:, 2] + down * 2.6)
             place = np.stack([(self.splashes[:, 0] + cycle * 3.7 + 7) % 14 - 7, (self.splashes[:, 1] + cycle * 2.3 + 6.5) % 11 - 6.5, np.full(len(age), .006)], 1)
             outer, inner = .02 + .10 * age, np.maximum(0, .02 + .10 * age - .012 * (1 - age))
+            if self.dry:
+                outer, inner = (np.where(self._sheltered(place), 0, r) for r in (outer, inner))
             move_points(self.rings, np.concatenate([place[:, None] + unit * outer[:, None, None], place[:, None] + unit * inner[:, None, None]], 1))
         if hasattr(self, "streaks"):
             points = []
-            far = .5
+            far = glass
             if STYLE.get("name") == "impact":
                 centre = view.inverted() @ spot
                 cx, cy = centre.x / max(.01, -centre.z) / half, centre.y / max(.01, -centre.z) / half * wide
@@ -670,10 +685,18 @@ class Effects:
                     points.extend([(cx + math.cos(a + j) * d, cy + math.sin(a + j) * d * wide)
                                    for j, d in ((-w, 2), (w, 2), (0, r))])
             else:
+                heads = []
+                for face in faces:
+                    at = view.inverted() @ face
+                    if at.z < -.1:
+                        heads.append((at.x / -at.z / half, at.y / -at.z / half * wide, .19 / -at.z / half))
                 for _ in range(60):
                     y = flick.choice((-1, 1)) * (1 - flick.random() ** 1.8 * .62)
                     x, size, thick = flick.uniform(-1.4, .9), flick.uniform(.35, 1.1), flick.uniform(.002, .008)
-                    points += [(x, y - thick), (x, y + thick), (x + size * (1 if step % 2 else -1) * blow, y)]
+                    end = x + size * (1 if step % 2 else -1) * blow
+                    if any(abs(y - b) < r * wide and min(x, end) < a + r and max(x, end) > a - r for a, b, r in heads):
+                        thick, end = 0, x
+                    points += [(x, y - thick), (x, y + thick), (end, y)]
             move_points(self.streaks, on_glass(points, far) if blow else np.zeros((180, 3)))
         if hasattr(self, "burst"):
             # Narrow, foreshortened fragments spread from the hand or foot in world space.
@@ -718,6 +741,11 @@ class Effects:
             unit = np.stack([np.cos(turn) * .66, np.cos(turn) * -.25, np.sin(turn)], 1)
             outer = .15 + 1.75 * grow
             move_points(self.ring, np.concatenate([centre + unit * outer, centre + unit * max(0, outer - .08 * (1 - max(0, min(1, age))))]) if alive else np.zeros((96, 3)))
+        if hasattr(self, "specks"):
+            m, phase = self.motes, self.motes[:, 4]
+            at = m[:, :3] + np.stack([.12 * np.sin(t * .5 + phase) + .05 * t, .10 * np.cos(t * .4 + 2 * phase), .07 * np.sin(t * .7 + 3 * phase) - .02 * t], 1)
+            size = np.where(np.linalg.norm(at - np.array(eye), axis=1) > .8, m[:, 3], 0)[:, None]
+            move_points(self.specks, np.stack([at - np.array(right) * size, at - np.array(up) * size, at + np.array(right) * size, at + np.array(up) * size], 1))
         if hasattr(self, "dust"):
             fell, spot = next((one for one in reversed(self.landings) if one[0] <= t + 1e-6), self.landings[0])
             since, points = t - fell, []

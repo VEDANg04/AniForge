@@ -32,9 +32,9 @@ Then open **Settings** in the app, save your API key and check that Blender was 
 
 The bar at the bottom always says what comes next. Its burning yellow button does it, whatever screen is open. So you can press only that button from an idea to a finished preview, and use the four screens to change things.
 
-1. **Idea.** Describe the genre, mood, clothing, location and lighting. Let the director pick a base look or click a look to keep it. Use **Add role** or **Omit** to set the cast for the next script. **Move up** reorders recurring actors and keeps their existing shot positions. **Silent film** tells the story through action without speech requests. Use **Redesign location** to change the set while keeping the cast and script.
+1. **Idea.** Describe the genre, mood, clothing, location and lighting. Let the director pick a base look or click a look to keep it. Use **Add role** or **Omit** to set the cast for the next script. **Move up** reorders recurring actors and keeps their existing shot positions. **Silent film** tells the story through action without speech requests. The **Place** panel lists every building, plant and thing of the set with the reason why it is there. Take something away, change a number, or say what should be different, such as "make it autumn, more lanterns and no scooter", and choose **Change this place**. **Redesign location** makes a new place from your words. The cast and the script stay.
 2. **Characters.** Make a character from its description, then change it by hand. Or import a `.vrm` file whose licence allows it. Use **Voice direction** to describe delivery. **Listen** casts the role and records its first line.
-3. **Shots.** Change words, direction, camera, moves and effects. You can also ask for a change, such as "make this shot angrier". You see it before it is applied. For feedback on a current render, choose **Review still** and confirm the picture. You can copy a suggestion into the change field, then use **Propose** to see the edit.
+3. **Shots.** Change words, direction, camera, moves and effects. The camera is written in words, such as "through the eyes of Ananya, from below, very wide lens". Choose other words, and the app looks for the best place. You can also ask for a change, such as "make this shot angrier". You see it before it is applied. For feedback on a current render, choose **Review still** and confirm the picture. You can copy a suggestion into the change field, then use **Propose** to see the edit.
 4. **Export.** Render a fast preview, then the final 1080p video. You see the pictures while Blender draws them. Watch the film here and save it where you want.
 
 Shots and Export show the film as a strip: pictures, voices and moves, each as long as it lasts. Click a shot to choose it, or use the arrow keys. Drag the end of a shot to change its length. The **Length** field does the same.
@@ -68,9 +68,11 @@ The more you write, the closer the film comes to what you see. One sentence is e
 
 Your shots, your names, your looks and the words in quotation marks stay as you wrote them.
 
-**Write the script** turns this into about 110 actions that bodies really know: duck, kneel, hug, cry, help somebody up, spring up from the ground, throw, play an instrument, trip, collapse, and 17 blows with and without a weapon. The model directs with words. It never moves an arm itself. The app works out when a duck has to start, how far apart two people stand, who still lies on the ground in the next shot, and where the camera must be so that you see it all. It also builds the objects that somebody holds, such as a sword, a suitcase or a ball.
+**Write the script** turns this into about 110 actions that bodies really know: duck, kneel, hug, cry, help somebody up, spring up from the ground, throw, play an instrument, trip, collapse, and 17 blows with and without a weapon. The model directs with words. It never moves an arm itself. The app works out when a duck has to start, how far apart two people stand, who still lies on the ground in the next shot, where the camera must be so that you see it all, and when the film cuts to another side of the same blow. It also builds the objects that somebody holds, such as a sword, a suitcase or a ball.
 
-On **Shots** every action can be changed: which one, when, how, where to and with which hand. Planning a scene uses about 0.5 credits and takes about 20 seconds.
+Say what the light and the air are like, if you care: "petals in the wind", "the sun behind them", "like an old memory", "blue flames on his blade". Otherwise the model decides. The place gives everybody its light, and a few shots get their own: light from behind or from one side, warm, cold or faded colours, and a focus that goes from a face to what the hand holds. Up to four kinds of effects are invented for each film, such as sparks where blades meet or notes that rise from a guitar.
+
+On **Shots** every action can be changed: which one, when, how, where to and with which hand. **Light and focus** has three choices for each picture, and effects that were made for this film can be removed. What is in the air of a place is listed in the **Place** panel on **Idea**. Planning a scene uses about 0.5 credits and takes about 20 seconds.
 
 ## Character workshop
 
@@ -131,11 +133,13 @@ The six original looks are still available. Four more use layered lighting and a
 
 Lens depth of field follows the look by default. Choose **On** or **Off** to override it for one shot. The four new looks default to **On**. Only maker rigs receive new facial drawings, hair and clothing geometry. Imported actors retain their own meshes. The styles are starting points for original scenes. They do not replicate a reference film.
 
-All ten looks support per-film ink and rim colours, lighting, shadows, saturation, glow and pose timing. Manga keeps a monochrome screen. Describe landmarks and the foreground, middle distance and skyline. The director can combine scenery layers and draw new silhouettes using a sequence of widths. Generated designs and dimensions are saved in the project for later shots.
+All ten looks support per-film ink and rim colours, lighting, shadows, saturation, glow and pose timing. Manga keeps a monochrome screen.
+
+**The place is made for each film.** A Sarvam model describes it in words: the kind of space, the light, the sky, its houses, plants and things, each with a colour, a number and a reason. Plants grow and houses are raised from that description, so a blue flower that does not exist is no problem. About 150 things are ready, from a school desk to a rickshaw. What is missing, such as a bunch of bananas on a beam, is built from simple forms. The app finds a spot for everything, and for each shot it carries away what would stand between the camera and the actors. Describe what is close, what is behind the actors and what is far away, and everything that you name will be there.
 
 For example, try a solo harbour dance in bright colours with auburn curls, teal jacket, yellow trousers and a goodbye wave. Then try a moonlit manga mystery with a pale bob, long dark coat, faceted ice and a startled reaction. Use **Silent film** for both.
 
-The renderer uses one location per project. Cast size has no fixed application limit. Available memory, scene complexity and provider context windows constrain practical size. The regular humanoid maker builds from rigged foundations and bounded shapes. Hair, garments and gestures have a finite set of starting forms. It can miss details or produce intersecting geometry. Casting uses available speaker IDs with directed delivery.
+A film has one place. Cast size has no fixed application limit. Available memory, scene complexity and provider context windows constrain practical size. The regular humanoid maker builds from rigged foundations and bounded shapes. Hair, garments and gestures have a finite set of starting forms. It can miss details or produce intersecting geometry. Casting uses available speaker IDs with directed delivery.
 
 ## For developers
 

@@ -426,7 +426,7 @@ class Detailed(Features, Body):
         self.face_names = list(colours)
         self.shadow_shapes = []
         self.drawing = self.drawn = None
-        self.face_materials = [flat(f"{self.id} {name}", colour) for name, colour in colours.items()]
+        self.face_colours = [(f"{self.id} {name}", colour) for name, colour in colours.items()]
 
     def _finish_face(self):
         """The hair is known now, so its shadow can be drawn on the forehead too."""
@@ -446,8 +446,7 @@ class Detailed(Features, Body):
             points.append(self._lay(curves, layer))
             count += 2 * m
         self.eye_side = np.asarray(sides)
-        self.drawing = mesh_object(f"{self.id} drawing", np.concatenate(points), faces, self.face_materials, smooth=False, where=self.where)
-        self.drawing.data.polygons.foreach_set("material_index", slots)
+        self.drawing = look.drawing(f"{self.id} drawing", np.concatenate(points), faces, slots, self.face_colours, self.where)
         self.drawing.visible_shadow = False
         self.dress(self.drawing, {"head": 1.0}, outline=False)
 
@@ -584,7 +583,9 @@ class Detailed(Features, Body):
         hair = self.colour["hair_colour"]
         inner = tint(hair, .62) if self.design["markings"] == "none" else self.colour["piece_colour"]
         shine = tuple(min(1, c * 1.55 + .075) for c in hair[:3]) + (1,)
-        self.hair_paint = paint(f"{self.id} hair", hair, HAIR_SHADE, rim=.03, zones=[
+        if STYLE.get("placed"):  # the gloss of hair has the colour of the sky or of the lamps
+            shine = tuple(min(1, c * 1.45 + .105 * g) for c, g in zip(hair[:3], STYLE.get("glint", (1, 1, 1)))) + (1,)
+        self.hair_paint = paint(f"{self.id} hair", hair, HAIR_SHADE, rim=.03, hair=True, zones=[
             ("inner", inner, HAIR_SHADE, None), ("strand", tint(hair, .42), HAIR_SHADE, None), ("shine", shine, HAIR_SHADE, None)])
         points, faces, _ = self._skull(grow=.009)
         self.shell = BVHTree.FromPolygons(points.tolist(), faces.tolist())
@@ -641,7 +642,7 @@ class Detailed(Features, Body):
         points = points + facing(points, faces) * (.0062 * step(inside, .004, .045))[:, None]
         points, faces = cut(points, faces, inside)
         points, faces, _ = thicken(points, faces, .003)
-        self.put("scalp", points + (0, 0, CHIN), faces, self.hair_paint, {"head": 1.0}, self.colour["hair_colour"])
+        self.put("scalp", points + (0, 0, CHIN), faces, self.hair_paint, {"head": 1.0}, self.colour["hair_colour"], form=unit(points - self.middle))
 
     @staticmethod
     def taper(rows, wide, start=.55, tip=2.6):
@@ -890,7 +891,12 @@ class Detailed(Features, Body):
             self._fringe_shadow(shapes)
         points = np.concatenate([shape.reshape(-1, 3) for shape in shapes]) + (0, 0, CHIN)
         self.put(name, points, lock_faces(len(shapes), shapes[0].shape[0], self.ACROSS), self.hair_paint, {"head": 1.0}, self.colour["hair_colour"],
-                 **{key: np.concatenate([one[key] for one in marks]) for key in marks[0]})
+                 form=self._form(shapes, [(spec[0], spec[3]) for spec in specs]), **{key: np.concatenate([one[key] for one in marks]) for key in marks[0]})
+
+    @staticmethod
+    def _form(shapes, specs):
+        """The way out of the whole head of hair at every point of its locks, with a little of the roundness of each lock."""
+        return np.concatenate([unit(unit(np.broadcast_to(out, path.shape))[:, None] + .45 * unit(shape - path[:, None])).reshape(-1, 3) for shape, (path, out) in zip(shapes, specs)])
 
     def _fringe_shadow(self, shapes):
         """The fringe leaves its own outline on the forehead, a little lower."""
@@ -906,7 +912,7 @@ class Detailed(Features, Body):
         shapes = [lock(spec["path"], spec["half"], spec["thick"], spec["out"], self.ACROSS) for spec in specs]
         marks = [self._marks(shape, spec["wide"], spec.get("tail"), spec.get("inner")) for shape, spec in zip(shapes, specs)]
         thing = self.put(name, np.concatenate([shape.reshape(-1, 3) for shape in shapes]) + (0, 0, CHIN), lock_faces(len(specs), 26, self.ACROSS), self.hair_paint, None,
-                         self.colour["hair_colour"], **{key: np.concatenate([one[key] for one in marks]) for key in marks[0]})
+                         self.colour["hair_colour"], form=self._form(shapes, [(spec["path"], spec["out"]) for spec in specs]), **{key: np.concatenate([one[key] for one in marks]) for key in marks[0]})
         origin = np.array(self.rest[bone]) - (0, 0, CHIN)
         paths = np.stack([spec["path"] for spec in specs]) - origin
         few = paths[:, np.linspace(0, 25, 8).round().astype(int)]

@@ -64,7 +64,9 @@ def clips(store):
         said = [f"{people.get(line['who'], line['who'])}, {CATALOGUE['directions'].get(line['direction'], {}).get('label', '?').lower()}: {line['text']}",
                 *([] if take else ["No voice yet"])] if line else []
         words = "\n".join([f"Shot {number}, {round(shot['seconds'], 2):g} seconds", *(said or acted or ["Nobody moves"])])
-        made.append(Clip(shot["id"], shot["seconds"], store.picture(shot["id"])[0], CATALOGUE["cameras"].get(shot["camera"], {}).get("label", ""),
+        view = shot.get("view")  # in a short clip there is room for one word
+        camera = (view["show"] if view["show"] in ("hand", "foot", "object", "eyes") else view["size"]).capitalize() if view else CATALOGUE["cameras"].get(shot["camera"], {}).get("label", "")
+        made.append(Clip(shot["id"], shot["seconds"], store.picture(shot["id"])[0], camera,
                          colour_of(project, line["who"]) if line else SOFT, voice, bool(line and not take), moves, words))
     return made
 

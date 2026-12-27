@@ -18,7 +18,7 @@ from anatomy import Frame, unit
 from features import HORN_SHADE, SHADES, Features
 from machine import Plates
 from paint import DARK_SHADE, HAIR_SHADE, _paint, warm
-from look import flat, glow, linear, mesh_object, move_points, tint
+from look import flat, linear, mesh_object, move_points, tint
 from people import FACES, FORWARD, LEFT, UP, Body, framed, reach, toward, turned
 from sculpt import Strands, Table, ball, bend, column, cut, facing, lock, lock_faces, melt, oval, rod, skin, split, step, thicken
 
@@ -611,7 +611,6 @@ class Creature(Features, Plates, Body):
         colours = {"white": (.94, .95, .97, 1), "white shade": (.55, .55, .68, 1), "rim": tint(eye, .14), "iris": tint(eye, .66), "iris low": eye, "iris pale": tuple(min(1, c * 1.4 + .20) for c in eye[:3]) + (1,), "pupil": (.012, .010, .016, 1),
                    "light": (1, 1, 1, 1), "ink": dark, "brow": tuple(c * .42 for c in self.tones["main"][:3]) + (1,)}
         self.eye_names = list(colours)
-        paints = [glow(f"{self.id} eye {n}", c, 1.6) if kind == "glowing" and n.startswith("iris") else flat(f"{self.id} eye {n}", c) for n, c in colours.items()]
         spot = self._eye_spot()
         self.eye_kind, self.eye_scale = kind, size / 14
         spots = [(spot, turn, 1), (spot * (-1, 1, 1), -turn, -1)]
@@ -639,8 +638,8 @@ class Creature(Features, Plates, Body):
             slots += [self.eye_names.index(name)] * (half - 1) * (self.EYE_ROWS - 1)
             points.append(sheet)
             count += len(sheet)
-        self.eye_drawing = mesh_object(f"{self.id} eyes", np.concatenate(points), faces, paints, smooth=False, where=self.where)
-        self.eye_drawing.data.polygons.foreach_set("material_index", slots)
+        self.eye_drawing = look.drawing(f"{self.id} eyes", np.concatenate(points), faces, slots, [(f"{self.id} eye {n}", c) for n, c in colours.items()], self.where,
+                                        [f"{self.id} eye {n}" for n in colours if kind == "glowing" and n.startswith("iris")])
         self.eye_drawing.visible_shadow = False
         Body.dress(self, self.eye_drawing, {"head": 1.0}, outline=False)
 

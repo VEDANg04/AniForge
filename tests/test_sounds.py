@@ -57,6 +57,20 @@ def test_a_hit_is_heard_on_its_frame_and_a_dodge_only_swings():
     assert loud(track, at, at + .05) > 4 * loud(track, at - .03, at) and loud(track, at, at + .05) > 4 * loud(air, at, at + .05) and air.any()
 
 
+def test_a_blow_that_is_shown_twice_is_heard_once():
+    """First the kick from head to foot, then the foot once more: the second picture starts before the blow."""
+    kick = ("a", "kick_high", .4, "b")
+    whole = {**shot(kick, frames=24), "seed": 5, "take": {"frames": 60, "first": 0}}
+    again = {**shot(kick, first=24, frames=42), "seed": 5, "take": {"frames": 60, "first": 18}}
+    (blow,), _ = fight(whole, REACTIONS)
+    (once_more,), _ = fight(again, REACTIONS)
+    assert 0 < blow["time"] < 1 and 0 < once_more["time"] < .2  # both pictures show it
+    alone, both = (sounds.fight_track(film(*shots), REACTIONS, 4 * RATE) for shots in ((whole,), (whole, again)))
+    assert np.array_equal(alone[:RATE], both[:RATE]) and np.abs(both[round(1.05 * RATE):round(1.3 * RATE)]).max() <= np.abs(alone[round(1.05 * RATE):round(1.3 * RATE)]).max() + 1e-6
+    later = {**again, "take": {"frames": 80, "first": 24}, "actions": [*again["actions"], *shot(("b", "punch_heavy", 1.5, "a"))["actions"]]}
+    assert np.abs(sounds.fight_track(film(whole, later), REACTIONS, 4 * RATE)[round(1.8 * RATE):]).max() > .1  # and a new blow is heard
+
+
 def test_harder_blows_are_louder_and_a_block_is_softer():
     def top(move, *more):
         return np.abs(sounds.fight_track(film(shot(("a", move, .4, "b"), *more)), REACTIONS, 3 * RATE)).max()

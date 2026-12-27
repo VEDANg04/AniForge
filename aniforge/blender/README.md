@@ -8,7 +8,8 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `shoot.py` | One shot: who stands where, when a hit lands, every frame |
 | `moves.py` | The 28 moves for people, ten temperaments, and the body of each voice direction. Plain Python |
 | `acting.py` | The movement for each of the 110 actions that a director can ask for, made by hand and checked by eye. Plain Python |
-| `framing.py` | Where the camera of a directed shot stands, so that nobody is cut off and the action stays in the picture |
+| `camera.py` | The camera that is described in words: tries many places, measures what each one shows, keeps the best and moves it |
+| `framing.py` | The 12 simple cameras of a directed shot, so that nobody is cut off, and the geometry that `camera.py` uses |
 | `holding.py` | Objects made for one film: in the fist, on the palms, in front of the belly, on the ground, in flight. Hands on the floor, on an object or on another person |
 | `footing.py` | Feet that do not slide, head and arms that follow late. Plain Python |
 | `beasts.py` | The same 28 moves for bodies on four legs, birds and bodies without legs. Plain Python |
@@ -21,9 +22,19 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `paint.py` | Two clean tones, crisp zones, coat patterns, coloured outlines |
 | `sculpt.py` | The shape tools and the swinging strands. Plain numpy, no Blender |
 | `imported.py` | Characters from `.vrm` files, versions 0 and 1 |
-| `stage.py` | Procedural sets, courtyard, 12 cameras, effects |
+| `scenery.py` | A place that is described in words: builds it once, and for every shot carries away what stands in front of the actors |
+| `surroundings.py` | Sky, ground, walls, edges, rails, water, the land at the horizon, and fields of grass and flowers where the camera looks |
+| `plants.py` | Plants grow from a description: form, height, leaf, flower, colours |
+| `buildings.py` | Houses are raised from a description: storeys, walls, 12 roofs, 12 windows, 18 extras |
+| `props.py`, `props_inside.py`, `props_outside.py` | About 150 things by their word, each in the two colours of this film |
+| `kit.py` | The forms from which places are built: boxes with worn edges, turned bodies, cloth, pierced walls. One mesh for each thing |
+| `set_paint.py` | Paint for places: light, shadow, lamps, air, ground, water, sky and clouds |
+| `lighting.py` | The light on the actors: that of their place, its lamps, a bright edge on the side of the strongest light, and what a shot wants otherwise |
+| `flying.py` | Everything small that flies: snow, petals, sparks, flames, lightning, notes, smoke, tears, breath in the cold, and the path of a blade |
+| `stage.py` | The simple sets of older films, courtyard, 12 cameras, effects |
 | `look.py` | Cel shading, outlines, impact frames, compositing and ten anime styles |
 | `sounds.py` | Rain, swings, hits and falls, calculated without sound files, and the mix with the voices. Plain Python |
+| `foley.py` | Steps, clothes, objects and accents on the clock of the picture. Pictures that show an action once more make no second sound, except for cues that somebody chose. Plain Python |
 | `film.py` | Frames, sound and captions to `film.mp4` |
 | `probe_windows.py` | Regression checks for two real VRMs, voice length and literal output paths |
 
@@ -39,13 +50,27 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 - **Bodies go on over the cut.** Whoever fell lies there in the next shot, crossed arms stay crossed, and a hug lasts until somebody lets go.
 - **A lying, kneeling or rolling body really touches the ground** (`_rest` in `shoot.py`). A weapon is turned onto its target by the wrist, and the distance follows from its length.
 - **The camera follows from the bodies** (`framing.py`). All poses are known before the camera is placed. A close camera shows the face, and goes back as far as needed when somebody falls, jumps or touches the other one.
+- **A camera in words is a search** (`camera.py`). A shot says what is seen, how large, from where, how high, through which lens and how the camera moves. For up to 28 places that fit, five or six moments of the shot are judged: does a body or a wall stand in between, is the face turned away, do arms and legs stand out, is a part of somebody else cut off at the edge, how much of the place is behind them. Whoever is alone in the picture stands a little aside, with room in front of the eyes. It costs no request. A place that looks at somebody from the feet upwards, sits inside a body or behind a wall is never taken. Then all other sides are tried, and only if these are bad too, a simple camera is used and the app says why.
+- **What comes at the audience may leave the picture.** If a blow, a jump or a throw happens in the picture, a camera with `side: partner`, or one that stands still with a very wide lens or for a hand or a foot, waits where it lands (`daring`), and only that moment has to be seen in full. The one who lends the camera the eyes is not drawn, but still has a shadow.
 - **Nobody is filmed from the feet upwards.** Whoever lies or lifts a leg is seen from the side. With a dress the camera also comes up. Older shots without `begins` keep their rule in `_decent` in `shoot.py`.
+- **A place is built from words** (`scenery.py`). The project says what belongs to it, for example six school desks at both sides and three windows in the left wall. [layout.py](../shared/layout.py) finds a spot for everything, always the same one, and keeps the ground free on which the actors move. No model writes a coordinate.
+- **Stage hands clear the view.** The place is the same in all shots. For each shot `Place.dress` follows the lines from the camera to heads, hands and feet, and hides what is in between, what somebody would run into, and walls behind which the camera stands. Then the room goes on for a few metres, so nobody sees its end. A wide picture gets something low near the camera, taken from this place.
+- **Grass grows where one looks** (`sow` in `surroundings.py`). For each shot up to 4,000 tufts are copied into one mesh. The same blade always stands on the same spot. It stays low where somebody goes, and never covers a face. The wind is calculated by the graphics card.
+- **Everything keeps its spot.** Chance depends on the first name of the place and on the name of a thing, not on its number in the list. So a place without its bin is the same place without the bin.
+- **Dust needs somebody who falls or lands.** Without that, the effect `dust` is the fine dust that floats in the light.
+- **Lamps can be told apart from the sun.** Their light has no blue, so a paint knows how much of each falls on it. At night the place is dark and blue, and warm around its lamps.
+- **The actors stand in the light of their place** (`lighting.py`). Every paint of an actor ends in the same small group of nodes. Its numbers are set for each shot, and those of the lamps for each picture, so no shader is built again: the colour of sun and shadow, a second tone where a form turns right away from the light, a warm edge where light on skin ends, two lamps, and a bright line on the side of the strongest light. On hair this line follows the whole head and not each lock, whose own edge is thinner than a pixel. Blender reads every node of every paint once more for each picture, so the group is kept small, and a drawn face is one paint with stored colours.
+- **Black shapes stand in front of the moon** (`_moon` in `shoot.py`). For a silhouette outside the sun or the moon leaves its place for this one shot, becomes as large as the picture needs it, and the stage hands carry away what covers it and lower the mountains.
+- **What is sharp** (`_sharp` in `shoot.py`). The blur is a share of the width of the picture and depends on its size: much behind a face, little in a wide shot. Everybody who is seen stays sharp. If a hand or a blade comes near the lens, the whole shot has less blur, or it would be a grey spot. The focus only goes to something that is in the picture.
+- **What flies has no memory** (`flying.py`). Each copy gets its place from the time and a chance number. The air of a place is a box around what the camera sees, and what leaves it on one side comes in on the other, so a few hundred flakes fill any place. A burst comes where a blow lands. Dust and splinters rather rise where somebody comes down, along the whole body.
+- **Some things happen by themselves**: breath in the cold, and snow, sand, leaves or water under fast feet.
+- **A foot that meets a ball is as strong a moment as a blow** (`_kicks`): the camera shakes, and an impact frame or a ring belongs to it.
 - **One action can run through several shots** (`take`). Every shot computes the whole action and draws its own part, so nobody jumps at the cut.
 - **A blow that meets nothing swings on**, and pulls the body with it.
 - **A pose says where hands and feet are**, not how joints bend. So one move fits every size, and also an imported character.
 - **Every blow touches.** The attacker steps forward by the measured gap. A small fighter who cannot reach leaps. A block stops the blow at the hands, and a dodge makes it miss.
 - **Both bodies stand still for 2 or 4 frames at a hit.** Then the other one reacts with the `reaction` from the catalogue.
-- **Picture and sound share one rule for hits**, `fight` in `moves.py`. A hit sounds on the frame on which it lands, a block sounds softer, and a dodge leaves only the swing.
+- **Picture and sound share one rule for hits**, `fight` in `moves.py`. A hit sounds on the frame on which it lands, a block sounds softer, and a dodge leaves only the swing. A picture that shows the same blow once more makes no second sound.
 - **Rain is heard only in shots with a rain effect.** It gets half as loud while somebody speaks.
 - **A shot look overrides the project style.** The `STYLES` entries in `look.py` control outlines, shadows and compositing. The four entries with bounce light also change maker geometry and atmospheric detail. The renderer rebuilds the scene when the look changes. `cel` changes nothing, so it stays the look of the main film.
 - **Randomness comes only from the seed of the shot.** The same job gives the same picture files on the same computer.

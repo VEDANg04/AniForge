@@ -11,7 +11,7 @@ import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
 from constructed import geometry
-from look import add_outline, glow, linear, mesh_object
+from look import STYLE, add_outline, glow, linear, mesh_object
 from moves import ease, tipped
 from paint import paint
 from people import FORWARD, LEFT, UP, elbow_way, join, toward, turned
@@ -417,6 +417,8 @@ class Holder:
                 much, spot, along, palm = meet(goals)
                 root = person.root(person.pose)
                 elbow = lambda way: root @ elbow_way(root.inverted() @ way, 1 if side == "left" else -1)
+                if side == "right" and has and self.thing.hold == "body" and STYLE.get("placed"):  # the arm lies over the edge of a guitar and does not go through it
+                    elbow = lambda way: root @ toward(-.85, .62, .42)
                 steer(person, side, spot - (along * GRIP[0] + palm * GRIP[1]) * person.scale, along, palm, much, elbow)
 
     def middle(self, side):

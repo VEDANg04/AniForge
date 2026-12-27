@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 import sounds
-from foley import cues
+from foley import cues, shown_before
 from moves import LIBRARY, MOVES, entry_of, fight
 from sfx import CUES, check_sfx
 from soundbank import RATE, effect
@@ -111,3 +111,18 @@ def test_english_beat_spotting_avoids_dialogue_and_negation():
     events = sound_events('Uma opens the door. "A gunshot!" A window shatters, without thunder.',48)
     assert [e["sound"] for e in events] == ["door","shatter"]
     assert 0 < events[0]["frame"] < events[1]["frame"] < 48
+
+
+@pytest.mark.parametrize("late", [0, 18])
+def test_a_step_or_a_blow_that_is_shown_twice_is_heard_once(late):
+    """Pictures of one action share their seed. A full replay starts at frame 0 as well."""
+    act = shot(("a", "run", 0, None), ("a", "kick_high", 1.0, "b"), effects=["shock_ring"])
+    whole = {**act, "frames": 48, "seed": 5, "take": {"frames": 48, "first": 0}, "footsteps": [[4, "a", "run", 1], [20, "a", "run", 2]]}
+    again = {**whole, "first_frame": 48, "frames": 48 - late, "take": {"frames": 48, "first": late}, "footsteps": [[20 - late, "a", "run", 2]]}
+    assert cues(again, REACTIONS) and shown_before([whole, again]) == [0, 48 - late]
+    job, once = ({**film(*shots), "setting": None} for shots in ((whole, again), (whole,)))
+    for track in (sounds.stereo, sounds.fight_track):
+        assert np.allclose(track(job, REACTIONS, 4 * RATE), track(once, REACTIONS, 4 * RATE))
+    again["sfx"] = {"cues": [{"frame": 40 - late, "sound": "chime"}]}
+    assert not np.allclose(sounds.stereo(job, REACTIONS, 4 * RATE), sounds.stereo(once, REACTIONS, 4 * RATE))  # what somebody chose for the picture is heard
+    assert shown_before([whole, {**again, "seed": 6}]) == [0, 0]

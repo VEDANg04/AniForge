@@ -11,6 +11,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
+import look
 import moves
 from moves import tipped
 from look import STYLE, CLOTH_SHADE, INK, SKIN_SHADE, add_outline, face_fields, face_paint, flat, linear, mesh_object, move_points, tint, toon
@@ -546,7 +547,7 @@ class Person(Body):
             zones.append(("trousers", linear(self.parts["trouser_colour"]), CLOTH_SHADE, None))
         if "gloves" in self.parts["pieces"]:
             zones.append(("glove", colour["piece_colour"], CLOTH_SHADE, None))
-        self.skin = toon(f"{self.id} skin", colour["skin_colour"], SKIN_SHADE, .25, zones)
+        self.skin = toon(f"{self.id} skin", colour["skin_colour"], SKIN_SHADE, .25, zones, skin=True)
         self.cloth = toon(f"{self.id} cloth", cloth, zones=[("trim", trim, CLOTH_SHADE, None)])
         self.piece = toon(f"{self.id} pieces", colour["piece_colour"])
         hair = colour["hair_colour"]
@@ -912,9 +913,7 @@ class Person(Body):
             count += m
         self.eye_side = np.asarray(self.eye_side)
         self.face_scale, self.face_origin_z = k, self.head_centre[2]
-        self.face = mesh_object(f"{self.id} drawing", np.concatenate(points) + self.head_centre, all_faces, [flat(f"{self.id} {name}", colour) for name, colour in colours], smooth=False, where=self.where)
-        self.drawing = self.face
-        self.face.data.polygons.foreach_set("material_index", slots)
+        self.face = self.drawing = look.drawing(f"{self.id} drawing", np.concatenate(points) + self.head_centre, all_faces, slots, [(f"{self.id} {name}", colour) for name, colour in colours], self.where)
         self.face.visible_shadow = False
         self.dress(self.face, {"head": 1.0}, outline=False)
 

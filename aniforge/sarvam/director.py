@@ -9,11 +9,14 @@ import math
 import re
 import random
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 
 from ..shared import cues, formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
+from ..shared.job import together
+from ..shared.layout import free_ground
 from .client import SarvamError, Unfinished
-from .staging import speaking_seconds
+from .staging import plain_light, speaking_seconds
 
 
 class PlanError(ValueError):
@@ -240,11 +243,41 @@ def frame_gesture(shot):
         shot["camera"] = "pull_back_slow"
 
 
-def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, direct=None):
+SAYS = re.compile(r"\b(?:says?|said|shouts?|whispers?|asks?|answers?|replies|calls?|yells?|screams?|murmurs?|mutters?|tells?|adds?|speaks?)\b", re.I)
+HE_OR_SHE = {"he": r"\b(man|boy|king|prince|father|brother|son|uncle|grandfather|husband|monk)\b", "she": r"\b(woman|girl|lady|queen|princess|mother|sister|daughter|aunt|grandmother|wife|nun)\b"}
+
+
+def who_says(idea, words, characters):
+    """The character who says these words in a scene, if the sentence before them leaves no doubt: `He says: "Do not cry."` Otherwise None."""
+    at = next((found.start() for found in re.finditer(r"[\"“]([^\"“”]{2,160})[\"”]", idea) if found[1].strip().lower() == words.strip().lower()), None)
+    before = re.split(r"[.!?\n\"“”]", idea[:at])[-1] if at else ""
+    if not SAYS.search(before):
+        return None
+
+    def is_one(character, word):
+        first = min(((found.start(), one) for one, kind in HE_OR_SHE.items() if (found := re.search(kind, character.get("description", ""), re.I))), default=(0, None))[1]
+        return first == word
+    named = {c["id"] for c in characters if re.search(rf"\b{re.escape(c['name'])}\b", before, re.I)}
+    for word in {word.lower() for word in re.findall(r"\b(?:he|she)\b", before, re.I)}:
+        fits = {c["id"] for c in characters if is_one(c, word)}
+        named |= fits if len(fits) == 1 else {None}  # two women: nobody knows who "she" is
+    return next(iter(named)) if len(named) == 1 else None
+
+
+def own_words(quoted, lines):
+    """The lines of the answer with the words that the user has written, in the user's order. A model once wrote "[growl]" in their place."""
+    plain = lambda text: re.sub(r"\W+", " ", text.lower()).strip()
+    if not lines or any(re.search("[\u0900-\u0dff]", words) for words in quoted):  # words in an Indian script are translated first
+        return lines
+    return [{**next((line for line in lines if plain(line["meaning"]) == plain(words)), lines[min(n, len(lines) - 1)]), "meaning": words.strip()} for n, words in enumerate(quoted)]
+
+
+def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, direct=None, scout=None):
     """Story in English, then the words in one language at a time, then the shots.
 
     Asked for everything at once, 105B mixed up Hindi and Marathi and reused lines.
     direct: choreographer.direct, which turns the scene into shots action by action and builds its objects. Without it the 28 simple moves are used.
+    scout: set_designer.design, which describes the place in words. Without it, or if it fails, the place is made of layers of simple shapes.
     """
     studio = getattr(sarvam, "studio", False)
     roles = roles or {}
@@ -277,8 +310,9 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
                 continue
             characters.append({"id": _name_id(person["name"], [*(episode or {}).get("series_cast", []), *(c["id"] for c in [*roles.values(), *characters])]), "name": person["name"].strip(),
                                "language": language, "description": described(person), "voice_brief": person.get("voice_brief", "")})
-        for number, line in enumerate(answer["lines"], 1):
-            lines.append({"id": f"line_{number:02}", "who": characters[int(line["who"]) - 1]["id"], "direction": line["direction"],
+        for number, line in enumerate(own_words(quoted, answer["lines"]) if quoted else answer["lines"], 1):
+            speaker = quoted and who_says(idea, line["meaning"], characters)  # a model once gave the words of the brother to the sister
+            lines.append({"id": f"line_{number:02}", "who": speaker or characters[int(line["who"]) - 1]["id"], "direction": line["direction"],
                           "sound": line["sound"], "text": line["meaning"], "meaning": line["meaning"]})
         if silent and lines:
             return None, ["Return an empty lines array for a silent film."]
@@ -306,10 +340,27 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
     story = _ask(sarvam, "story", formats.story_schema(len(languages), fewest, most, studio), [
         {"role": "system", "content": rules},
         {"role": "user", "content": f"Write {len(languages)} character(s) and {line_count}.\nThe idea:\n{idea}"}], build_story, story_tokens)
-    characters, lines = story["characters"], story["lines"]
+    characters, lines, waiting, asked = story["characters"], story["lines"], None, None
     if studio:
         looks = " ".join(f"{c['name']}: {c.get('description', '')}" for c in characters)
-        story["setting"] = soften(redesign_location(sarvam, f"{idea}\nArt direction: {story['style']}. Story: {story['story']}\nThe actors, who are not part of the set but must stand out against it: {looks}"), story["style"])
+        asked = f"{idea}\nArt direction: {story['style']}. Story: {story['story']}\nThe actors, who are not part of the set but must stand out against it: {looks}"
+        if scout:  # a request of its own, while the others are still working
+            pool = ThreadPoolExecutor(1)
+            waiting = pool.submit(scout, sarvam, asked, f"{idea}\n{story['story']}")
+            pool.shutdown(wait=False)
+        else:
+            story["setting"] = soften(redesign_location(sarvam, asked), story["style"])
+
+    def settle_place():
+        """The place, once it is needed. If it cannot be described in detail, it is made of simple shapes."""
+        if not waiting:
+            return
+        try:
+            story["setting"], story["notes"] = waiting.result()
+        except (PlanError, SarvamError) as error:
+            story["notes"] = [f"The place could not be described in detail, so it is simple. {'' if isinstance(error, PlanError) else error}".strip()]
+            story["setting"] = soften(redesign_location(sarvam, asked), story["style"])
+        script["setting"] = story["setting"]
 
     for person in characters:
         own = [line for line in lines if line["who"] == person["id"]]
@@ -344,10 +395,17 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         try:
             made = direct(sarvam, idea, story["story"], characters, lines, max_seconds)
         except (PlanError, SarvamError) as error:
-            script["notes"] = [f"The scene could not be directed action by action, so the film uses the simple moves. {'' if isinstance(error, PlanError) else error}".strip()]
+            settle_place()
+            script["notes"] = [*story.get("notes", []), f"The scene could not be directed action by action, so the film uses the simple moves. {'' if isinstance(error, PlanError) else error}".strip()]
         else:
-            return {**script, **{part: made[part] for part in ("shots", "things", "notes")}}
+            settle_place()
+            if "place" in script.get("setting", {}):  # nothing stands where somebody goes in this film
+                script["setting"]["place"]["free"] = free_ground([full_shot(shot) for shot in made["shots"]])
+                made["shots"] = plain_light(made["shots"], script["setting"])
+            return {**script, **{part: made[part] for part in ("shots", "things")}, "notes": [*story.get("notes", []), *made["notes"]]}
 
+    if "setting" not in script:
+        settle_place()
     aura = fighting or re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy.?glow)\b", idea, re.I)
 
     def build_shots(answer):
@@ -536,7 +594,7 @@ def redesign_location(sarvam, description):
 
 def soften(setting, style):
     """The vivid style makes every colour stronger. Large surfaces that are strong already would only glare, so they start calmer."""
-    if style != "vivid":
+    if style != "vivid" or "place" in setting:  # the renderer calms a place that is described in words
         return setting
 
     def calm(colour):
@@ -565,6 +623,9 @@ def stand_out(setting, colours):
             bright = near[2] + (.18 if bright >= near[2] and near[2] < .8 else -.18)
         return "#" + "".join(f"{round(255 * c):02x}" for c in colorsys.hsv_to_rgb(hue, strong * .35, max(.08, bright)))
 
+    if "place" in setting:
+        place = setting["place"]
+        return {**setting, "ground": ash(setting["ground"]), "place": {**place, **{part: ash(place[part]) for part in ("second", "wall_colour", "wall_low", "edge_colour")}, "buildings": [{**row, "colour": ash(row["colour"])} for row in place["buildings"]]}}
     return {**setting, **{part: ash(setting[part]) for part in ("sky", "horizon", "ground")},
             "layers": [layer if layer["kind"] in ("lantern", "stars", "water") else {**layer, "colour": ash(layer["colour"])} for layer in setting["layers"]]}
 
@@ -599,9 +660,12 @@ def change_line(project, line_id, **changes):
 
 
 def apply_edit(project, edit):
-    """The project after an approved edit."""
-    changed = {**project, "shots": _with(project["shots"], edit["shot"])}
-    return change_line(changed, edit["shot"]["line"], **edit["new_line"]) if edit["new_line"] else changed
+    """The project after an approved edit. `shots` take the place of all pictures of one action."""
+    shots, new = project["shots"], edit.get("shots") or [edit["shot"]]
+    same = together(shots, new[0]["id"]) if "shots" in edit else [new[0]["id"]]
+    at = [one["id"] for one in shots].index(same[0])
+    changed = {**project, "shots": [*shots[:at], *new, *shots[at + len(same):]]}
+    return change_line(changed, next(one["line"] for one in new if one["line"]), **edit["new_line"]) if edit["new_line"] else changed
 
 
 def review_still(sarvam, picture):
@@ -622,14 +686,16 @@ def review_still(sarvam, picture):
     return {k: v.strip() for k, v in answer.items()}
 
 
-def _redirect(sarvam, project, shot, line, wish):
-    """The same for a shot that was directed action by action. The words of the line change only if the user talks about them."""
+def _redirect(sarvam, project, shot, wish):
+    """The same for a shot that was directed action by action, with all pictures of its action. The words of the line change only if the user talks about them."""
     from . import choreographer
-    new_line = None
+    spoken = [one.get("line") for one in project["shots"] if one["id"] in together(project["shots"], shot["id"])]
+    line, new_line = next((l for l in project["lines"] if l["id"] in spoken), None), None
     if line and re.search(r"\b(line|says?|words?|voice|speaks?|angr\w+|quiet\w*|loud\w*|whisper\w*|shout\w*|sad\w*|happ\w+)\b", wish, re.I):
         new_line = _new_line(sarvam, project, shot, line, wish)
-    summary, new = choreographer.redirect(sarvam, project, shot, wish)
-    edit = {"summary": summary, "shot": full_shot(new), "new_line": new_line}
+    summary, shots = choreographer.redirect(sarvam, project, shot, wish)
+    shots = [full_shot(one) for one in shots]
+    edit = {"summary": summary, "shot": next((one for one in shots if one["id"] == shot["id"]), shots[0]), "shots": shots, "new_line": new_line}
     after = apply_edit(project, edit)
     # Whoever ends up somewhere else in this shot also starts there in the next one.
     problems = formats.check_shots(after["shots"], [l["id"] for l in after["lines"]], [c["id"] for c in project["characters"]], None, project.get("things", ()))
@@ -659,7 +725,7 @@ def propose_edit(sarvam, project, shot_id, wish):
     line = next((l for l in project["lines"] if l["id"] == shot["line"]), None)
     people = [c["id"] for c in project["characters"]]
     if any("how" in action for action in shot["actions"]) or "begins" in shot:
-        return _redirect(sarvam, project, shot, line, wish)
+        return _redirect(sarvam, project, shot, wish)
 
     def build(answer):
         new = {k: answer["line"][k] for k in spoken} if line else None

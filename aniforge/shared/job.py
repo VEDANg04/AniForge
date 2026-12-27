@@ -69,6 +69,16 @@ def takes(shots):
     return played
 
 
+def together(shots, shot_id):
+    """IDs of all shots that show the same action as this one, because each of them goes on with the one before."""
+    runs = []
+    for shot in shots:
+        if shot.get("goes_on") is None or not runs:
+            runs.append([])
+        runs[-1].append(shot["id"])
+    return next(run for run in runs if shot_id in run)
+
+
 def digest(data):
     if not isinstance(data, bytes):
         data = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()

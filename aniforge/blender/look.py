@@ -35,8 +35,28 @@ STYLES.update({
 STYLE = dict(CEL)
 
 
-def use_style(name, scene, art=None, approach=None):
-    """Call it once the size of the picture is set, and before anything is drawn, because the materials read STYLE."""
+# What a word for the colours of a shot does to the finished picture: saturation, gain and lift for red, green and blue, more glow, and how dark its edges get.
+TONES = {
+    "none": (1, (1, 1, 1), (0, 0, 0), 0, 0), "warm": (1.04, (1.07, 1.0, .90), (.012, .004, -.010), .04, .10), "cold": (.90, (.88, .97, 1.09), (-.004, .0, .020), 0, .15),
+    "pale": (.52, (.94, .94, .95), (.075, .075, .080), .10, 0), "rich": (1.20, (1.12, 1.10, 1.10), (-.050, -.050, -.045), .05, .20), "dark": (.80, (.80, .80, .84), (-.030, -.030, -.020), 0, .75),
+    "dream": (1.05, (1.0, .98, 1.02), (.040, .032, .050), .55, -.05), "old": (.22, (1.05, .95, .78), (.040, .026, .0), .06, .45), "black_white": (0, (1.30, 1.30, 1.30), (-.13, -.13, -.13), 0, .40),
+}
+
+
+def set_tone(scene, name, night=False):
+    """The colours of one shot. Only works for a project whose pictures are finished with `toned`. night: a dark place needs hardly less light."""
+    tree = scene.compositing_node_group
+    if tree is None or "tone strong" not in tree.nodes:
+        return
+    strong, gain, lift, more, edges = TONES[name] if name != "dark" or not night else (.88, (.92, .92, .97), (-.010, -.010, .0), 0, .40)
+    tree.nodes["tone strong"].inputs["Saturation"].default_value = strong
+    tree.nodes["tone gain"].inputs[1].default_value, tree.nodes["tone gain"].inputs[2].default_value = gain, lift
+    tree.nodes["tone glow"].inputs["Strength"].default_value = STYLE["bloom"] + more
+    tree.nodes["tone edges"].inputs[1].default_value = edges
+
+
+def use_style(name, scene, art=None, approach=None, toned=False):
+    """Call it once the size of the picture is set, and before anything is drawn, because the materials read STYLE. toned: every shot can have its own colours."""
     if name not in STYLES:
         raise ValueError(f"The style {name!r} is not known. This job was made by another version of AniForge.")
     STYLE.clear()
@@ -61,7 +81,8 @@ def use_style(name, scene, art=None, approach=None):
                      colour=min(STYLE["colour"] * art["saturation"], max(1.4, STYLE["colour"])), bloom=0 if STYLE["dots"] else art["bloom"])
     else:
         STYLE.pop("rim", None)
-    if any(STYLE[part] != CEL[part] for part in ("colour", "gain", "lift", "bloom", "dots")):
+    STYLE["toned"] = toned and not STYLE["dots"]
+    if STYLE["toned"] or any(STYLE[part] != CEL[part] for part in ("colour", "gain", "lift", "bloom", "dots")):
         scene.compositing_node_group = _finished_picture(scene.render.resolution_x)
 
 
@@ -72,8 +93,9 @@ def _finished_picture(wide):
     nodes = Nodes(tree)
     raw = tree.nodes.new("CompositorNodeRLayers")
     picture = raw.outputs["Image"]
-    if STYLE["bloom"]:
+    if STYLE["bloom"] or STYLE["toned"]:
         glare = tree.nodes.new("CompositorNodeGlare")
+        glare.name = "tone glow"
         glare.inputs["Type"].default_value = "Bloom"
         threshold = .87 if "bounce" in STYLE else .55
         glare.inputs["Threshold"].default_value, glare.inputs["Strength"].default_value = threshold, STYLE["bloom"]
@@ -91,6 +113,19 @@ def _finished_picture(wide):
     picture = nodes.add("VectorMath", strong.outputs[0], STYLE["gain"], STYLE["lift"], operation="MULTIPLY_ADD").outputs[0]
     picture = nodes.add("VectorMath", picture, (0, 0, 0), operation="MAXIMUM").outputs[0]
     picture = nodes.add("VectorMath", picture, (1, 1, 1), operation="MINIMUM").outputs[0]
+    if STYLE["toned"]:
+        hue = tree.nodes.new("CompositorNodeHueSat")
+        hue.name = "tone strong"
+        nodes.set(hue.inputs["Image"], picture)
+        picture = nodes.add("VectorMath", hue.outputs[0], (1, 1, 1), (0, 0, 0), operation="MULTIPLY_ADD", name="tone gain").outputs[0]
+        coord = nodes.tree.nodes.new("CompositorNodeImageCoordinates")
+        nodes.set(coord.inputs[0], raw.outputs["Image"])
+        away = nodes.add("VectorMath", coord.outputs["Normalized"], (.5, .5, 0), operation="DISTANCE").outputs["Value"]
+        edges = nodes.add("Math", nodes.math("POWER", away, 2.4), 0.0, operation="MULTIPLY", name="tone edges").outputs[0]
+        dim = nodes.add("VectorMath", picture, operation="SCALE")
+        nodes.set(dim.inputs["Scale"], nodes.math("SUBTRACT", 1.0, edges))
+        picture = nodes.add("VectorMath", dim.outputs[0], (0, 0, 0), operation="MAXIMUM").outputs[0]
+        picture = nodes.add("VectorMath", picture, (1, 1, 1), operation="MINIMUM").outputs[0]
     if "bounce" in STYLE:
         picture = _exposure(nodes, picture, raw.outputs["Image"])
     if STYLE["dots"]:
@@ -197,12 +232,20 @@ def _group(name, inputs):
     return nodes, tree.nodes.new("NodeGroupInput"), tree.nodes.new("NodeGroupOutput")
 
 
-def _finish(nodes, end, colour, light):
-    """On an impact frame everything is pure black or white, by its light."""
-    impact, invert = nodes.value("impact"), nodes.value("invert")
-    hard = nodes.math("ABSOLUTE", nodes.math("SUBTRACT", invert, light))
-    grey = nodes.add("CombineColor", hard, hard, hard).outputs[0]
-    nodes.tree.links.new(nodes.add("Emission", nodes.mix(impact, colour, grey)).outputs[0], end.inputs[0])
+def _lighting():
+    """The light of places. It needs this file itself, so it is only loaded when a film has a place."""
+    import lighting
+    return lighting
+
+
+def _finish(nodes, end, colour, light, base=None, actor=False, form=None, skin=False):
+    """On an impact frame everything is pure black or white, by its light. base: the paint of an actor without any light. form, skin: see `lighting.on_actors`."""
+    if actor and STYLE.get("placed"):
+        colour = _lighting().on_actors(nodes, colour, base, light, form, skin)
+    hard = nodes.math("ABSOLUTE", nodes.add("Math", 0.0, light, operation="SUBTRACT", name="invert").outputs[0])
+    seen = nodes.mix(0.0, colour, hard)
+    seen.node.name = "impact"
+    nodes.tree.links.new(nodes.add("Emission", seen).outputs[0], end.inputs[0])
 
 
 def face_fields(points):
@@ -233,28 +276,39 @@ def face_paint(name, skin, flush, fringe=None):
     lit = nodes.add("MapRange", nodes.math("SUBTRACT", distance, cut), -.028, .028, 0, 1,
                     interpolation_type="SMOOTHSTEP").outputs[0]
     lit = nodes.math("MULTIPLY", lit, field("open"))
-    cool = (.65, .52, .68, 1) if STYLE.get("name") == "waterlight" else (.77, .49, .56, 1)
+    if STYLE.get("placed"):
+        lit = _lighting().on_a_face(nodes, lit)
+    cool = (.65, .52, .68, 1) if STYLE.get("name") == "waterlight" else (.82, .73, .76, 1) if STYLE.get("placed") else (.77, .49, .56, 1)
     shadow = nodes.mix(min(1, STYLE["shade"]), blush, cool, "MULTIPLY")
     colour = nodes.mix(lit, shadow, blush)
+    if STYLE.get("placed"):
+        colour = _lighting().warm_edge(nodes, colour, blush, nodes.math("SUBTRACT", distance, cut), 0.0, nodes.math("MULTIPLY", field("open"), .60))
     edge = nodes.math("GREATER_THAN", nodes.add("LayerWeight", .5).outputs["Facing"], .81)
     rim = STYLE.get("rim", STYLE.get("edge", (1., .74, .57, 1.)))
+    if STYLE.get("placed"):  # the skin of a face takes the light like the rest of the body, and only what is drawn on it is flat
+        _use(nodes, _flat(False), end, Colour=_lighting().on_actors(nodes, colour, blush, lit, skin=True))
+        return material
     _use(nodes, _flat(), end, Colour=nodes.mix(nodes.math("MULTIPLY", edge, .26), colour, rim))
     return material
 
 
-def light_faces(people, sun, frame=None):
-    key = sun.rotation_euler.to_matrix().col[2]
+def light_faces(people, sun, frame=None, key=None):
+    """key: the way to the light, if it is not that of the sun."""
+    key = sun.rotation_euler.to_matrix().col[2] if key is None else key
     for person in people:
         if not hasattr(person, "cheeks"):
             continue
         head = person.world.to_quaternion() @ person.turns["head"]
+        if STYLE.get("placed") and hasattr(person, "hair_paint"):
+            _lighting().turn_hair(person.hair_paint, head)
         local = head.inverted() @ key
         # Blend sides only under frontal light, when both edges are out of view.
         side = min(1., max(0., .5 + local.x * 6))
         cut = max(-1.2, min(.54, .08 + local.y * 1.23))
         for name, value in (("Key side", side), ("Cheek cut", cut)):
             socket = person.cheeks.node_tree.nodes[name].outputs[0]
-            socket.default_value = value
+            if frame is not None or abs(socket.default_value - value) > (.004 if STYLE.get("placed") else 0):
+                socket.default_value = value
             if frame is not None:
                 socket.keyframe_insert("default_value", frame=frame)
 
@@ -281,11 +335,14 @@ def lantern_spill(light, people):
         nodes.set(socket, nodes.mix(amount, base, (.64, .146, .026, 1), "ADD"))
 
 
-def _toon():
-    if "AniForge Toon" in bpy.data.node_groups:
-        return bpy.data.node_groups["AniForge Toon"]
-    nodes, start, end = _group("AniForge Toon", [("Colour", "NodeSocketColor", (1, 1, 1, 1)), ("Shade", "NodeSocketColor", CLOTH_SHADE), ("Rim", "NodeSocketFloat", .5)])
+def _toon(skin=False):
+    name = "AniForge Toon skin" if skin else "AniForge Toon"
+    if name in bpy.data.node_groups:
+        return bpy.data.node_groups[name]
+    nodes, start, end = _group(name, [("Colour", "NodeSocketColor", (1, 1, 1, 1)), ("Shade", "NodeSocketColor", CLOTH_SHADE), ("Rim", "NodeSocketFloat", .5)])
     light = nodes.add("RGBToBW", nodes.add("ShaderToRGB", nodes.add("BsdfDiffuse", (1, 1, 1, 1)).outputs[0]).outputs[0]).outputs[0]
+    if STYLE.get("placed"):
+        light = _lighting().key(nodes, light, nodes.add("NewGeometry").outputs["Normal"])
     lit = nodes.math("GREATER_THAN", light, STYLE["lit"])
     if STYLE.get("approach") == "stylized":
         lit = nodes.add("MapRange", light, STYLE["lit"]-.045, STYLE["lit"]+.12, 0., 1.,
@@ -314,23 +371,25 @@ def _toon():
         rim = nodes.math("MAXIMUM", strength, nodes.math("MULTIPLY", rim, .32))
     if STYLE.get("approach") == "drawn":
         rim = nodes.math("MULTIPLY", rim, .34)
-    _finish(nodes, end, nodes.mix(rim, colour, STYLE.get("rim", STYLE.get("edge", (.62, .74, 1, 1)))), lit)
+    _finish(nodes, end, nodes.mix(rim, colour, STYLE.get("rim", STYLE.get("edge", (.62, .74, 1, 1)))), lit, start.outputs["Colour"], True, skin=skin)
     return nodes.tree
 
 
-def _flat():
-    if "AniForge Flat" in bpy.data.node_groups:
-        return bpy.data.node_groups["AniForge Flat"]
-    nodes, start, end = _group("AniForge Flat", [("Colour", "NodeSocketColor", (1, 1, 1, 1))])
-    _finish(nodes, end, start.outputs[0], nodes.math("GREATER_THAN", nodes.add("RGBToBW", start.outputs[0]).outputs[0], .25))
+def _flat(tinted=True):
+    """tinted: it takes the colour of the light of its place."""
+    name = "AniForge Flat" if tinted else "AniForge Skin"
+    if name in bpy.data.node_groups:
+        return bpy.data.node_groups[name]
+    nodes, start, end = _group(name, [("Colour", "NodeSocketColor", (1, 1, 1, 1))])
+    _finish(nodes, end, start.outputs[0], nodes.math("GREATER_THAN", nodes.add("RGBToBW", start.outputs[0]).outputs[0], .25), actor=tinted)
     return nodes.tree
 
 
 def set_impact(on, invert=False):
-    for name in ("AniForge Toon", "AniForge Flat", "AniForge Detailed"):
+    for name in ("AniForge Toon", "AniForge Toon skin", "AniForge Flat", "AniForge Skin", "AniForge Detailed", "AniForge Detailed skin", "AniForge Detailed hair"):
         if name in bpy.data.node_groups:
             values = bpy.data.node_groups[name].nodes
-            values["impact"].outputs[0].default_value, values["invert"].outputs[0].default_value = float(on), float(invert)
+            values["impact"].inputs[0].default_value, values["invert"].inputs[0].default_value = float(on), float(invert)
 
 
 def _material(name):
@@ -348,7 +407,7 @@ def _use(nodes, group, end, **inputs):
     nodes.tree.links.new(node.outputs[0], end.inputs[0])
 
 
-def toon(name, colour, shade=CLOTH_SHADE, rim=.5, zones=(), texture=None, cutout=None, wash=None):
+def toon(name, colour, shade=CLOTH_SHADE, rim=.5, zones=(), texture=None, cutout=None, wash=None, skin=False):
     """`zones` are (attribute, colour, its shade, width): where the attribute is above 0, that colour covers the ones
     before it. With a width it is only a border, as wide as that."""
     material, nodes, end = _material(name)
@@ -366,7 +425,7 @@ def toon(name, colour, shade=CLOTH_SHADE, rim=.5, zones=(), texture=None, cutout
         if width:
             inside = nodes.math("MULTIPLY", inside, nodes.math("LESS_THAN", distance, width))
         colour, shades = nodes.mix(inside, colour, over), nodes.mix(inside, shades, over_shade)
-    _use(nodes, _toon(), end, Colour=colour, Shade=shades, Rim=rim)
+    _use(nodes, _toon(skin and bool(STYLE.get("placed"))), end, Colour=colour, Shade=shades, Rim=rim)
     if texture and cutout is not None:  # the picture is see-through where its alpha is not above `cutout`
         seen = nodes.math("GREATER_THAN", painting.outputs[1], cutout)
         nodes.set(end.inputs[0], nodes.add("MixShader", seen, nodes.add("BsdfTransparent").outputs[0], end.inputs[0].links[0].from_socket).outputs[0])
@@ -385,6 +444,25 @@ def flat(name, colour):
     material, nodes, end = _material(name)
     _use(nodes, _flat(), end, Colour=colour)
     return material
+
+
+def drawing(name, points, faces, slots, colours, where, glows=()):
+    """The flat shapes that are drawn on a face. slots: which colour each face has. colours: [(name, colour)]. glows: the names of those that shine.
+    With a place in words they are one paint, because every paint takes time in every picture."""
+    if not STYLE.get("placed"):
+        thing = mesh_object(name, points, faces, [glow(label, colour, 1.6) if label in glows else flat(label, colour) for label, colour in colours], smooth=False, where=where)
+        thing.data.polygons.foreach_set("material_index", slots)
+        return thing
+    material, nodes, end = _material(name)
+    _use(nodes, _flat(), end, Colour=nodes.add("Attribute", attribute_name="tint").outputs["Color"])
+    tones = np.ones((len(points), 4), np.float32)
+    for face, slot in zip(faces, slots):
+        tones[list(face), :3] = colours[slot][1][:3]
+    thing = mesh_object(name, points, faces, [material] + [glow(label, colour, 1.6) for label, colour in colours if label in glows], smooth=False, where=where)
+    bright = [label for label, _ in colours if label in glows]
+    thing.data.polygons.foreach_set("material_index", [bright.index(colours[slot][0]) + 1 if colours[slot][0] in glows else 0 for slot in slots])
+    thing.data.attributes.new("tint", "FLOAT_COLOR", "POINT").data.foreach_set("color", tones.ravel())
+    return thing
 
 
 def ink():
@@ -495,7 +573,9 @@ def mesh_object(name, points, faces, material, outline=False, open_edge=False, s
     if smooth:
         mesh.shade_smooth()
     for label, values in (attributes or {}).items():
-        mesh.attributes.new(label, "FLOAT", "POINT").data.foreach_set("value", np.asarray(values, np.float32))
+        values = np.asarray(values, np.float32)
+        kind, field = ("FLOAT_VECTOR", "vector") if values.ndim == 2 else ("FLOAT", "value")
+        mesh.attributes.new(label, kind, "POINT").data.foreach_set(field, values.ravel())
     thing = bpy.data.objects.new(name, mesh)
     (where or bpy.context.scene.collection).objects.link(thing)
     for one in material if isinstance(material, (list, tuple)) else [material]:

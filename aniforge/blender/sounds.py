@@ -10,7 +10,7 @@ import numpy as np
 
 import acting  # noqa: F401  it adds the actions that a director can ask for
 from moves import FPS, entry_of, fight
-from foley import BLADE, stereo
+from foley import BLADE, shown_before, stereo
 from sfx import check_sfx
 from soundbank import RATE, effect, noise as _band
 
@@ -69,10 +69,12 @@ def _put(track, sound, second):
 
 
 def fight_track(job, reactions, count):
-    """All swings, hits and falls, with a short echo from the walls of the courtyard."""
+    """All swings, hits and falls, with a short echo from the walls of the courtyard.
+
+    One action can be shown by several pictures (`take`). A picture that shows a blow once more makes no second sound."""
     track = np.zeros(count)
-    for shot in job["shots"]:
-        random, begin, length = np.random.default_rng(shot["seed"]), shot["first_frame"] / FPS, shot["frames"] / FPS
+    for shot, again in zip(job["shots"], shown_before(job["shots"])):
+        random, begin, length, new = np.random.default_rng(shot["seed"]), shot["first_frame"] / FPS, shot["frames"] / FPS, again / FPS
         settings = shot.get("sfx",{})
         if settings.get("mode") in ("manual","off"):
             continue
@@ -80,7 +82,7 @@ def fight_track(job, reactions, count):
         blows, falls = fight(shot, reactions)
         for blow in blows:
             power = POWER.get(blow["action"]["move"]) or {"hit_light": .5, "stumble": .5, "hit_heavy": .8, "swept": .8}.get(entry_of(blow["action"])["reaction"], 1.0)
-            if 0 <= blow["time"] < length:
+            if new <= blow["time"] < length:
                 move = blow["action"]["move"]
                 blade = move in BLADE
                 at = begin + blow["time"]
@@ -98,7 +100,7 @@ def fight_track(job, reactions, count):
                     target = (.18 if blocked else .26)+.52*power
                     _put(track, _peak(combined,target)*gain, at)
         for time in falls:
-            if 0 <= time < length:
+            if new <= time < length:
                 _put(track, fall(random, bool({"rain", "rain_slow"} & set(shot["effects"])))*gain, begin + time)
                 _put(track, effect("tumble",random)*.48*gain, begin + time)
     if track.any():

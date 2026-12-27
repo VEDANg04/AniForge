@@ -7,9 +7,11 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinB
 
 from .. import config
 from ..sarvam import director
-from ..shared import formats, motion
+from ..shared import effect, formats, light, motion
 from ..shared.cues import LOCAL, reading
 from ..shared.formats import CATALOGUE, full_shot
+from ..shared.job import focus, takes, together
+from ..shared.view import TITLES, in_words as camera_in_words, nearest, possible, settle, tidy
 from ..voice.takes import make_take, said
 from .build import image_png
 from .idea import SpeakButton
@@ -19,7 +21,7 @@ from .timeline import Timeline, clips
 from .blocking import Blocking
 from .story import Story
 from . import techniques
-from .ui import ICONS, AutoLengthen, Page, Panel, TextBox, button, choose, combo, form, label, row, set_slider, slider
+from .ui import ICONS, AutoLengthen, Page, Panel, TextBox, button, choose, combo, form, label, offer, row, set_slider, slider
 
 INSPECTOR = 424  # width of the fields beside the picture
 
@@ -62,14 +64,28 @@ def set_spin(widget, value):
         widget.setValue(value)
 
 
-def describe(project, shot, line):
-    """One shot in words, as (label, value) pairs. Used to show what a proposed change would do."""
+def filmed(project, shot, line):
+    """How a shot is filmed: a sentence for a camera in words, or the name of a simple one."""
+    if "view" not in shot:
+        return title_of("cameras", shot["camera"])
     people = {c["id"]: c["name"] for c in project["characters"]}
-    actions = [f"{people.get(a['who'], a['who'])}: {title_of('moves', a['move'])} at {a['start']:g} s" for a in shot["actions"]]
+    lead = focus(shot, line, project["characters"])[0]
+    others = [people[i] for i in formats.visible_ids(shot, project["characters"]) if i != lead and i in people]
+    return camera_in_words(shot["view"], people.get(lead, "the one"), others[0] if len(others) == 1 else "the other one")
+
+
+def describe(project, shots, line):
+    """One shot, or all pictures of one action, in words, as (label, value) pairs. Used to show what a proposed change would do."""
+    people, shot, pictures = {c["id"]: c["name"] for c in project["characters"]}, shots[0], [filmed(project, one, line) for one in shots]
+    frames, _, acts, _ = takes(shots)[shot["id"]]
+    seconds = shot["seconds"] if len(shots) == 1 else round(frames / formats.FPS, 2)
+    actions = [f"{people.get(a['who'], a['who'])}: {title_of('moves', a['move'])} at {round(a['start'], 2):g} s" for a in acts]
     said_as = [("Words", line["text"]), ("Direction", title_of("directions", line["direction"])),
                ("Sound", title_of("sounds", line["sound"]) if line["sound"] else "None")] if line else []
-    return [*said_as, ("Length", f"{shot['seconds']:g} s"), ("Camera", title_of("cameras", shot["camera"])), ("Strength", f"{shot['strength']:.0%}"),
-            ("Action", ", ".join(actions) or "None"), ("Effects", ", ".join(title_of("effects", e) for e in shot["effects"]) or "None")]
+    return [*said_as, ("Length", f"{seconds:g} s"), ("Camera", pictures[0] if len(shots) == 1 else "\n".join(f"{n}. {text}" for n, text in enumerate(pictures, 1))), ("Strength", f"{shot['strength']:.0%}"),
+            ("Action", ", ".join(actions) or "None"), ("Effects", ", ".join(title_of("effects", e) for e in shot["effects"]) or "None"),
+            *([("Light", "\n".join(dict.fromkeys(light.sentence(one.get("light")) for one in shots)))] if any(one.get("light") for one in shots) else []),
+            *([("Made for this film", "\n".join(dict.fromkeys(effect.sentence(row["effect"]) for one in shots for row in one.get("shows", ()))))] if any(one.get("shows") for one in shots) else [])]
 
 
 class ShotsPage(Page):
@@ -118,6 +134,8 @@ class ShotsPage(Page):
         self.player.setAudioOutput(self.output)
         self._line_panel()
         self._ask_panel()
+        self._camera_panel()
+        self._light_panel()
         self._picture_panel()
         self.column.addStretch(1)
 
@@ -199,6 +217,32 @@ class ShotsPage(Page):
 
         self.app.run("Reviewing the still", lambda tell: director.review_still(self.app.sarvam(), image), done)
 
+    def _camera_panel(self):
+        """A directed shot is filmed as words say. Blender looks for the best place that fits them."""
+        self.camera_panel = Panel("Camera")
+        self.sentence, self.no_place = label("", "soft"), label("", "warning")
+        self.view, self.whom, fields = {}, combo([], self.push_whom), form()
+        for key, title in TITLES.items():
+            self.view[key] = combo([], lambda key=key: self.push_view(key))
+            fields.addRow(title, self.view[key])
+            if key == "show":
+                fields.addRow("Who", self.whom)
+        self.whom_row = (fields, self.whom)
+        self.camera_panel.add(self.sentence, self.no_place)
+        self.camera_panel.box.addLayout(fields)
+        self.column.addWidget(self.camera_panel)
+
+    def _light_panel(self):
+        """The place gives every shot its light. Here one picture can differ from it."""
+        self.light_panel = Panel("Light and focus")
+        self.light, fields = {}, form()
+        for key, title in light.TITLES.items():
+            self.light[key] = combo([(word, text[0].upper() + text[1:]) for word, text in light.MENU[key].items()], lambda key=key: self.push_light(key))
+            fields.addRow(title, self.light[key])
+        self.focus_row = (fields, self.light["focus"])
+        self.light_panel.box.addLayout(fields)
+        self.column.addWidget(self.light_panel)
+
     def _picture_panel(self):
         panel = Panel("Picture")
         panel.add(row(button("Save technique…", lambda: techniques.library(self, True)),
@@ -210,11 +254,14 @@ class ShotsPage(Page):
         fields = form()
         fields.addRow("Camera", self.camera)
         fields.addRow("Length", self.seconds)
+        self.camera_row = (fields, self.camera)
         fields.addRow("Line starts at", self.line_start)
         fields.addRow("Strength", self.strength)
         self.strength.setToolTip("How strongly the line is acted")
         self.start_row = (fields, self.line_start)
+        self.only_the_cut = label("The next shot goes on with the same action, so a new length only moves the cut.", "soft")
         panel.box.addLayout(fields)
+        panel.add(self.only_the_cut)
         panel.add(button("Story continuity…", self.story), button("Cast, positions and camera…", self.blocking), label("Action", "heading"))
         self.actions = QVBoxLayout()
         self.actions.setSpacing(6)
@@ -226,6 +273,10 @@ class ShotsPage(Page):
             self.effects[key].clicked.connect(lambda _: self.push_shot())
             grid.addWidget(self.effects[key], number // 2, number % 2)
         panel.box.addLayout(grid)
+        self.own_heading, self.own_effects = label("Made for this film", "heading"), QVBoxLayout()
+        self.own_effects.setSpacing(6)
+        panel.add(self.own_heading)
+        panel.box.addLayout(self.own_effects)
         panel.add(button("Sound effects…", self.edit_effects))
         self.column.addWidget(panel)
 
@@ -275,9 +326,26 @@ class ShotsPage(Page):
     def push_shot(self):
         if self._filling or not self.shot:
             return
+        simple = {} if "view" in self.shot else {"camera": self.camera.currentData()}
         self.after(self.app.store.change_shot(
-            self.selected, camera=self.camera.currentData(), seconds=round(self.seconds.value(), 4), line_start=round(self.line_start.value(), 4),
+            self.selected, **simple, seconds=round(self.seconds.value(), 4), line_start=round(self.line_start.value(), 4),
             strength=self.strength.value() / 100, effects=[k for k, box in self.effects.items() if box.isChecked()]))
+
+    def push_view(self, key):
+        """One word was changed. Words that contradict it change with it."""
+        if self._filling or not self.shot:
+            return
+        people = len(formats.visible_ids(self.shot, self.app.store.project["characters"]))
+        view = settle({**tidy(self.shot["view"], people), key: self.view[key].currentData()}, key, people)
+        self.after(self.app.store.change_shot(self.selected, view=view, camera=nearest(view)))
+
+    def push_light(self, key):
+        if not self._filling and self.shot:
+            self.after(self.app.store.light_shot(self.selected, light.tidy({**self.shot.get("light", {}), key: self.light[key].currentData()})))
+
+    def push_whom(self):
+        if not self._filling and self.shot:
+            self.after(self.app.store.change_shot(self.selected, focus_on=self.whom.currentData()))
 
     def push_line(self):
         if self._filling or not self.line:
@@ -289,14 +357,14 @@ class ShotsPage(Page):
         self.after(self.app.store.apply(project))
 
     def push_direction(self):
-        """One choice sets the voice, face, body and camera together. The camera can be changed again afterwards."""
+        """One choice sets the voice, face, body and camera together. The camera can be changed again afterwards. A camera in words stays as it is."""
         if self._filling or not self.line:
             return
         new, old = CATALOGUE["directions"][self.direction.currentData()], CATALOGUE["directions"].get(self.line["direction"], {"effects": []})
         project = director.change_line(self.app.store.project, self.line["id"], direction=self.direction.currentData())
         effects = [e for e in self.shot["effects"] if e not in old["effects"]]
         effects += [e for e in new["effects"] if e not in effects]
-        project["shots"] = [{**s, "camera": new["camera"], "effects": effects} if s["id"] == self.selected else s for s in project["shots"]]
+        project["shots"] = [{**s, **({} if "view" in s else {"camera": new["camera"]}), "effects": effects} if s["id"] == self.selected else s for s in project["shots"]]
         self.after(self.app.store.apply(project))
 
     def story(self):
@@ -348,6 +416,8 @@ class ShotsPage(Page):
             number += 1
         new = {**full_shot({}), "id": f"shot_{number:02}", "seconds": 2.0, "camera": "wide_two"}
         at = next((n + 1 for n, s in enumerate(project["shots"]) if s["id"] == self.selected), len(project["shots"]))
+        while at < len(project["shots"]) and project["shots"][at].get("goes_on") is not None:  # never in the middle of an action
+            at += 1
         self.selected = new["id"]
         self.after(self.app.store.apply_shots([*project["shots"][:at], new, *project["shots"][at:]]))
 
@@ -357,11 +427,11 @@ class ShotsPage(Page):
             return
         if len(project["shots"]) == 1:
             return self.app.fail("A film needs at least one shot.")
-        line = self.shot["line"]
-        gone, self.selected = self.selected, None
-        self.app.store.apply({**project, "shots": [s for s in project["shots"] if s["id"] != gone], "lines": [l for l in project["lines"] if l["id"] != line]})
+        line, later = self.shot["line"], self.app.store.next_picture(self.selected)
+        gone, self.selected = self.selected, later and later["id"]
+        self.app.store.delete_shot(gone)
         self.app.refresh()
-        self.app.say("Shot deleted" + (" together with its line" if line else "") + ". Undo brings it back.")
+        self.app.say("Shot deleted" + (" together with its line" if line else "") + (". The next shot now shows this part of the action" if later else "") + ". Undo brings it back.")
 
     # --- voice ---
 
@@ -412,10 +482,12 @@ class ShotsPage(Page):
         self.app.run("Planning the shot change", work, done)
 
     def approve(self, project, edit):
-        old = full_shot(next(s for s in project["shots"] if s["id"] == edit["shot"]["id"]))
-        line = next((l for l in project["lines"] if l["id"] == old["line"]), None)
-        before, after = describe(project, old, line), describe(project, edit["shot"], {**line, **edit["new_line"]} if edit["new_line"] else line)
-        window = QDialog(self)
+        new = edit.get("shots") or [edit["shot"]]
+        old = [full_shot(s) for s in project["shots"] if s["id"] in (together(project["shots"], new[0]["id"]) if "shots" in edit else [new[0]["id"]])]
+        line = next((l for l in project["lines"] if l["id"] in [s["line"] for s in old]), None)
+        before, after = describe(project, old, line), describe(project, new, {**line, **edit["new_line"]} if edit["new_line"] else line)
+        changes = [(name, *_only_changed(was, becomes)) for (name, was), (_, becomes) in zip(before, after) if was != becomes]
+        window, wide = QDialog(self), 720
         window.setWindowTitle("Apply this change?")
         window.setMinimumWidth(560)
         layout = QVBoxLayout(window)
@@ -424,9 +496,9 @@ class ShotsPage(Page):
         grid.setHorizontalSpacing(18)
         for column, text in enumerate(("", "Now", "New")):
             grid.addWidget(label(text, "soft"), 0, column)
-        for number, ((name, was), (_, becomes)) in enumerate([p for p in zip(before, after) if p[0] != p[1]], 1):
-            for column, text in enumerate((name, was, becomes)):
-                grid.addWidget(label(text), number, column)
+        for number, change in enumerate(changes, 1):
+            for column, text in enumerate(change):
+                grid.addWidget(label(text), number, column, Qt.AlignmentFlag.AlignTop)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(2, 1)
         layout.addLayout(grid)
@@ -438,6 +510,7 @@ class ShotsPage(Page):
         choices.accepted.connect(window.accept)
         choices.rejected.connect(window.reject)
         layout.addWidget(choices)
+        window.resize(wide, max(layout.sizeHint().height(), layout.heightForWidth(wide)))  # long texts need more lines
         return window.exec() == QDialog.DialogCode.Accepted
 
     def stills(self, shots):
@@ -475,10 +548,12 @@ class ShotsPage(Page):
         self._filling = True
         try:
             self._fill_still(shot)
-            choose(self.camera, shot["camera"])
+            self._fill_camera(shot, line, project)
+            self._fill_light(shot, project)
             self.seconds.setMaximum(formats.MAX_DIALOGUE if line else formats.MAX_SHOT)
             self.line_start.setMaximum(max(formats.MAX_SHOT, shot["seconds"]))
             set_spin(self.seconds, shot["seconds"])
+            self.only_the_cut.setVisible(self.app.store.next_picture(shot["id"]) is not None)
             set_spin(self.line_start, shot["line_start"])
             set_slider(self.strength, shot["strength"])
             fields, field = self.start_row
@@ -503,6 +578,41 @@ class ShotsPage(Page):
             self._filling = False
         self.make.setEnabled(not self.app.worker.busy)
         self.propose.setEnabled(not self.app.worker.busy)
+
+    def _fill_camera(self, shot, line, project):
+        words, (fields, field) = "view" in shot, self.camera_row
+        fields.setRowVisible(field, not words)
+        self.camera_panel.setVisible(words)
+        choose(self.camera, shot["camera"])
+        if not words:
+            return
+        people = [(c["id"], c["name"]) for c in project["characters"] if c["id"] in formats.visible_ids(shot, project["characters"])]
+        for key, word in tidy(shot["view"], len(people)).items():
+            offer(self.view[key], [(one, text[0].upper() + text[1:]) for one, text in possible(key, len(people)).items()])
+            choose(self.view[key], word)
+        offer(self.whom, people)
+        choose(self.whom, focus(shot, line, project["characters"])[0])
+        fields, field = self.whom_row
+        fields.setRowVisible(field, len(people) > 1)
+        self.sentence.setText(filmed(project, shot, line) + ".")
+        note = self.app.store.camera_note(shot["id"])
+        self.no_place.setVisible(bool(note))
+        self.no_place.setText(note or "")
+
+    def _fill_light(self, shot, project):
+        placed, shown = "place" in project.get("setting", {}), shot.get("shows", [])
+        self.light_panel.setVisible(placed)
+        for key, box in self.light.items():
+            choose(box, {**light.PLAIN, **shot.get("light", {})}[key])
+        fields, field = self.focus_row
+        fields.setRowVisible(field, "view" in shot)
+        _clear(self.own_effects)
+        self.own_heading.setVisible(bool(shown))
+        for number, one in enumerate(shown):
+            remove = button("Remove", lambda n=number: self.after(self.app.store.without_effect(shot["id"], n)), tip="From every picture of this action. Undo brings it back")
+            remove.setAccessibleName(f"Remove {one['effect']['name']}")
+            words = label(effect.sentence(one["effect"]))
+            self.own_effects.addWidget(row(words, remove, stretch=words))
 
     # --- the picture, or the film itself when it is up to date ---
 
@@ -611,6 +721,14 @@ class ShotsPage(Page):
         if short is not None:
             advice = "Use another version, or make the shot longer." if short <= formats.MAX_DIALOGUE else "Split the line or choose a shorter take."
             self.too_long.setText(f"This version needs {short:.3f} s. The shot is {self.shot['seconds']:g} s. {advice}")
+
+
+def _only_changed(was, becomes):
+    """Two texts of which only the lines that are different are left, if they have the same number of lines."""
+    old, new = was.split("\n"), becomes.split("\n")
+    if len(old) != len(new) or len(old) == 1:
+        return was, becomes
+    return tuple("\n".join(line for line, other in zip(*pair) if line != other) for pair in ((old, new), (new, old)))
 
 
 def _aimed(move):

@@ -21,7 +21,7 @@ job/
 |---|---|
 | `mode`, `resolution`, `fps` | `still` is one picture per shot, `preview` is small, `final` is 1920×1080 |
 | `style` | One name from `styles` in `catalogue.json`: how the whole film is drawn. Without it: `cel` |
-| `setting` | Optional location plan with `layers` and optional `art`. Validate with `check_setting` |
+| `setting` | Optional location plan with `layers` or with `place`, and optional `art`. Validate with `check_setting` |
 | `render` | The shot IDs to render in this run. Other shots are only listed for timing |
 | `characters[].source` | `{"type": "maker", "parts": {...}}`, `{"type": "design", "design": {...}}`, `{"type": "build", "plan": {...}}` or `{"type": "vrm", "file": "characters/..."}` |
 | `shots[].frames`, `first_frame` | Shot length, and its place in the film |
@@ -35,6 +35,9 @@ job/
 | `shots[].direction`, `strength` | Acting for the speaker. Look up face and body in `catalogue.json` |
 | `shots[].actions` | `who`, `move`, `start` in seconds from the start of the shot, `target`, and in a directed shot `how` |
 | `shots[].begins` | Only in a directed shot, see below: the posture in which everybody in the picture starts |
+| `shots[].view` | Optional, only with `begins`: how the shot is filmed, in words, see below. It counts instead of `camera`, which stays the nearest of the 12 simple cameras |
+| `shots[].light` | Optional: from where the light comes, the mood of the colours and what the focus does, in words, see below. Only what differs from the light of the place |
+| `shots[].shows` | Optional: up to 3 effects that were made for this film, each with its whole description, the character it belongs to and when it begins, see below |
 | `shots[].holds` | Which character has which own object in this shot |
 | `things` | Optional. Objects written for this film, see below |
 | `shots[].take` | The shot is part of an action that runs through several shots: `frames` is the length of the whole action, `first` the frame of it at which this shot starts. `actions` then lists the whole action, counted from its beginning, and all its shots have the same seed. In the project this is `goes_on`: how many seconds of the shot before are shown again |
@@ -62,7 +65,21 @@ A shot with `begins` is directed: its actions come from the vocabulary of [motio
 
 `ACTIONS` in `motion.py` holds what script, sound and pictures have to agree on: how long a word takes, when it touches, how far apart two people are then, and in which posture it ends. `aniforge/blender/acting.py` has the movement for every word, made by hand. **A model picks the words. It never says where an arm or a leg goes**, because it cannot see the result.
 
+`view` describes the picture with up to seven words from [view.py](view.py): `show` (`all`, `one`, `partner`, `hand`, `foot`, `object`, `eyes`), `size` (`far`, `whole`, `half`, `face`, `detail`), `side` (`front`, `quarter`, `side`, `behind`, `partner`, which looks through the eyes of the other one), `height` (`ground`, `low`, `level`, `high`, `top`), `lens` (`extreme`, `wide`, `normal`, `long`), `tilt` (`none`, `slight`, `strong`) and `move`, for example `push_in`, `whip` or `orbit`. A missing word means the usual one, and `tidy` puts contradictions right. `focus_on` says whom `one` means. **Nobody writes where a camera stands**: `aniforge/blender/camera.py` tries many places that fit the words, measures what can be seen from each and takes the best. If none is good, the simple camera is used, and the event `shot_done` carries a `note` with the reason. The shots of one action (`goes_on`) usually differ only in their `view`.
+
+`light` has up to three words from [light.py](light.py): `from` (`natural`, `backlight`, `side`, `from_below`, `front`, `silhouette`), `tone` for the colours of the whole picture (`none`, `warm`, `cold`, `pale`, `rich`, `dark`, `dream`, `old`, `black_white`) and `focus` (`natural`, `deep`, `soft`, `to_partner`, `to_thing`, `to_distance`). A missing word means the light of the place. Only a film with a `place` has these. An older renderer may leave the field out of account: the film is then lit as before.
+
+`shows` lists what flies, glows or bursts: `{"effect": {...}, "who": ID or null, "start": seconds}`. `start` counts from the beginning of this shot and is negative if the effect has begun before the cut. An `effect` is described in the words of [effect.py](effect.py): a `name`, a `shape` (18, from `flake` and `petal` to `flame`, `bolt` and `ribbon`), how it `moves` (`falls`, `drifts`, `rises`, `bursts`, `streams`, `swirls`, `hangs`, `waves`), where it is (`at`: `air`, `ground`, `hands`, `feet`, `body`, `head`, `mouth`, `eyes`, `thing`, `hit`), two colours, `glows`, `size`, `amount`, `speed`, and in `because` the words of the scene that ask for it. `settle` puts right what makes no sense together. **Nobody writes a number of a particle.** `aniforge/blender/flying.py` calculates where each one is from the time and the seed of the shot, so a render that was stopped goes on with the same picture.
+
 An own object is checked by `check_thing` in `world.py`. It has `hold` (`weapon`, `fist`, `hang`, `palm`, `body` or `ground`), the words of the idea it comes from in `because`, and 1 to 40 `forms` in centimetres around the place where it is held. `second` is the place of the other hand, `end` its far end.
+
+### A place in words
+
+Optional. A setting has either `layers` of simple shapes, as before, or a `place`, never both. `check_place` in [place.py](place.py) refuses everything that it does not know.
+
+`place` says what kind of `space` it is (`open`, `street`, `yard`, `roof`, `platform`, `bridge`, `room`, `hall` or `cave`), its `size`, `age` and `time`, the colours of light and shadow, sky, ground, edges and walls, and lists what belongs to it: `plants`, `buildings`, `things` (one of about 150 words such as `school_desk` or `stall`), `own` things and what is `far` away. Every entry has a colour, a number, a word for where it is (`back`, `sides`, `wall_left`, `rows`, `on_last`, ...) and in `because` the words of the scene that ask for it. **Nobody writes a coordinate.** `layout.py` arranges everything from these words, the same way on every computer, and keeps the ground `free` that the actors of this film need (left, right, near and far in metres). For `own` things there is no word. They are built from the forms in `made`, one list for each of them: `box`, `ball`, `tube`, `turned`, `wheel` and `plate` in centimetres, with a `paint`, copies in a row or in a ring, and a mirrored twin. `air` is optional: up to 2 effects, in the same words as above, that are in the air of this place in every shot, such as falling snow, petals in the wind or dust in the light. They can only be `at` `air` or `ground`. `seed` is the first name of the place. It decides where things stand, so a place keeps its order when its name or one of its things changes.
+
+With a place, `surface` may also be one of the grounds in `place.py`, such as `cobbles`, `tiles` or `leaves`.
 
 No part of a project is ever run as code.
 

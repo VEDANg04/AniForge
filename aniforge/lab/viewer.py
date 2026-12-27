@@ -2,7 +2,7 @@
 
     python -m aniforge.lab.viewer PROJECT_FOLDER...
 
-Every shot of a finished preview becomes a sheet of nine pictures. The art model says what it sees, without a word of the script. Then
+Every action of a finished preview becomes a sheet of 9 pictures, or 12 if the film shows it from several places. The art model says what it sees, without a word of the script. Then
 the storyboard model compares that with the scene as the user has described it, event by event. The measurements in tests/ can all be
 perfect while nobody understands the film. This asks the other question. About 0.3 credits for a film, and the pictures go to Sarvam.
 """
@@ -16,10 +16,11 @@ from pathlib import Path
 from ..sarvam.client import Sarvam
 from ..sarvam.director import _ask
 from ..shared.formats import _list, _object, _one_of
+from ..shared.job import together
 
-COLUMNS, WIDE = 3, 256  # pictures in a row, and pixels of one picture
+COLUMNS, WIDE = 3, 256  # pictures in a row, and pixels of one picture. The model takes no picture that is wider or higher than 768 pixels
 WORTH = {"seen": 1.0, "partly": .5, "missing": 0.0, "wrong": 0.0}
-LOOK = """You watch an animated film for the first time. You get nine pictures from one shot, in the order in which they happen: left to right, then the next row.
+LOOK = """You watch an animated film for the first time. You get the pictures of one part of the film, in the order in which they happen: left to right, then the next row. The camera may change its place in between and show the same people from another side or from very near.
 Say only what the pictures show. Never guess a story, a relation or a feeling that you cannot see.
 - seen: who is there, and what each of them does with the body from the first to the last picture, step by step. Name objects in the hands.
 - strange: whatever a viewer would find broken, impossible or impossible to understand, such as a twisted body, somebody who floats without a jump, an object that passes through a body, or a head outside of the picture. Empty if there is nothing."""
@@ -31,14 +32,24 @@ Only what bodies do counts. The viewer cannot know names, and may take a woman f
 Be strict about the action itself, and quote the notes in why."""
 
 
-def sheet(frames):
-    """Nine pictures of one shot as one PNG."""
+def chosen(parts):
+    """Some frames of every part: at least two of each, and more of a longer one."""
+    many, long = 9 if len(parts) == 1 else 12, [len(part) for part in parts]
+    share = [2] * len(parts)
+    while sum(share) < many:
+        n = max(range(len(parts)), key=lambda n: long[n] / share[n])
+        share[n] += 1
+    return [part[round(n * (len(part) - 1) / (count - 1))] for part, count in zip(parts, share) for n in range(count)]
+
+
+def sheet(parts):
+    """The pictures of one action as one PNG. parts: the frames of each place from which the film shows it."""
     from PySide6.QtCore import QBuffer, QIODevice, Qt
     from PySide6.QtGui import QImage, QPainter
-    chosen = [frames[round(n * (len(frames) - 1) / (COLUMNS ** 2 - 1))] for n in range(COLUMNS ** 2)]
-    pictures = [QImage(str(path)).scaledToWidth(WIDE, Qt.TransformationMode.SmoothTransformation) for path in chosen]
+    pictures = [QImage(str(path)).scaledToWidth(WIDE, Qt.TransformationMode.SmoothTransformation) for path in chosen(parts)]
     high = pictures[0].height()
-    page = QImage(WIDE * COLUMNS, high * COLUMNS, QImage.Format.Format_RGB888)
+    page = QImage(WIDE * COLUMNS, high * -(-len(pictures) // COLUMNS), QImage.Format.Format_RGB888)
+    page.fill(0)
     painter = QPainter(page)
     for n, picture in enumerate(pictures):
         painter.drawImage(n % COLUMNS * WIDE, n // COLUMNS * high, picture)
@@ -55,14 +66,18 @@ def watch(api, folder):
     job = json.loads((folder / "render" / "job.json").read_text(encoding="utf-8"))
     text = {"type": "string", "maxLength": 900}
 
-    def look(shot):
-        frames = sorted((folder / "render" / "out" / "preview" / f"{shot['id']}-{shot['key'][:10]}").glob("[0-9]*.png"))
-        if not frames:
+    def page(names):
+        parts = [sorted((folder / "render" / "out" / "preview" / f"{shot['id']}-{shot['key'][:10]}").glob("[0-9]*.png")) for shot in job["shots"] if shot["id"] in names]
+        if not all(parts):
             raise SystemExit(f"{folder}: draw the preview first.")
-        return _ask(api, "inspect", _object(seen=text, strange=text), [{"role": "system", "content": LOOK}, {"role": "user", "content": "The nine pictures of one shot."}],
-                    lambda answer: (answer, []), 900, picture=sheet(frames))
+        return sheet(parts)
+
+    def look(picture):
+        return _ask(api, "inspect", _object(seen=text, strange=text), [{"role": "system", "content": LOOK}, {"role": "user", "content": "The pictures of one part of the film."}],
+                    lambda answer: (answer, []), 900, picture=picture)
+    pages = [page(names) for names in dict.fromkeys(tuple(together(project["shots"], shot["id"])) for shot in project["shots"])]
     with ThreadPoolExecutor(3) as pool:
-        shots = list(pool.map(look, job["shots"]))
+        shots = list(pool.map(look, pages))
     notes = "\n".join(f"Shot {n}: {one['seen']}" for n, one in enumerate(shots, 1))
     event = _object(event=text, verdict=_one_of(WORTH), why=text)
     events = _ask(api, "scene", _object(events=_list(event, 1, 40)), [{"role": "system", "content": COMPARE}, {"role": "user", "content": f"The scene:\n{project['idea']}\n\nThe notes of the viewer:\n{notes}"}],

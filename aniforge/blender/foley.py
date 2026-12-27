@@ -45,6 +45,18 @@ class Cue:
     source: str
 
 
+def shown_before(shots):
+    """For each shot, how many of its first frames show once more what a shot before it has shown. Their sounds have been heard already."""
+    out, seed, until = [], None, 0
+    for shot in shots:
+        take = shot.get("take") or {"first": 0}
+        same = "take" in shot and shot["seed"] == seed  # all pictures of one action have one seed
+        out.append(max(0, until - take["first"]) if same else 0)
+        until = max(until if same else 0, take["first"] + shot["frames"])
+        seed = shot["seed"]
+    return out
+
+
 def cues(shot, reactions, setting=None):
     """Frame offsets are relative to the shot, including continuation and replay shots."""
     length = shot["frames"]
@@ -298,8 +310,9 @@ def ambience(track, shot, rng, setting):
 
 def stereo(job,reactions,count):
     track = np.zeros((count,2))
-    for shot in job["shots"]:
-        plan = cues(shot,reactions,job.get("setting"))
+    for shot, again in zip(job["shots"], shown_before(job["shots"])):
+        # What belongs to the new picture and not to the action is heard again.
+        plan = [c for c in cues(shot,reactions,job.get("setting")) if c.frame >= again or c.source in ("manual","camera","title")]
         settings = shot.get("sfx",{})
         mode, gain = settings.get("mode","anime"),settings.get("level",1)
         if mode=="off" or not gain:

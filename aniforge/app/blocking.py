@@ -1,6 +1,7 @@
 """Per-shot blocking. Display order can change without moving an actor."""
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QCheckBox, QTableWidget, QVBoxLayout
 from ..shared import formats
+from ..shared.job import together
 from .ui import choose, combo, label, row
 
 
@@ -83,7 +84,8 @@ class Blocking(QDialog):
             updated["cinematic"] = self.cinematic.currentData()
         if not self.style.currentData():
             updated.pop("look", None)
-        shots = [updated if s["id"] == self.shot["id"] else s for s in self.project["shots"]]
+        same = together(self.project["shots"], self.shot["id"])  # the other pictures of the same action: everybody stands in the same place there
+        shots = [updated if s["id"] == self.shot["id"] else {**s, "visible": list(marks), "marks": marks} if s["id"] in same else s for s in self.project["shots"]]
         problems = formats.check_project(dict(self.project, shots=shots))
         if problems:
             return self.problem.setText(problems[0])

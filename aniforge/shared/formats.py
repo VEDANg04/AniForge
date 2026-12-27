@@ -12,15 +12,23 @@ from pathlib import Path
 
 try:
     from . import motion, world
+    from . import place as places
     from .sfx import check_sfx
     from .cues import reading
     from .design import check_design
+    from .effect import check_shown
+    from .light import check_light
+    from .view import check_view
 except ImportError:  # inside Blender these files are not a package
     import motion
+    import place as places
     from sfx import check_sfx
     import world
     from cues import reading
     from design import check_design
+    from effect import check_shown
+    from light import check_light
+    from view import check_view
 
 FPS = 24
 MIN_SHOT, MAX_SHOT = 1.0, 8.0
@@ -170,7 +178,7 @@ def _check_action(action, where, seconds, characters, problems, known, room):
                 problems.append(f"{where}: {action['move']} would land after the shot has ended.")
 
 
-SHOT_FIELDS = ("sfx", "visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins")
+SHOT_FIELDS = ("sfx", "visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins", "view", "light", "shows")
 
 
 def visible_ids(shot, characters):
@@ -216,6 +224,14 @@ def _check_stage(shot, characters, problems, things=()):
     begins = shot.get("begins", {})
     if not isinstance(begins, dict) or any(who not in cast or posture not in motion.POSTURES for who, posture in begins.items()):
         problems.append(f"{where}: begins says how somebody in the picture is at the start: {', '.join(motion.POSTURES)}.")
+    if "view" in shot:
+        problems += [f"{where}: {problem}" for problem in check_view(shot["view"])]
+        if "begins" not in shot:
+            problems.append(f"{where}: a camera in words needs begins, how everybody is at the start.")
+    if "light" in shot:
+        problems += [f"{where}: {problem}" for problem in check_light(shot["light"])]
+    if "shows" in shot:
+        problems += [f"{where}: {problem}" for problem in check_shown(shot["shows"], cast)]
     again = shot.get("goes_on")
     if again is not None and (not is_number(again) or not 0 <= again <= 1):
         problems.append(f"{where}: goes_on must be 0 to 1: how many seconds of the shot before are shown again.")
@@ -512,13 +528,15 @@ def check_setting(place):
 
     if not isinstance(place, dict) or not isinstance(place.get("name"), str) or not 1 <= len(place["name"].strip()) <= 160:
         return ["Give the location a short name."]
-    if place.get("surface") not in SURFACES or not within(place, LIGHT) or not all(colour(place.get(c)) for c in ("sky", "horizon", "ground")):
+    if place.get("surface") not in (*SURFACES, *(places.GROUNDS if "place" in place else ())) or not within(place, LIGHT) or not all(colour(place.get(c)) for c in ("sky", "horizon", "ground")):
         return ["Check the surface, lighting and hex colours of the location."]
     if "art" in place:
         art = place["art"]
         if (not isinstance(art, dict) or not within(art, ART) or type(art.get("hold")) is not int
                 or not colour(art.get("outline")) or not colour(art.get("rim"))):
             return ["Check ink and rim colours, shadow threshold, saturation, glow and held frames."]
+    if "place" in place:  # described in words, and not as layers of simple shapes
+        return places.check_place(place["place"]) + (["A place in words has no layers."] if "layers" in place else [])
     layers = place.get("layers")
     if not isinstance(layers, list) or not 1 <= len(layers) <= 12:
         return ["Use 1 to 12 layers of scenery."]

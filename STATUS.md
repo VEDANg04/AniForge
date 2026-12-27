@@ -1,6 +1,104 @@
 # Status
 
-Updated 27 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+Updated 28 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+
+## Stages 3 to 5 together with the sound effects and the motion review, Mac side, 28 December
+
+`main` (`484512d`) is merged into the branch `stage3-camera`. Both sides keep their features.
+
+| Item | Result |
+|---|---|
+| Tests | 512 without Blender and 41 with it, all passed on the merged code |
+| Pictures of stage 5 | 82 pictures of three shots, drawn before and after the merge. Two shots are equal, the third differs by at most 5 of 255 in a few pixels, as much as two runs of the same code |
+| Pictures of the local director | 158 pictures of a catch and a pinned jewel, before and after the merge: at most 1 of 255 different |
+| Sound of the six stage 5 films | Mixed with the new sound effects without an error. **Nobody has listened to them yet**, and the finished films still have their old sound |
+| New rules where both meet | An action that is shown again makes no second step, cloth or impact sound. A cue that somebody chose is always heard. If a cut between two pictures of one action moves, or one of them is deleted, chosen cues keep their moment |
+
+**Untested:** Windows with the merged code. The picture version of `main` is newer, so older projects draw their pictures again.
+
+## Film quality, stage 5: light, lens, effects and close-ups, Mac side, 28 December
+
+Until now the actors were lit as by day in every place, everything in a picture was equally sharp, and nothing flew but rain and grey dust. Now the place gives the actors its light, the camera has a lens, and a model says in words what is in the air of this film, where its light turns, and what bursts, glows or trails at its big moments. **It never writes a number of a particle or a lamp.**
+
+| Item | Result |
+|---|---|
+| The actors stand in the light of their place | The colour of the sun and of the shadow, a second darker tone where a body turns right away from the light, two lamps or flames near them, and a bright edge on the side of the strongest light. Skin has a warmer shade than cloth. Works for designed, made and imported characters, for robots and animals |
+| What a shot can want | Light from behind, from one side, from below, even, or only a silhouette. Nine moods of the colours, from `warm` to `black_white`. A focus that goes from one face to the other, to what the hand holds, or into the distance. A mood that the place has already is left out, so that the few other shots stand out. Behind black shapes the sun or the moon comes as large as in drawn films |
+| Lens | Soft in front and behind, as much as fits the size of the picture. Everybody who is seen stays sharp. If a blade comes at the audience, the whole shot has less blur |
+| Effects that are made for one film | 18 shapes from a petal to a flash of lightning, 8 ways to move, 10 places where they belong, any two colours. All 1,440 combinations are built in Blender in the tests, and a render that was stopped goes on with the same picture. What was invented is seen at least once, also if the model has only filmed a face |
+| The air of a place | Falling snow, petals, dust in the light, moths, mist. Sunbeams fall between trees and through haze |
+| By itself | Breath in the cold, snow or water under fast feet, soft dust where somebody comes down, the path of a blade in the air |
+| Shots of a ball | A foot that meets a ball counts as a blow: impact frame, a shaking camera, and three pictures of it instead of one |
+| In the app | **Shots** has three choices for light, colours and focus of each picture, and lists the effects that were made for this film, each with **Remove**. The **Place** panel lists what is in the air. All of it can be undone. If a cut is moved, an effect stays at its moment |
+| "Ask Sarvam for a change" with the real model | Works. "Red embers rise around her, and the picture looks like an old memory" and "Light him from below, as if by a fire, and blur everything around him" did exactly that, in 2 seconds for 0.17 credits each |
+| Five known scenes and one that is new, through the app window | Works, 6 of 6, 79 pictures. The new one was written for this stage: a duel on a frozen lake with blue flames, splinters of ice, a ribbon of light and lightning. Every picture was looked at, and corrected films were made again from the saved answers of the models |
+| Whole films as a viewer sees them, measured without drawing (`tests/probe_film.py`) | Works for the six films, no problem in 79 pictures |
+| The blind viewer | Events understood: football 71, robot 67, station 64, guitar 62, frozen lake 60, duel 50 %. Stage 4 had: guitar 69, duel 65, station 60, robot 60, football 43 %. In the first try of this stage football and station had 43 %. Three rules made the difference: whoever kneels at the start of a shot is first seen from head to foot, a cut waits until somebody has sunk down, and in a wide picture the camera shows the face of whoever does something. **In the duel nobody recognises the sweep of the legs.** The judge sees 9 to 12 stills of each action, so black-and-white frames and quick cuts count against a film |
+| Tests | 471 without Blender and 41 with it, all passed |
+| Old films | Three shots of the stage 2 films, 262 pictures, drawn again, are the same as with the code of `main`, pixel by pixel |
+| Drawing time, nothing else running | 0.27 to 0.55 seconds for a picture. The frozen lake takes longest: two people, a forest, 620 flakes, flames and lightning. After stage 4 it was 0.24 to 0.45. The limit that the owners agreed on is 0.56, **so there is no room left for more in a full picture** |
+| Cost | The words of a film, from the idea to script and voices, cost about 0.85 credits. This stage used 7.5 credits. 87.2 of the 100 credits for all stages are used |
+
+**Found by looking at the films, and fixed:** Every lock of hair had a dotted bright edge, because this edge is thinner than a pixel. Now the bright line follows the whole head. Dust was first a heap of hard discs, then balls of cotton, and floated at the height of the hips of a girl who had landed. The old dust put grey boulders in front of her face. A model filmed the overhead kick of a film from the belly upwards, so nobody saw the ball. Mist on the ground turned a yellow coat brown. The focus went to the man whose eyes the camera had borrowed, and the whole picture was blurred. A blade that came at the audience was a blue spot. The arm of the guitar player went through his guitar. A silhouette "in front of the moon" stood in front of a mountain. Pale skin turned purple in the shade of a sunset, and brown at night. A model wrote "rain" once more as snow. A man who "lies there and breathes hard" got up first. Blue flames were green, burned only at the tip of the sword, and nobody saw them, because the picture showed the face. **Two crashes:** a room with windows down to the floor stopped the renderer, and so did every character of the character maker in the new code. The first came from stage 4. Both are fixed and tested.
+
+**Still weak:** An axe that misses stops at the height of the hips, so the splinters of ice fly there and not from the ground. An effect belongs to one action: flames that run up a blade are gone in the next shot, unless the model lists them there again. It is told to now, but no film was made with that yet. Models like the new words: nearly every shot of a film gets some light of its own, although they are asked for two to five. Everything that flies is a flat form that faces the camera. Lamps light the actors without a shadow. Behind a close face there is mostly a soft wall of colour. White hair turns lilac in the shade of a sunset.
+
+**Untested:** Windows. Films in Hindi and Marathi with the new light. Full quality for a whole film. No owner has seen these films yet.
+
+## Film quality, stage 4: places and objects, Mac side, 27 December
+
+Until now a place was made of 25 simple blocks, and most of what the user had described was missing: a classroom was two walls and a board, a station was a floor. Now a model describes the whole place in words: the kind of space, the light, the sky, the ground, its houses, plants and things, each with a colour, a number, a word for where it is, and the words of the scene that ask for it. **The model never writes a coordinate.** This computer finds a spot for everything, grows the plants, raises the houses, and clears the view for every shot.
+
+| Item | Result |
+|---|---|
+| What can be described | 9 kinds of space from an open field to a cave, 9 times of day, 17 grounds. Plants grow from 12 forms, 9 leaves and 9 flowers in any colour, so a plant that does not exist is no problem. Houses are raised from 12 walls, 12 roofs, 12 kinds of windows and 18 extras. 148 things are ready by name, from a school desk to a rickshaw. Up to 4 things for which there is no word are built for the film from simple forms |
+| What the app puts right by itself | Nothing modern in an old place, no pond on a roof, no throne without a king, no ladder that leans on a train. What the scene names and the model has forgotten is added, in the colour of the scene: the model had left out "a long dark blue train". Large surfaces get calmer colours than the actors. Light falls in where the windows are |
+| Any answer of the model | 300 answers without any sense became places that pass the checks. In 120 more, nothing stands inside something else, outside of its room, or where an actor goes. Nine of them, one for each kind of space, were built in Blender, and from 7 random places nothing stood in front of the actors. All of this is in the tests |
+| Stage hands | The place is the same in all shots, but for each shot everything goes away that stands between the camera and the actors, that somebody would walk into, or that would cut the picture in two. Behind a wall that goes away the room continues. A wide picture gets something low near the camera. Grass grows only where one looks, stays low where somebody goes and never covers a face |
+| The **Place** panel on the **Idea** screen | Lists everything with the reason why it is there. A number can be changed and everything can be removed, and hardly anything else moves. What has found no room is named |
+| "Change this place" with the real model | Works. "It is Diwali now: strings of lanterns over the ground and many oil lamps along the fence. No scooter and no water tanks." did exactly that and nothing else, in 8 seconds for 0.3 credits |
+| Five complete scenes, the same as in stages 2 and 3, typed into the app window | Works, 5 of 5. Every picture was looked at. After the last corrections all five were made once more from the saved answers of the models |
+| Whole films as a viewer sees them, measured without drawing (`tests/probe_film.py`) | Works for the five films, no problem in 61 pictures |
+| The blind viewer | Events understood: guitar 69, duel 65, station 60, robot 60, football 43 %. Stage 3 had: guitar 56, duel 57 and 68, station 73, robot 68, football 68 %. **So for this judge the films are no easier to understand than before, and football is harder.** It is only asked what the bodies do, never how the place looks, and every film has a new script. In the football film the giant crosses his arms with his back to the camera, and nobody can see from a half picture that he is on his knees. It still helped: rain fell through the roof of the platform, the clock hung in the air, and a pale patch on the blackboard looked like a blade. All three are changed |
+| Old films | Three shots of the stage 2 films, 262 pictures, drawn again, are the same as with the code of `main`, pixel by pixel |
+| Drawing time, nothing else running | 0.24 to 0.45 seconds for a picture, a crowded roof takes longest. After stage 3 it was 0.31. The limit that the owners agreed on is 0.56. A place is built in under a second |
+| Cost | A place costs 0.22 to 0.32 credits, a thing without a word 0.07. A whole film from the idea to the script and the voices costs about 0.8. This stage used 12.5 credits, most of it to try about 25 different places. 79.6 of the 100 credits for all stages are used |
+
+**Found by looking at the films, and fixed:** everything was orange in a sunset, because the red tiles were lit by a red sun. "A soft light in the chest of the robot" put a chest of drawers into the snow. A ladder stood behind a head like antlers. The wall behind the camera had gone away, but the camera still believed in it and filmed a boy from the ceiling. "Dust in the light" became a cloud of dust at the feet of a boy who tiptoes. Now it floats in the sun. A man who was kicked off his feet fell, flew up and fell once more, because the model had written the fall twice. A hand with a sword hid the face behind it. A moon was built as an object and hung in the garden. A bare birch had leaves. White speed lines crossed the face of somebody who runs. A man who lies on his back and laughs was seen over the top of his head, so there was only hair.
+
+**Still weak:** The actors are lit as by day, also at night beside a lamp, so they do not quite belong to the place. No snow, leaf or petal falls yet. Both belong to the next stage. Things with a name were made by hand: the same bench stands in every film, in other colours and with other wear. What has no name is built from simple forms and looks simple. The letters on the sign of the station are only blocks. Behind a very close face there is mostly a blurred wall. The model decides anew each time, so the same idea gives a different place in every run.
+
+**Untested:** Windows. Films in Hindi and Marathi with the new places. Full quality for a whole film. No owner has seen these films yet.
+
+## Film quality, stage 3: the camera, Mac side, 27 December
+
+Until now a shot had one of 12 cameras, mostly level and from the side, every shot was one picture, and none could show a hand, a foot or only the eyes. Now the director describes every picture in words: what is seen, how large, from where, from which height, through which lens, how tilted, and how the camera moves. **The model never writes where a camera stands.** This computer tries up to 28 places that fit the words, or all sides if none of them is good, measures what can be seen from each, and takes the best. That costs no request.
+
+| Item | Result |
+|---|---|
+| One action in several pictures | Works. A blow is shown by up to four pictures: the eyes before it, both fighters from head to foot, the blow itself from very near or through the eyes of the other one, and what it did. The film cuts shortly before a blow lands. A hand or a foot from very near shows the blow once more, after it was seen as a whole, and it is heard only once. Pictures without speech last 0.4 seconds or more |
+| What the app puts right by itself | The first picture shows the place. A fight, fall, jump or run is seen from head to foot for nearly half of its time. No cut looks away before half of an action was seen. Until a blow lands both fighters are in the picture. Whoever speaks is seen. Two pictures in a row are never alike. Calm scenes keep at most two pictures, and a long picture from far away goes nearer when somebody begins something. Whoever is alone in a picture has room in front of the eyes |
+| Any answer of the model | 600 random directions became 600 films that pass the checks. Before, 6 in 100 lost the whole direction, for example because one blow would have landed after the end of its shot. A smaller version is a test |
+| The **Shots** screen | Shows the camera as a sentence and as eight fields. A new choice wins, and a word that contradicts it changes with it. Undo works. If no place fits, a simple camera is used and the screen says why, for example because a wall is in the way |
+| "Ask Sarvam for a change" for an action with several pictures | Works, tried twice with the real model on the duel. "Film this picture from straight above" changed only that picture (0.13 credits). "She should block the sword instead of ducking, and then kick him away. Show it in three pictures" gave a new action with three pictures (0.29). The window lists only what is different |
+| Another length, or deleting a picture, in the middle of an action | Works. Only the cut moves, and a deleted picture leaves its part to the next one. Before, a duck could have come too late for the sword |
+| Five complete scenes, the same as in stage 2, typed into the app window | Works, 5 of 5. As long as before, but 69 pictures instead of 37, 2.3 seconds each instead of 4.2, the shortest 0.46, and 43 different cameras instead of 9. Every picture was looked at in eight steps. The last improvements of the cuts were applied to three of the films from the saved answers of the models, without new requests |
+| Whole films as a viewer sees them, measured without drawing (`tests/probe_film.py`) | Works for the five films, no problem in 69 pictures: what the words name is in the picture and nothing stands in front of it, every blow is seen, whoever speaks is seen, the camera does not jump, is not in the ground, in a wall or in a body, and stays on its side of the stage. The check found all five kinds of cameras that were broken on purpose |
+| The blind viewer | Events understood: station 73 %, robot 68 %, football 68 %, duel 57 and 68 % in two drawings, guitar 56 %. Stage 2 had 77, 62, 71, 68 and 72 %. **So for this judge the new camera makes the films no easier to understand, and rather a little harder.** It only sees still pictures, and with quick cuts it gets fewer of each movement. It still helped: a girl ran "towards nobody", because only she was in the picture, and nobody understood a sweep that was cut to a boot too early. Both are changed, and football went from 44 to 68 %. A part of that may be luck, because this judge is not steady |
+| Cost | This stage used 14 credits, for 14 runs from an idea to a script, two rounds of plans before that, 8 visits of the blind viewer and two changes of a shot. The guitar film with its script, look, place and guitar cost 0.44. 67 of the 100 credits for all stages are used |
+| Drawing time, nothing else running | 235 seconds for a duel of 747 frames, which is 0.31 seconds for a picture. Before stage 1 it was 0.28, after stage 2 0.33. The search for the camera is included |
+| Imported characters and those of the character maker | Work, tried with one scene of ten pictures in Blender, not in a whole film. The camera never looks up at an imported character, because nobody knows whether they wear a skirt |
+| Full quality | One shot of the duel drawn in 1920 x 1080. The whole films were only drawn as previews |
+
+**Found by looking at the films, and fixed:** a fox was filmed from its side as if it wore a dress, because its design has a field for clothes that means nothing for a fox. The winner jumped up and cheered, and the film showed the loser meanwhile. Half of a fighter stood at the edge of the picture. A foot that kicks was filmed where the body stood, so the picture was empty. A hand was filmed from behind the fox that sniffed at it. A camera that rises jerked when somebody landed. An old man who lay on his back seemed to stand in front of a wall. Two pictures of somebody who lies there were nearly the same. "Goes nearer" went farther away from a face. Whoever stood up in a picture through the eyes of the other one lost the head, **and our own check had the same blind spot as the camera**, so it now also asks a simple question: is the head in the picture?
+
+**Found in the script, not in the camera:** a model gave the words of the brother to the sister, and in the next try wrote "[growl]" instead of the words that the user had put in quotation marks. Words in quotation marks are now taken as they are, and "He says" decides who speaks if there is only one man. A guitar that lay on the ground first was built as a thing that stays there, and the boy played the air. What somebody does with an object now says how it is held.
+
+**Old films:** three shots of the stage 2 films, 262 pictures, drawn again, are the same as with the code of `main`, pixel by pixel. They keep the 12 old cameras.
+
+**Still weak:** the places. Behind a close face there is often only a plain wall or a hill, and the same scene once got a dark, empty football ground. A sword that is pointed at the audience cannot be seen, because it is only a dot. Whether the cuts are exciting depends on the answer of the model, which is different every time.
+
+**Untested:** Windows. Films in Hindi and Marathi with the new camera. No owner has seen these films yet.
 
 ## Film quality, stage 2: bodies that act, objects, and a camera that shows it, Mac side, 27 December
 
@@ -24,7 +122,7 @@ Now the model only directs with words. It gets the whole scene and picks from 11
 
 **Still weak:** the places. Walls are plain boxes, a paper lantern may hang where none belongs, and the end of the platform is empty. There is no plain shirt or jersey, so a football shirt becomes an open jacket. Long coats and robes cut through a knee when somebody kneels. Two swords can cross in front of two people who only stand there. These belong to the stages for places and for characters.
 
-**Untested:** Windows. Hindi and Marathi films with the new directing. No owner has seen these films yet.
+**Untested:** Windows. Hindi and Marathi films with the new directing. The Mac owner has seen the five films and approved them.
 
 ## Film quality, stage 1: smooth movement, Mac side, 26 December
 

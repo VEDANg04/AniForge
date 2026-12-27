@@ -110,6 +110,7 @@ def render_frames(studio, shot, catalogue, place):
     finally:
         scene.remove()
     (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION, "footsteps": footsteps}) + "\n", encoding="utf-8")
+    return scene.note
 
 
 def render_still(studio, shot, catalogue, target):
@@ -128,6 +129,7 @@ def render_still(studio, shot, catalogue, target):
         save(studio, target)
     finally:
         scene.remove()
+    return scene.note
 
 
 def outdated(place):
@@ -172,6 +174,7 @@ def render_job(folder):
             ready = all((target / f"{i:04d}.png").is_file() for i in rendered_frames(shot))
             if "direction_notes" in shot:
                 ready = ready and (target / "take.blend").is_file() and (target / "checks.json").is_file()
+        note = None  # what the app tells the user about this shot
         if not ready:
             cast = {c["id"]: c for c in job["characters"]}
             visible = shot.get("visible", list(cast))
@@ -190,10 +193,10 @@ def render_job(folder):
                     issues = check_setting(setting)
                     if issues:
                         raise ValueError(issues[0])
-                studio = Studio(dict(job, setting=setting, style=shot.get("look", job.get("style", "cel")), characters=[cast[i] for i in visible], shots=[shot]), folder)
+                studio = Studio(dict(job, setting=setting, style=shot.get("look", job.get("style", "cel")), characters=[cast[i] for i in visible], shots=[shot], film=job["shots"]), folder)
                 studio.signature = signature
-            (render_still if still else render_frames)(studio, shot, catalogue, target)
-        tell(event="shot_done", shot=shot["id"], reused=ready)
+            note = (render_still if still else render_frames)(studio, shot, catalogue, target)
+        tell(event="shot_done", shot=shot["id"], reused=ready, **({"note": note} if note else {}))
     if not still and all((one / "done.json").exists() for one in place.values()):
         # Earlier caches have only frame counts. The mixer can reconstruct a default stride.
         for shot in job["shots"]:
