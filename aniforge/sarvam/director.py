@@ -12,6 +12,7 @@ import unicodedata
 
 from ..shared import cues, formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
+from ..shared.job import together
 from .client import SarvamError, Unfinished
 from .staging import speaking_seconds
 
@@ -240,6 +241,35 @@ def frame_gesture(shot):
         shot["camera"] = "pull_back_slow"
 
 
+SAYS = re.compile(r"\b(?:says?|said|shouts?|whispers?|asks?|answers?|replies|calls?|yells?|screams?|murmurs?|mutters?|tells?|adds?|speaks?)\b", re.I)
+HE_OR_SHE = {"he": r"\b(man|boy|king|prince|father|brother|son|uncle|grandfather|husband|monk)\b", "she": r"\b(woman|girl|lady|queen|princess|mother|sister|daughter|aunt|grandmother|wife|nun)\b"}
+
+
+def who_says(idea, words, characters):
+    """The character who says these words in a scene, if the sentence before them leaves no doubt: `He says: "Do not cry."` Otherwise None."""
+    at = next((found.start() for found in re.finditer(r"[\"“]([^\"“”]{2,160})[\"”]", idea) if found[1].strip().lower() == words.strip().lower()), None)
+    before = re.split(r"[.!?\n\"“”]", idea[:at])[-1] if at else ""
+    if not SAYS.search(before):
+        return None
+
+    def is_one(character, word):
+        first = min(((found.start(), one) for one, kind in HE_OR_SHE.items() if (found := re.search(kind, character.get("description", ""), re.I))), default=(0, None))[1]
+        return first == word
+    named = {c["id"] for c in characters if re.search(rf"\b{re.escape(c['name'])}\b", before, re.I)}
+    for word in {word.lower() for word in re.findall(r"\b(?:he|she)\b", before, re.I)}:
+        fits = {c["id"] for c in characters if is_one(c, word)}
+        named |= fits if len(fits) == 1 else {None}  # two women: nobody knows who "she" is
+    return next(iter(named)) if len(named) == 1 else None
+
+
+def own_words(quoted, lines):
+    """The lines of the answer with the words that the user has written, in the user's order. A model once wrote "[growl]" in their place."""
+    plain = lambda text: re.sub(r"\W+", " ", text.lower()).strip()
+    if not lines or any(re.search("[\u0900-\u0dff]", words) for words in quoted):  # words in an Indian script are translated first
+        return lines
+    return [{**next((line for line in lines if plain(line["meaning"]) == plain(words)), lines[min(n, len(lines) - 1)]), "meaning": words.strip()} for n, words in enumerate(quoted)]
+
+
 def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, direct=None):
     """Story in English, then the words in one language at a time, then the shots.
 
@@ -277,8 +307,9 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
                 continue
             characters.append({"id": _name_id(person["name"], [*(episode or {}).get("series_cast", []), *(c["id"] for c in [*roles.values(), *characters])]), "name": person["name"].strip(),
                                "language": language, "description": described(person), "voice_brief": person.get("voice_brief", "")})
-        for number, line in enumerate(answer["lines"], 1):
-            lines.append({"id": f"line_{number:02}", "who": characters[int(line["who"]) - 1]["id"], "direction": line["direction"],
+        for number, line in enumerate(own_words(quoted, answer["lines"]) if quoted else answer["lines"], 1):
+            speaker = quoted and who_says(idea, line["meaning"], characters)  # a model once gave the words of the brother to the sister
+            lines.append({"id": f"line_{number:02}", "who": speaker or characters[int(line["who"]) - 1]["id"], "direction": line["direction"],
                           "sound": line["sound"], "text": line["meaning"], "meaning": line["meaning"]})
         if silent and lines:
             return None, ["Return an empty lines array for a silent film."]
@@ -599,9 +630,12 @@ def change_line(project, line_id, **changes):
 
 
 def apply_edit(project, edit):
-    """The project after an approved edit."""
-    changed = {**project, "shots": _with(project["shots"], edit["shot"])}
-    return change_line(changed, edit["shot"]["line"], **edit["new_line"]) if edit["new_line"] else changed
+    """The project after an approved edit. `shots` take the place of all pictures of one action."""
+    shots, new = project["shots"], edit.get("shots") or [edit["shot"]]
+    same = together(shots, new[0]["id"]) if "shots" in edit else [new[0]["id"]]
+    at = [one["id"] for one in shots].index(same[0])
+    changed = {**project, "shots": [*shots[:at], *new, *shots[at + len(same):]]}
+    return change_line(changed, next(one["line"] for one in new if one["line"]), **edit["new_line"]) if edit["new_line"] else changed
 
 
 def review_still(sarvam, picture):
@@ -622,14 +656,16 @@ def review_still(sarvam, picture):
     return {k: v.strip() for k, v in answer.items()}
 
 
-def _redirect(sarvam, project, shot, line, wish):
-    """The same for a shot that was directed action by action. The words of the line change only if the user talks about them."""
+def _redirect(sarvam, project, shot, wish):
+    """The same for a shot that was directed action by action, with all pictures of its action. The words of the line change only if the user talks about them."""
     from . import choreographer
-    new_line = None
+    spoken = [one.get("line") for one in project["shots"] if one["id"] in together(project["shots"], shot["id"])]
+    line, new_line = next((l for l in project["lines"] if l["id"] in spoken), None), None
     if line and re.search(r"\b(line|says?|words?|voice|speaks?|angr\w+|quiet\w*|loud\w*|whisper\w*|shout\w*|sad\w*|happ\w+)\b", wish, re.I):
         new_line = _new_line(sarvam, project, shot, line, wish)
-    summary, new = choreographer.redirect(sarvam, project, shot, wish)
-    edit = {"summary": summary, "shot": full_shot(new), "new_line": new_line}
+    summary, shots = choreographer.redirect(sarvam, project, shot, wish)
+    shots = [full_shot(one) for one in shots]
+    edit = {"summary": summary, "shot": next((one for one in shots if one["id"] == shot["id"]), shots[0]), "shots": shots, "new_line": new_line}
     after = apply_edit(project, edit)
     # Whoever ends up somewhere else in this shot also starts there in the next one.
     problems = formats.check_shots(after["shots"], [l["id"] for l in after["lines"]], [c["id"] for c in project["characters"]], None, project.get("things", ()))
@@ -659,7 +695,7 @@ def propose_edit(sarvam, project, shot_id, wish):
     line = next((l for l in project["lines"] if l["id"] == shot["line"]), None)
     people = [c["id"] for c in project["characters"]]
     if any("how" in action for action in shot["actions"]) or "begins" in shot:
-        return _redirect(sarvam, project, shot, line, wish)
+        return _redirect(sarvam, project, shot, wish)
 
     def build(answer):
         new = {k: answer["line"][k] for k in spoken} if line else None

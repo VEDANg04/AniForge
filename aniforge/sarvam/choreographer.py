@@ -9,24 +9,18 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from ..shared import formats, motion, world
+from ..shared import formats, motion, view, world
 from ..shared.formats import CATALOGUE, _list, _number, _object, _one_of
-from . import staging
+from ..shared.job import takes, together
+from . import cutting, staging
 from .client import SarvamError
 from .director import PlanError, _ask, excludes_rain
 
 AT_ONCE = 3
-MOST_THINGS, MOST_ACTS, MOST_SHOTS = 4, 7, 24
+MOST_THINGS, MOST_ACTS, MOST_SHOTS, MOST_VIEWS = 4, 7, 24, 4
 STARTS = ("as_before", "stand", "crouch", "kneel", "knees", "sit", "lie_back", "lie_front", "curl")
 STANDS = ("facing", "side_by_side", "one_behind_the_other", "back_to_back")
-SHOWS = {
-    "wide_two": "everybody from head to foot, seen from the side, with much of the place. For openings, meetings and the end",
-    "low_side_track": "everybody from head to foot, nearer and lower, goes along with the movement. The best one for fights, runs, falls and jumps",
-    "orbit": "from head to foot, circles slowly. For a big moment, a dance, a stand-off", "low_angle": "from below, one person from the hips up, looks mighty or dangerous",
-    "close_up": "the face", "push_in_gentle": "from the chest slowly towards the face, for a line", "push_in_slow": "from the chest close to the face, for a decision or a shock",
-    "pull_back_slow": "from the chest back to the whole body, for loneliness or an ending", "over_shoulder": "past the shoulder of the other one onto the face, for talk between two who stand",
-    "snap_zoom": "jumps onto the face, for a sudden shock", "drift_slight": "the chest and face, drifts a little, uneasy", "fixed": "the chest and face, does not move",
-}
+SHOWS = ("all", "one", "hand", "foot", "object", "eyes")  # whose hand it is, or who the one is, says `on`
 
 
 def _words(names=None):
@@ -56,10 +50,10 @@ The fields of a shot:
 - shows: what the audience sees, in one sentence.
 - start: the posture of each character when the shot begins, in the order of the characters. as_before: as the shot before has left them, in the first shot they stand. If the scene says that somebody is already in another posture, name it: stand, crouch, kneel (on one knee), knees (on both knees), sit, lie_back, lie_front (on the belly) or curl (curled up on the side). Somebody who sleeps, freezes or has fallen before the film does not stand.
 - line: number of the line that is spoken in this shot, or 0. Every line is used exactly once, in order. One line for each shot. A speaking shot shows the speaker, and the speaker does something small.
-- visible: the numbers of the characters in the picture. on: the one whom the camera is about, or 0 for all of them.
+- visible: the numbers of the characters who are there in this shot.
 - stand: how they stand at the start of the shot. facing: they look at each other. side_by_side: next to each other, both turned to the camera. one_behind_the_other: both go in the same direction, for a chase or a walk together, and first is the number of the one in front. back_to_back.
 - apart: touching, near (an arm's length), normal (a few steps) or far (across the place).
-- camera: {'; '.join(f"{name}: {what}" for name, what in SHOWS.items())}. Change it from shot to shot.
+- views: 1 to {MOST_VIEWS} pictures of the same shot. See "How to film it".
 - effects: usually none. {', '.join(name for name in CATALOGUE['effects'] if name != 'title_card')}. Rain only if it rains in the scene. dust for falls and slides, impact_frame and shake_strong only for the one or two hardest hits, energy_glow only for supernatural power.
 - strength: 0 to 1, how strongly it is acted.
 - acts: 1 to {MOST_ACTS} actions, in the order in which they happen.
@@ -75,14 +69,45 @@ The fields of an action:
 - Somebody who wants to hit, hug or give something far away first does run or walk with to=partner.
 - An action takes the seconds in brackets. A shot may take at most 8 seconds.
 
-things: objects that the scene really needs in somebody's hands or right in front of them, at most {MOST_THINGS}. Never a character, a part of a body, clothes, furniture of the place or a vehicle. because: copy the words of the scene that ask for it. If two people fight with weapons, each of them needs one. from_start is true if the character has it from the first shot on, false if it is picked up later. hold: {'; '.join(f"{name}: {what}" for name, what in world.HOLDS.items())}. look: shape, parts, size in centimetres, materials and colours, so that somebody can build it. Original design, no brand and no logo.
+How to film it. The app finds the exact place of the camera. You choose with words, like a director of action anime who wants to thrill the audience:
+- A shot has 1 to {MOST_VIEWS} views. The first one begins with the shot. Every further one is a cut to another place, while the action goes on. from_act: the number of the action with which it begins. Two views with from_act 1 are a short look before anything happens, and then the action. A number after the last action is a picture of what it has done to somebody. on_hit: true if the film cuts right before the blow of this action lands and shows the blow from the new place.
+- on: the number of the character whom this picture is about. show: all is everybody, one is that character, and hand, foot, object or eyes is a part of them.
+- size: {'; '.join(f"{name} is {what}" for name, what in view.SIZE.items())}.
+- side: {'; '.join(f"{name} is {what}" for name, what in view.SIDE.items())}.
+- height: {'; '.join(f"{name} is {what}" for name, what in view.HEIGHT.items())}.
+- lens: {'; '.join(f"{name} is {what}" for name, what in view.LENS.items())}. tilt: none, slight or strong.
+- move: {'; '.join(f"{name}: the camera {what}" for name, what in view.MOVE.items())}.
+
+Pictures that work, to choose from and to vary (show size side height lens tilt move):
+- the place: all far quarter low wide none rise, or all far side high wide none sink
+- eyes before a fight or a decision: eyes detail front level long none push_in
+- the hand at the weapon, the foot that steps forward: hand detail quarter low wide slight still, foot detail side ground wide slight still
+- the blow at the audience, on the attacker, on_hit true: one half partner low extreme strong still
+- the kick or the sweep where it lands, on_hit true: foot detail side ground wide slight still
+- everything at a glance: all whole side low wide slight follow, or all whole quarter level normal none hand_held
+- the fall and the one who lies there: one whole quarter ground wide slight hand_held, or all whole side top normal none orbit
+- a run: one whole quarter low wide slight follow, foot detail side ground wide none follow, one half front level long none follow
+- strength: one half front ground wide slight rise. Small, lost or lonely: one far front high wide none pull_out
+- a shock: one face front level wide slight crash_in. A sudden look from one to the other: one half quarter level normal none whip
+- a feeling: one face quarter level long none push_in. A hug, a dance, a stand-off: all half quarter level long none orbit
+- talk: one half quarter level normal none drift, or one face quarter level long none push_in
+
+Rules for the pictures:
+- If the scene says how a shot is filmed, one of its views does exactly that.
+- Talk and quiet acting get one view, seldom two. A fight, a fall, a jump, a chase and the biggest moment of the film get 3 or 4: a look before, the action as a whole, the moment that counts from a daring place, and what it did.
+- A view shows somebody while they do something: from_act is an action of the one in on, or one that is done to them. Nobody cheers, cries or falls outside of the picture.
+- The audience has to understand: every fight, fall, jump and run has one view with size whole. An action shorter than one second gets no view of its own, except on_hit.
+- Every cut changes size and height, also from one shot to the next. In a film with action use at least five different heights and sides, both eyes and hand or foot, and once a blow or a leap that comes at the audience.
+- tilt strong and lens extreme only in the two or three strongest moments. Talk has tilt none.
+
+things: objects that the scene really needs in somebody's hands or right in front of them, at most {MOST_THINGS}. Never a character, a part of a body, clothes, furniture of the place or a vehicle. because: copy the words of the scene that ask for it. If two people fight with weapons, each of them needs one. from_start is true if the character has it from the first shot on, false if it is picked up later. hold is how it is held once somebody has it, also if it lies on the ground before: {'; '.join(f"{name}: {what}" for name, what in world.HOLDS.items())}. look: shape, parts, size in centimetres, materials and colours, so that somebody can build it. Original design, no brand and no logo.
 
 The actions:
 {_words()}
 
 Example. "He swings at her head. She ducks, spins and kicks his legs away. He crashes onto his back. She gets up and holds the blade at him": two shots.
-Shot 1, low_side_track, facing, near: 2 slash at=head to=partner then; 1 duck with; 1 sweep to=partner then; 2 swept with.
-Shot 2, low_angle, on 1: 1 rise then; 1 aim to=down then."""
+Shot 1, facing, near: 2 slash at=head to=partner then; 1 duck with; 1 sweep to=partner then; 2 swept with. Views: on 2 eyes detail front level long push_in, from_act 1; all whole side low wide slight follow, from_act 1; on 1 foot detail side ground wide slight still, from_act 3 on_hit true; on 2 one whole quarter ground wide slight hand_held, from_act 4.
+Shot 2, she is above him: 1 rise then; 1 aim to=down then. Views: on 1 one half partner ground wide rise, from_act 1; on 2 one face quarter top long push_in, from_act 3."""
 
 FORM_RULES = """You build one object for a 3D anime film from simple forms. Output one compact plan, no code. Centimetres. Original design, no brand, no writing.
 Forms:
@@ -135,13 +160,18 @@ def _maybe_one(names):
     return _one_of(("none", *names))
 
 
-def shot_schema(people, lines, things):
+def view_schema(people):
+    whole = lambda low, high: _number(low, high) | {"type": "integer"}
+    return _object(on=whole(1, people), show=_one_of(SHOWS), **{key: _one_of(view.FIELDS[key]) for key in ("size", "side", "height", "lens", "tilt", "move")}, from_act=whole(1, MOST_ACTS + 1), on_hit={"type": "boolean"})
+
+
+def shot_schema(people, lines, things, views=MOST_VIEWS):
     """One shot, as the director of the action writes it."""
     text = {"type": "string", "minLength": 1, "maxLength": 220}
     whole = lambda low, high: _number(low, high) | {"type": "integer"}
     act = _object(who=whole(1, people), do=_one_of(motion.ACTIONS), when=_one_of(("then", "with")), to=_maybe_one(motion.TO), manner=_maybe_one(motion.MANNERS), at=_maybe_one(motion.HEIGHTS), side=_maybe_one(motion.SIDES), free_hand=_maybe_one(motion.HANDS),
                   metres=_number(0, 12), thing=whole(0, things))
-    return _object(shows=text, start=_list(_one_of(STARTS), people, people), line=whole(0, lines), visible=_list(whole(1, people), 1, people), on=whole(0, people), stand=_one_of(STANDS), apart=_one_of(staging.APART), first=whole(0, people), camera=_one_of(SHOWS),
+    return _object(shows=text, start=_list(_one_of(STARTS), people, people), line=whole(0, lines), visible=_list(whole(1, people), 1, people), stand=_one_of(STANDS), apart=_one_of(staging.APART), first=whole(0, people), views=_list(view_schema(people), 1, views),
                    effects=_list(_one_of(name for name in CATALOGUE["effects"] if name != "title_card"), 0, 3), strength=_number(0, 1), acts=_list(act, 1, MOST_ACTS))
 
 
@@ -198,6 +228,19 @@ def _wanted_things(answer, people, characters, words):
     return found
 
 
+def _carried(things, score):
+    """How every object is held follows from what is done with it. A model says that a guitar belongs on the ground because it lies there when the film begins, and then the boy plays the air."""
+    for thing in things:
+        acts = [act for shot in score for act in shot["acts"] if act["thing"] == thing["id"] or act["thing"] is None and act["who"] == thing["who"] and motion.ACTIONS[act["do"]].get("thing")]
+        done = {act["do"] for act in acts}
+        lifted = done & {"pick_up", "take", "catch", "give", "show"} or STRINGS.search(thing["name"])
+        if thing["hold"] == "ground" and lifted and not done & {"kick_ball", "overhead_kick"}:
+            thing["hold"] = "body" if "play" in done else "palm"
+        if acts and acts[0]["do"] == "pick_up" and thing["hold"] != "ground":
+            thing["from_start"] = False  # it lies there until then
+    return things
+
+
 def _shot(raw, people, lines, things):
     """One shot of the answer with IDs in place of numbers."""
     name = lambda number: people[int(number) - 1] if 1 <= int(number) <= len(people) else None
@@ -205,7 +248,8 @@ def _shot(raw, people, lines, things):
     for act in raw["acts"]:
         one = {**{key: act[key] for key in ("do", "when", "to", "manner", "at", "side", "metres")}, "who": name(act["who"]), "thing": things.get(int(act["thing"]), {}).get("id")}
         acts.append({**one, "hand": act["free_hand"]})
-    return {**raw, "acts": acts, "start": {who: posture for who, posture in zip(people, raw["start"]) if posture != "as_before"}, "line": lines[int(raw["line"]) - 1]["id"] if 1 <= int(raw["line"]) <= len(lines) else None, "visible": [name(n) for n in raw["visible"] if name(n)], "on": name(raw["on"]), "first": name(raw["first"])}
+    return {**raw, "acts": acts, "start": {who: posture for who, posture in zip(people, raw["start"]) if posture != "as_before"}, "line": lines[int(raw["line"]) - 1]["id"] if 1 <= int(raw["line"]) <= len(lines) else None, "visible": [name(n) for n in raw["visible"] if name(n)], "first": name(raw["first"]),
+            "views": [{**one, "on": name(one["on"]), "from_act": int(one["from_act"])} for one in raw["views"]]}
 
 
 def cast_list(characters):
@@ -227,14 +271,15 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
     written = len(re.findall(r"^\s*(?:shot|scene)\s*\d+", idea, re.I | re.M))
     least, most = (written, written + 2) if 2 <= written <= MOST_SHOTS - 2 else (max(3, round(room / 4.6)), min(MOST_SHOTS, max(4, round(room / 2.6))))
     words = set(re.findall(r"\w+", " ".join([idea, story, *(c.get("description", "") for c in characters), *(line["meaning"] for line in lines)]).lower()))
-    tries, rain, aura = [], excludes_rain(idea), re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy|glow\w*)\b", idea, re.I)
+    tries, rain, aura = [], re.search(r"\b(?:rain\w*|drizzl\w*|storm\w*|monsoon|downpour|wet)\b", idea, re.I) and not excludes_rain(idea), re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy|glow\w*)\b", idea, re.I)
 
     def build(answer):
         tries.append(1)
         found = _wanted_things(answer["things"], people, characters, words)
-        things, score = list(found.values()), [_shot(raw, people, lines, found) for raw in answer["shots"]]
+        score = cutting.thrill([_shot(raw, people, lines, found) for raw in answer["shots"]])
+        things = _carried(list(found.values()), score)
         for shot in score:
-            shot["effects"] = [e for e in shot["effects"] if (e != "energy_glow" or aura) and (e not in ("rain", "rain_slow") or not rain)]
+            shot["effects"] = [e for e in shot["effects"] if (e != "energy_glow" or aura) and (e not in ("rain", "rain_slow") or rain)]
         problems, order = [], [shot["line"] for shot in score if shot["line"]]
         if order != [line["id"] for line in lines]:
             problems.append(f"Use every line exactly once and in order: 1 to {len(lines)}. You used {[int(line[-2:]) for line in order]}." if lines else "Nobody speaks, so line is 0 in every shot.")
@@ -253,7 +298,7 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
 
     progress("Directing the scene")
     asked = f"The scene, as the user has described it:\n{idea}\n\nIn short: {story}\n\nCharacters:\n{cast}\n\nLines, in this order:\n{spoken}\n\nMake {least} to {most} shots" + (f" that take about {seconds:.0f} seconds together, never more." if seconds else ".")
-    made = _patient(lambda: _ask(sarvam, "scene", scene_schema(len(people), len(lines), least, most), [{"role": "system", "content": SCENE_RULES}, {"role": "user", "content": asked}], build, 3200 + most * 330))
+    made = _patient(lambda: _ask(sarvam, "scene", scene_schema(len(people), len(lines), least, most), [{"role": "system", "content": SCENE_RULES}, {"role": "user", "content": asked}], build, 3600 + most * 560))
     built = []
     if made["things"]:
         progress(f"Building {len(made['things'])} object" + "s" * (len(made["things"]) > 1))
@@ -269,27 +314,52 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
     return {**made, "things": built, "notes": notes}
 
 
+def _filmed_now(shot, everybody):
+    """How a shot is filmed, in the words of a view."""
+    if "view" not in shot:
+        return f"the simple camera {shot['camera']}"
+    on = f" on={everybody.index(shot['focus_on']) + 1}" if shot.get("focus_on") in everybody else ""
+    return " ".join(f"{key}={word}" for key, word in shot["view"].items()) + on
+
+
 def redirect(sarvam, project, shot, wish):
-    """One shot written again as the user asks. Returns (sentence about the change, shot)."""
+    """What the user asks for, either only for this picture or for the whole action that it shows. Returns (sentence about the change, the shots that take the place of all pictures of this action)."""
     characters, everybody = project["characters"], [c["id"] for c in project["characters"]]
     things = [{**thing, "from_start": False, "who": None} for thing in project.get("things", ())]
     cast, animals = cast_list(characters)
-    line = next((line for line in project["lines"] if line["id"] == shot["line"]), None)
-    now = "; ".join(f"{everybody.index(a['who']) + 1} {a['move']} at {a['start']:g} s" + "".join(f" {key}={value}" for key, value in a.get("how", {}).items()) for a in shot["actions"])
-    schema = _object(summary={"type": "string", "minLength": 1, "maxLength": 200}, shot=shot_schema(len(everybody), 1 if line else 0, len(things)))
+    same = together(project["shots"], shot["id"])
+    run = [formats.full_shot(one) for one in project["shots"] if one["id"] in same]
+    first, acts, seen = run[0], takes(run)[same[0]][2], formats.visible_ids(shot, characters)
+    line = next((line for line in project["lines"] if line["id"] in [one["line"] for one in run]), None)
+    schema = _object(summary={"type": "string", "minLength": 1, "maxLength": 200}, view=_list(view_schema(len(everybody)), 0, 1), shot=_list(shot_schema(len(everybody), 1 if line else 0, len(things)), 0, 1))
 
     def build(answer):
-        score = _shot(answer["shot"], everybody, [line] if line else [], dict(enumerate(things, 1)))
+        if answer["view"]:  # everybody does the same, and only this picture shows it in another way
+            on = everybody[int(answer["view"][0]["on"]) - 1]
+            words = view.tidy({key: answer["view"][0][key] for key in view.FIELDS}, len(seen))
+            new = {**shot, "view": words, "camera": view.nearest(words), **({"focus_on": on} if on in seen else {})}
+            return (answer["summary"], [new if one["id"] == shot["id"] else one for one in run]), [] if on in seen else ["on has to be somebody who is in this shot."]
+        if not answer["shot"]:
+            return (answer["summary"], run), ["Give one view, or the whole shot."]
+        score = _shot(answer["shot"][0], everybody, [line] if line else [], dict(enumerate(things, 1)))
         score["line"] = line and line["id"]
-        shots, problems = staging.stage([score], [line] if line else [], characters, things, animals, shot.get("begins", {}), shot.get("holds", {}))
-        new = {"id": shot["id"], **{k: shot[k] for k in ("line_start", "look", "cinematic", "story_time", "expressions") if k in shot}, **shots[0]}
-        return (answer["summary"], new), problems or formats.check_shots([new], [line["id"]] if line else [], everybody, None, things)
+        shots, problems = staging.stage([score], [line] if line else [], characters, things, animals, first.get("begins", {}), first.get("holds", {}), opening=False)
+        taken, names = {one["id"] for one in project["shots"]}, list(same)
+        while len(names) < len(shots):
+            names.append(next(name for name in (f"shot_{n:02}" for n in range(1, 1000)) if name not in taken and name not in names))
+        stays = {key: first[key] for key in ("look", "cinematic", "story_time", "expressions") if key in first}
+        shots = [{"id": name, **stays, **one} for name, one in zip(names, shots)]
+        return (answer["summary"], shots), problems or formats.check_shots(shots, [line["id"]] if line else [], everybody, None, things)
 
     listed = "\n".join(f"{n}. {thing['name']}" for n, thing in enumerate(things, 1)) or "none"
+    now = "; ".join(f"{everybody.index(a['who']) + 1} {a['move']} at {a['start']:g} s" + "".join(f" {key}={value}" for key, value in a.get("how", {}).items()) for a in acts)
+    pictures = "\n".join(f"- {_filmed_now(one, everybody)}, {one['seconds']:g} seconds" + " (chosen)" * (one["id"] == shot["id"]) for one in run)
     return _ask(sarvam, "scene", schema, [
-        {"role": "system", "content": SCENE_RULES + "\n\nYou now change one single shot of the film as the user asks, and nothing else. summary is one short English sentence about the change. There are no new objects."},
-        {"role": "user", "content": f"Characters:\n{cast}\nObjects:\n{listed}\nThe line of this shot: {line['meaning'] if line else 'none, line is 0'}\nThe shot now: camera {shot['camera']}, {shot['seconds']:g} seconds. At the start: {', '.join(f'{name} {posture}' for name, posture in shot.get('begins', {}).items())}. Actions: {now or 'none'}\nThe user asks: {wish}"}],
-        build, 2200)
+        {"role": "system", "content": SCENE_RULES + "\n\nYou now change one single shot of the film as the user asks, and nothing else. summary is one short English sentence about the change. There are no new objects. "
+         "If everybody does the same as before and only the chosen picture is to look different, give one view with from_act 1 and on_hit false, and leave shot empty. "
+         "If somebody is to do something else, or the user wants more, fewer or other pictures of the action, leave view empty and give the whole shot with all its views, where everything that the user does not mention stays as it is."},
+        {"role": "user", "content": f"Characters:\n{cast}\nObjects:\n{listed}\nThe line of this shot: {line['meaning'] if line else 'none, line is 0'}\nAt the start: {', '.join(f'{name} {posture}' for name, posture in first.get('begins', {}).items())}. Actions: {now or 'none'}\nThe pictures of the shot now:\n{pictures}\nThe user asks: {wish}"}],
+        build, 3200)
 
 
 STRINGS = re.compile(r"guitar|lute|banjo|ukulele|sitar|veena|violin|\bbass\b|mandolin|sarod|ektara|fiddle|cello", re.I)

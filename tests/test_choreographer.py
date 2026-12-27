@@ -11,7 +11,7 @@ from aniforge.sarvam import choreographer, director, staging
 from aniforge.sarvam.client import SarvamError
 from aniforge.shared import formats, motion, world
 from aniforge.shared.design import blank
-from aniforge.shared.job import build_job, takes
+from aniforge.shared.job import build_job, takes, together
 
 SCENE = """The tiled roof of an old house at sunset. Asha, 25, a woman in a dark red coat, and Bela, 50, a man with white hair in a grey robe. Each of them holds a sword.
 Shot 1. Wide. They face each other and take their stance.
@@ -26,8 +26,18 @@ def act(who, do, when="then", **more):
     return {"who": who, "do": do, "when": when, "to": "none", "manner": "none", "at": "none", "side": "none", "free_hand": "none", "metres": 0, "thing": 0, **more}
 
 
-def shot(shows, *acts, line=0, visible=(1, 2), on=0, stand="facing", apart="normal", first=0, camera="wide_two", effects=(), start=("as_before", "as_before")):
-    return {"shows": shows, "start": list(start), "line": line, "visible": list(visible), "on": on, "stand": stand, "apart": apart, "first": first, "camera": camera, "effects": list(effects), "strength": .7, "acts": list(acts)}
+def seen(on=1, show="all", size="whole", side="side", height="level", lens="normal", tilt="none", move="still", from_act=1, on_hit=False):
+    return dict(on=on, show=show, size=size, side=side, height=height, lens=lens, tilt=tilt, move=move, from_act=from_act, on_hit=on_hit)
+
+
+# How the simple cameras of these scenes are written in words.
+WORDS = {"wide_two": dict(size="far", lens="wide"), "low_side_track": dict(height="low", move="follow"), "orbit": dict(move="orbit"), "low_angle": dict(show="one", size="half", height="low"), "close_up": dict(show="one", size="face", side="quarter"),
+         "push_in_gentle": dict(show="one", size="half", side="quarter", move="push_in"), "fixed": dict(show="one", size="half", side="quarter")}
+
+
+def shot(shows, *acts, line=0, visible=(1, 2), on=0, stand="facing", apart="normal", first=0, camera="wide_two", effects=(), start=("as_before", "as_before"), views=None):
+    views = views or [seen(on or (acts[0]["who"] if acts else visible[0]), **WORDS[camera])]
+    return {"shows": shows, "start": list(start), "line": line, "visible": list(visible), "stand": stand, "apart": apart, "first": first, "views": views, "effects": list(effects), "strength": .7, "acts": list(acts)}
 
 
 ANSWER = {"scene": "Two fighters on a roof.",
@@ -64,9 +74,23 @@ class Fake:
         return copy.deepcopy(found)
 
 
+def scenes(shots):
+    """The shots as the director wrote them: all pictures of one action are put together again."""
+    played, out = takes([formats.full_shot(one) for one in shots]), []
+    for one in shots:
+        frames, first, acts = played[one["id"]]
+        if one.get("goes_on") is None:
+            out.append({**one, "actions": acts, "seconds": frames / 24, "pictures": []})
+        out[-1]["pictures"].append(one)
+        if one["line"]:
+            out[-1] |= {"line": one["line"], "line_start": one.get("line_start", .2) + first / 24}
+    return out
+
+
 def script(limit=40, **answers):
     api = Fake(**answers)
-    return api, director.write_script(api, SCENE, limit, ("en-IN", "en-IN"), direct=choreographer.direct)
+    film = director.write_script(api, SCENE, limit, ("en-IN", "en-IN"), direct=choreographer.direct)
+    return api, {**film, "scenes": scenes(film["shots"])}
 
 
 def goes_on(action):
@@ -80,46 +104,46 @@ def moves(one, who=None):
 
 def test_every_shot_of_the_director_is_in_the_film_and_in_its_order():
     api, film = script()
-    assert len(film["shots"]) == 6 and [one["line"] for one in film["shots"]] == [None, "line_01", None, None, "line_02", None]
-    assert [moves(one, "asha") for one in film["shots"]] == [["guard"], ["nod"], ["duck", "sweep"], ["rise", "aim"], [], ["relax", "help_up"]]
-    assert film["shots"][1]["visible"] == ["asha"] and film["shots"][4]["visible"] == ["bela"] and film["shots"][4]["focus_on"] == "bela"
+    assert len(film["scenes"]) == 6 and [one["line"] for one in film["scenes"]] == [None, "line_01", None, None, "line_02", None]
+    assert [moves(one, "asha") for one in film["scenes"]] == [["guard"], ["nod"], ["duck", "sweep"], ["rise", "aim"], [], ["relax", "help_up"]]
+    assert film["scenes"][1]["visible"] == ["asha"] and film["scenes"][4]["visible"] == ["bela"] and film["scenes"][4]["focus_on"] == "bela"
     assert SCENE in api.asked[-3][1] and "Make 6 to 8 shots" in api.asked[-3][1]  # the model gets every word of the scene, and as many shots as were written
-    assert "rain" not in film["shots"][2]["effects"] and "dust" in film["shots"][2]["effects"]  # no rain, the user said
+    assert "rain" not in film["scenes"][2]["effects"] and "dust" in film["scenes"][2]["effects"]  # no rain, the user said
     assert [thing["name"] for thing in film["things"]] == ["Sword of Asha", "Sword of Bela"]  # nobody asked for a trumpet
     assert film["notes"] == [] and formats.check_shots(film["shots"], ["line_01", "line_02"], ["asha", "bela"], 40, film["things"]) == []
 
 
 def test_whoever_ducks_is_down_when_the_blade_passes_and_whoever_is_kicked_falls_at_that_moment():
     _, film = script()
-    cut, duck, sweep, fall = (next(a for a in film["shots"][2]["actions"] if a["move"] == name) for name in ("slash", "duck", "sweep", "swept"))
+    cut, duck, sweep, fall = (next(a for a in film["scenes"][2]["actions"] if a["move"] == name) for name in ("slash", "duck", "sweep", "swept"))
     assert cut["start"] + motion.ACTIONS["slash"]["contact"] == pytest.approx(duck["start"] + motion.ACTIONS["duck"]["safe"], abs=.02)
     assert fall["start"] == pytest.approx(sweep["start"] + motion.ACTIONS["sweep"]["contact"], abs=.02) and sweep["start"] > cut["start"] + motion.ACTIONS["slash"]["contact"]
-    assert film["shots"][2]["seconds"] > fall["start"] + motion.ACTIONS["swept"]["seconds"]  # the audience sees how it ends
-    assert cut["target"] == "asha" and sweep["target"] == "bela" and film["shots"][2]["actions"][0]["start"] >= .3  # a moment to see who is where
+    assert film["scenes"][2]["seconds"] > fall["start"] + motion.ACTIONS["swept"]["seconds"]  # the audience sees how it ends
+    assert cut["target"] == "asha" and sweep["target"] == "bela" and film["scenes"][2]["actions"][0]["start"] >= .3  # a moment to see who is where
 
 
 def test_bodies_go_on_from_shot_to_shot():
     _, film = script()
-    assert [one["begins"].get("bela") for one in film["shots"]] == ["stand", None, "guard", "lie_back", "lie_back", "lie_back"]
-    assert [one["begins"].get("asha") for one in film["shots"]] == ["stand", "guard", "guard", "crouch", None, "guard"]
+    assert [one["begins"].get("bela") for one in film["scenes"]] == ["stand", None, "guard", "lie_back", "lie_back", "lie_back"]
+    assert [one["begins"].get("asha") for one in film["scenes"]] == ["stand", "guard", "guard", "crouch", None, "guard"]
     # A model that forgets to let somebody get up: the app does it.
     late = copy.deepcopy(ANSWER)
     late["shots"][5]["acts"] = [act(2, "run", to="away"), act(1, "wave")]
     _, film = script(scene=late)
-    last = [a for a in film["shots"][5]["actions"] if not goes_on(a)]
+    last = [a for a in film["scenes"][5]["actions"] if not goes_on(a)]
     assert [(a["who"], a["move"]) for a in last][:2] == [("bela", "rise"), ("bela", "run")] and last[1]["start"] >= motion.RISE["lie_back"]
 
 
 def test_a_gesture_lasts_over_the_cut_until_the_body_does_something_else():
     _, film = script()
-    kept = [[(a["who"], a["move"]) for a in one["actions"] if goes_on(a)] for one in film["shots"]]
+    kept = [[(a["who"], a["move"]) for a in one["actions"] if goes_on(a)] for one in film["scenes"]]
     assert kept == [[], [], [], [], [], [("asha", "aim")]]  # the sword still points at him while he laughs, then she lowers it
     shots = [*ANSWER["shots"][:2], shot("They hug", act(1, "hug", to="partner")), shot("For a long time", act(1, "stay"), line=2, camera="fixed"), shot("He goes", act(2, "walk", to="out"), act(1, "reach", to="partner")), shot("Alone", act(1, "sigh"), visible=[1], on=1)]
     _, film = script(scene={**ANSWER, "shots": shots})
-    assert {(a["who"], a["move"]) for a in film["shots"][3]["actions"]} == {("asha", "hug"), ("bela", "hug")} and film["shots"][3]["seconds"] > 1.5
-    assert [a["move"] for a in film["shots"][4]["actions"] if a["who"] == "bela"] == ["hug", "walk"] and moves(film["shots"][5]) == ["sigh"]
-    alone = [(a["move"], a["start"]) for a in film["shots"][4]["actions"] if a["who"] == "asha"]
-    walks = next(a["start"] for a in film["shots"][4]["actions"] if a["move"] == "walk")
+    assert {(a["who"], a["move"]) for a in film["scenes"][3]["actions"]} == {("asha", "hug"), ("bela", "hug")} and film["scenes"][3]["seconds"] > 1.5
+    assert [a["move"] for a in film["scenes"][4]["actions"] if a["who"] == "bela"] == ["hug", "walk"] and moves(film["scenes"][5]) == ["sigh"]
+    alone = [(a["move"], a["start"]) for a in film["scenes"][4]["actions"] if a["who"] == "asha"]
+    walks = next(a["start"] for a in film["scenes"][4]["actions"] if a["move"] == "walk")
     assert [move for move, _ in alone] == ["hug", "stay", "reach"] and walks < alone[1][1] < walks + .5  # nobody goes on hugging the air
 
 
@@ -133,29 +157,29 @@ def test_a_hug_is_not_let_go_only_to_stay():
 def test_the_line_waits_until_the_laughter_is_over():
     shots = [ANSWER["shots"][0], shot("She pants and shouts", act(1, "pant"), act(1, "shout"), line=1, visible=[1], on=1), shot("He laughs, then speaks", act(2, "laugh", manner="happy"), line=2, visible=[2], on=2)]
     _, film = script(scene={**ANSWER, "shots": shots})
-    shout = next(a for a in film["shots"][1]["actions"] if a["move"] == "shout")
-    assert film["shots"][1]["line_start"] == pytest.approx(shout["start"] + .32, abs=.02) and film["shots"][2]["line_start"] > 1.5
-    assert all(one["seconds"] >= one["line_start"] + staging.speaking_seconds(line["text"]) for one, line in zip(film["shots"][1:], film["lines"]))
+    shout = next(a for a in film["scenes"][1]["actions"] if a["move"] == "shout")
+    assert film["scenes"][1]["line_start"] == pytest.approx(shout["start"] + .32, abs=.02) and film["scenes"][2]["line_start"] > 1.5
+    assert all(one["seconds"] >= one["line_start"] + staging.speaking_seconds(line["text"]) for one, line in zip(film["scenes"][1:], film["lines"]))
 
 
 def test_whoever_is_pulled_up_and_whoever_pulls_hold_on_until_both_stand():
     _, film = script()
-    pull, rise = (next(a for a in film["shots"][5]["actions"] if a["move"] == name) for name in ("help_up", "rise"))
+    pull, rise = (next(a for a in film["scenes"][5]["actions"] if a["move"] == name) for name in ("help_up", "rise"))
     assert rise["how"]["to"] == "partner" and rise["start"] > pull["start"] + motion.ACTIONS["help_up"]["contact"]
     assert pull["start"] + pull["how"]["seconds"] > rise["start"] + rise["how"]["seconds"]
 
 
 def test_the_two_stand_where_the_first_action_can_reach():
     _, film = script()
-    marks = film["shots"][2]["marks"]
+    marks = film["scenes"][2]["marks"]
     assert marks["asha"]["yaw"] == 90 and marks["bela"]["yaw"] == -90 and marks["asha"]["x"] < 0 < marks["bela"]["x"]
     assert marks["bela"]["x"] - marks["asha"]["x"] == pytest.approx(motion.ACTIONS["slash"]["reach"] + .35, abs=.02)
     chase = [{**shot("The chase", act(1, "run"), act(2, "run", "with"), stand="one_behind_the_other", first=2)}, {**shot("He turns left", act(1, "run"), act(2, "run", "with"), stand="one_behind_the_other", first=1)}]
     _, film = script(scene={**ANSWER, "shots": [*ANSWER["shots"][:2], *chase, ANSWER["shots"][4]]})
-    right, left = (film["shots"][n]["marks"] for n in (2, 3))
+    right, left = (film["scenes"][n]["marks"] for n in (2, 3))
     assert {m["yaw"] for m in right.values()} == {90} and right["bela"]["x"] > right["asha"]["x"]  # both run to the right, she is behind
     assert {m["yaw"] for m in left.values()} == {-90} and left["asha"]["x"] < left["bela"]["x"]  # nobody jumps to the other side of the picture
-    assert all(a["how"]["moving"] and a["start"] == 0 for a in film["shots"][2]["actions"])
+    assert all(a["how"]["moving"] and a["start"] == 0 for a in film["scenes"][2]["actions"])
 
 
 def test_somebody_far_away_comes_near_first():
@@ -173,32 +197,32 @@ def test_the_goalkeeper_dives_the_girl_leaps_over_him_and_nobody_claps_on_the_be
     shots = [*ANSWER["shots"][:2], shot("He dives, she leaps", act(2, "dive", to="partner"), act(1, "leap", "with", to="away")), shot("On his knees", act(2, "facepalm"), visible=[2], on=2, start=("as_before", "knees")),
              shot("He claps for her", act(2, "clap"), act(1, "celebrate"), line=2), shot("Again on the belly", act(2, "trip"), act(2, "wave"))]
     _, film = script(scene={**ANSWER, "shots": shots})
-    dive, leap = film["shots"][2]["actions"]
+    dive, leap = film["scenes"][2]["actions"]
     assert (dive["move"], leap["move"]) == ("dive", "leap") and leap["start"] > dive["start"] and leap["how"]["to"] == "partner"
-    marks = film["shots"][2]["marks"]
+    marks = film["scenes"][2]["marks"]
     assert marks["bela"]["x"] - marks["asha"]["x"] > 3  # room for a man who lies there, and she lands behind him
-    assert film["shots"][3]["begins"]["bela"] == "knees" and moves(film["shots"][3]) == ["facepalm"] and moves(film["shots"][4], "bela") == ["clap"]
-    assert moves(film["shots"][5], "bela") == ["rise", "trip", "sink_down", "wave"]
+    assert film["scenes"][3]["begins"]["bela"] == "knees" and moves(film["scenes"][3]) == ["facepalm"] and moves(film["scenes"][4], "bela") == ["clap"]
+    assert moves(film["scenes"][5], "bela") == ["rise", "trip", "sink_down", "wave"]
 
 
 def test_what_makes_no_sense_is_sent_back_once_and_then_left_out():
     wrong = copy.deepcopy(ANSWER)
     wrong["things"] = []
     api, film = script(scene=[wrong, copy.deepcopy(ANSWER)])
-    assert "no weapon in the hand for slash" in api.asked[2][1] and moves(film["shots"][2], "bela")[0] == "slash"
+    assert "no weapon in the hand for slash" in api.asked[2][1] and moves(film["scenes"][2], "bela")[0] == "slash"
     _, film = script(scene=wrong)
-    assert "slash" not in moves(film["shots"][2]) and any("no weapon" in note for note in film["notes"]) and moves(film["shots"][2], "asha") == ["duck", "sweep"]
+    assert "slash" not in moves(film["scenes"][2]) and any("no weapon" in note for note in film["notes"]) and moves(film["scenes"][2], "asha") == ["duck", "sweep"]
 
 
 def test_a_film_that_is_too_long_gets_quicker_before_it_loses_a_shot():
     _, long = script(limit=60)
-    whole = sum(one["seconds"] for one in long["shots"])
+    whole = sum(one["seconds"] for one in long["scenes"])
     _, film = script(limit=whole * .9)
-    assert len(film["shots"]) == 6 and sum(one["seconds"] for one in film["shots"]) <= whole * .9 and film["notes"] == []
-    blow = next(a for a in film["shots"][2]["actions"] if a["move"] == "slash")
+    assert len(film["scenes"]) == 6 and sum(one["seconds"] for one in film["scenes"]) <= whole * .9 and film["notes"] == []
+    blow = next(a for a in film["scenes"][2]["actions"] if a["move"] == "slash")
     assert "seconds" not in blow["how"]  # a blow keeps its force
     _, film = script(limit=whole * .55)
-    assert len(film["shots"]) < 6 and any("left out" in note for note in film["notes"]) and [one["line"] for one in film["shots"] if one["line"]] == ["line_01", "line_02"]
+    assert len(film["scenes"]) < 6 and any("left out" in note for note in film["notes"]) and [one["line"] for one in film["scenes"] if one["line"]] == ["line_01", "line_02"]
 
 
 def test_animals_do_what_they_can_and_start_as_the_scene_says():
@@ -214,7 +238,7 @@ def test_animals_do_what_they_can_and_start_as_the_scene_says():
 def test_whoever_came_near_is_still_near_in_the_next_shot():
     shots = [*ANSWER["shots"][:2], shot("She comes nearer", act(1, "sneak", to="partner"), act(1, "sniff", to="partner")), shot("She looks closely", act(1, "sniff", to="partner"), line=2), shot("He runs away", act(2, "run", to="away")), shot("Far apart", act(1, "wave"), apart="far")]
     _, film = script(scene={**ANSWER, "things": [], "shots": shots})
-    gap = [one["marks"]["bela"]["x"] - one["marks"]["asha"]["x"] for one in film["shots"] if len(one["marks"]) == 2]
+    gap = [one["marks"]["bela"]["x"] - one["marks"]["asha"]["x"] for one in film["scenes"] if len(one["marks"]) == 2]
     assert gap[1] > 1.5 and gap[2] == pytest.approx(motion.apart("sniff"), abs=.25) and gap[-1] > 4
 
 
@@ -225,6 +249,19 @@ def test_objects_change_hands():
     film = director.write_script(api, "Asha picks up the bread and gives it to Bela.", 40, ("en-IN", "en-IN"), direct=choreographer.direct)
     bread = film["things"][0]["id"]
     assert [one.get("holds") for one in film["shots"]] == [{"asha": bread}, {"asha": bread}, {"bela": bread}, {"bela": bread}, None]
+
+
+def test_what_somebody_does_with_an_object_says_how_it_is_held():
+    """The guitar lies on the ground first, so the model called that its place, and the boy played the air."""
+    thing = {"name": "Red electric guitar", "because": "a red guitar", "who": 1, "from_start": True, "hold": "ground", "look": "red"}
+    shots = [shot("In", act(1, "sneak"), line=1), shot("Up", act(1, "pick_up", thing=1)), shot("He plays", act(1, "play", thing=1)), shot("She bows", act(2, "bow"), line=2)]
+    idea = "Asha finds a red guitar on the ground and plays it."
+    make = lambda one, acts: director.write_script(Fake(scene={**ANSWER, "things": [one], "shots": acts}), idea, 40, ("en-IN", "en-IN"), direct=choreographer.direct)
+    film = make(thing, shots)
+    assert film["things"][0]["hold"] == "body" and [bool(one.get("holds")) for one in scenes(film["shots"])] == [False, True, True, True]
+    ball = {**thing, "name": "Football", "because": "a red guitar"}
+    kicks = [shot("In", act(1, "sneak"), line=1), shot("Kick", act(1, "kick_ball", thing=1)), shot("She bows", act(2, "bow"), line=2)]
+    assert make(ball, kicks)["things"][0]["hold"] == "ground"  # and a ball that is kicked stays there
 
 
 def test_without_the_director_the_simple_moves_are_used():
@@ -274,12 +311,13 @@ def test_an_object_is_checked():
 def test_damaged_actions_are_refused():
     _, film = script()
     ids, people = ["line_01", "line_02"], ["asha", "bela"]
+    acts = next(n for n, one in enumerate(film["shots"]) if any(a["move"] == "slash" for a in one["actions"]))
     for change, words in ((dict(move="own_flip"), "not in the catalogue"), (dict(how={"to": "moon"}), "moon"), (dict(how={"metres": 900}), "metres"), (dict(how={"exec": "x"}), "not a wish"), (dict(how=None), "must be an object"), (dict(how={"mirror": 1}), "mirror")):
         shots = copy.deepcopy(film["shots"])
-        shots[2]["actions"][0].update(change)
+        shots[acts]["actions"][0].update(change)
         assert any(words in problem for problem in formats.check_shots(shots, ids, people, None, film["things"])), change
     shots = copy.deepcopy(film["shots"])
-    del shots[2]["actions"][0]["how"]
+    del shots[acts]["actions"][0]["how"]
     assert any("needs `how`" in problem for problem in formats.check_shots(shots, ids, people, None, film["things"]))
     shots = copy.deepcopy(film["shots"])
     shots[0]["begins"]["asha"] = "upside_down"
@@ -327,10 +365,17 @@ def test_the_job_carries_the_scene_and_notices_changes(tmp_path):
     first = build()
     assert first["things"] == project["things"] and first["shots"][2]["begins"] == {"asha": "guard", "bela": "guard"}
     keys = {one["id"]: one["key"] for one in first["shots"]}
-    project["shots"][3]["actions"][1]["how"]["manner"] = "proud"
-    assert {one["id"] for one in build()["shots"] if one["key"] != keys[one["id"]]} == {"shot_04"}
+    changed = lambda: {one["id"] for one in build()["shots"] if one["key"] != keys[one["id"]]}
+    aims = next(one for one in project["shots"] if any(a["move"] == "aim" for a in one["actions"]))
+    aims["actions"][1]["how"]["manner"] = "proud"
+    assert changed() == {aims["id"]}
+    fight = together(project["shots"], "shot_03")
+    next(one for one in project["shots"] if one["id"] == fight[-1])["view"]["tilt"] = "strong"
+    assert changed() == {aims["id"], fight[-1]}  # another picture of the same action stays as it is
+    next(a for one in project["shots"] for a in one["actions"] if a["move"] == "slash")["how"]["at"] = "chest"
+    assert changed() == {aims["id"], *fight}  # and what happens is in all of them
     project["things"][0]["forms"][0]["colour"] = "#ffcc00"
-    assert len({one["id"] for one in build()["shots"] if one["key"] != keys[one["id"]]}) == 5  # every shot that shows her sword
+    assert changed() == {one["id"] for one in project["shots"] if project["things"][0]["id"] in one.get("holds", {}).values()} | {aims["id"], *fight}  # every shot that shows her sword
 
 
 def test_the_app_opens_and_changes_a_directed_film(tmp_path):
@@ -341,7 +386,7 @@ def test_the_app_opens_and_changes_a_directed_film(tmp_path):
     again = Store(store.folder)
     assert again.project["shots"] == film["shots"] and again.project["things"] == film["things"]
     changed = json.loads(json.dumps(again.project))
-    changed["shots"][2]["actions"][0]["how"]["to"] = "../x"
+    next(one for one in changed["shots"] if one["actions"])["actions"][0]["how"]["to"] = "../x"
     with pytest.raises(ValueError):
         again.apply(changed)
     assert "things" not in director.apply_script(again.project, {**film, "things": []}, "idea")
@@ -350,10 +395,21 @@ def test_the_app_opens_and_changes_a_directed_film(tmp_path):
 def test_one_shot_is_directed_again_with_a_sentence():
     _, film = script()
     project = director.apply_script(formats.new_project(), film, SCENE)
-    wish = Fake(scene={"summary": "She leaps back instead.", "shot": shot("She leaps back", act(2, "slash", to="partner"), act(1, "hop_back", "with"), camera="orbit")})
-    edit = director.propose_edit(wish, project, "shot_03", "She should leap back instead of ducking")
-    assert moves(edit["shot"], "asha") == ["hop_back"] and edit["shot"]["begins"] == {"asha": "guard", "bela": "guard"} and edit["shot"]["holds"] == film["shots"][2]["holds"] and edit["new_line"] is None
-    assert "leap back" in wish.asked[0][1] and "slash at" in wish.asked[0][1]
+    fight = together(project["shots"], "shot_03")
+    assert len(fight) > 2
+    new = shot("She leaps back", act(2, "slash", to="partner"), act(1, "hop_back", "with"), views=[seen(2, size="far", lens="wide"), seen(2, "one", "half", "partner", "low", "extreme", "strong", from_act=1, on_hit=True)])
+    wish = Fake(scene={"summary": "She leaps back instead.", "view": [], "shot": [new]})
+    edit = director.propose_edit(wish, project, fight[1], "She should leap back instead of ducking")
+    after = director.apply_edit(project, edit)
+    whole = scenes(after["shots"])[2]
+    assert moves(whole, "asha") == ["hop_back"] and whole["begins"] == {"asha": "guard", "bela": "guard"} and whole["holds"] == film["scenes"][2]["holds"] and edit["new_line"] is None
+    assert [one["view"]["side"] for one in whole["pictures"]][1] == "partner" and len({one["id"] for one in after["shots"]}) == len(after["shots"])
+    assert [one["id"] for one in after["shots"] if one["id"] not in fight] == [one["id"] for one in project["shots"] if one["id"] not in fight]  # the rest of the film stays where it is
+    assert "leap back" in wish.asked[0][1] and "slash at" in wish.asked[0][1] and wish.asked[0][1].count("(chosen)") == 1
+    # Only another picture of the same action: nobody does anything else.
+    wish = Fake(scene={"summary": "From above.", "view": [seen(1, "all", "whole", "side", "top")], "shot": []})
+    after = director.apply_edit(project, director.propose_edit(wish, project, fight[1], "Film this from above"))
+    assert [one["id"] for one, was in zip(after["shots"], project["shots"]) if one["view"] != was["view"]] == [fight[1]] and scenes(after["shots"])[2]["actions"] == film["scenes"][2]["actions"]
 
 
 def test_plain_words_tell_what_kind_of_body_it_is():
@@ -395,9 +451,13 @@ def test_every_action_is_what_its_name_says(body):
 
 
 @pytest.mark.blender
-def test_a_viewer_can_see_what_happens(tmp_path):
+@pytest.mark.parametrize("cameras", ["words", "simple"])
+def test_a_viewer_can_see_what_happens(tmp_path, cameras):
     """The whole scene as it will be drawn: the action is in the picture from its beginning to its end, and nobody is filmed from the feet."""
     _, film = script()
+    if cameras == "simple":  # a film from before there were words: one picture for each shot
+        film["shots"] = [{**{key: value for key, value in one.items() if key not in ("view", "pictures", "focus_on")}, "camera": camera} for one, camera in zip(film["scenes"], ("wide_two", "close_up", "low_side_track", "low_angle", "push_in_gentle", "wide_two"))]
+        film["shots"][3]["focus_on"] = "asha"
     project = director.apply_script(formats.new_project(), film, SCENE)
     for character, body in zip(project["characters"], ("woman", "man")):
         character["source"] = {"type": "design", "design": blank(stance="person", like="human", covering="skin", body=body, outfit="dress" if body == "woman" else "robe", size=1.65 if body == "woman" else 1.8)}
@@ -407,3 +467,16 @@ def test_a_viewer_can_see_what_happens(tmp_path):
     build_job(place, tmp_path / "job", "still")
     done, said = _in_blender("probe_film.py", tmp_path / "job")
     assert done.returncode == 0 and said[-1].startswith("FILM"), "\n".join(said) or done.stdout[-1500:] + done.stderr[-1500:]
+
+
+def test_whoever_the_scene_names_says_the_words():
+    cast = [{"id": "kavya", "name": "Kavya", "description": "A woman. Kavya, 20, his sister"}, {"id": "dev", "name": "Dev", "description": "A man. Dev, 27, her older brother"}]
+    who = lambda before, people=cast: director.who_says(f'Shot 1. Wide. Rain.\n{before} "Do not cry." She waves.', "Do not cry.", people)
+    assert who("Close on Dev. He tries to smile. He says:") == "dev" and who("Close on Dev. She shouts after him:") == "kavya" and who("Kavya cries. Dev whispers:") == "dev"
+    assert who("Dev looks at Kavya and says:") is None and who("A sign:") is None and who("They say:") is None  # not certain, so the model decides
+    assert who("She says:", [cast[0], {**cast[0], "id": "asha", "name": "Asha"}]) is None and director.who_says("No quotation", "Do not cry.", cast) is None
+    turned = {**STORY, "lines": [{**line, "who": 3 - line["who"]} for line in STORY["lines"]]}  # a model that gives the words to the wrong one
+    invents = {**STORY, "lines": [{**STORY["lines"][0], "meaning": "[growl]"}, {**STORY["lines"][0], "meaning": "Now!"}]}  # and one that writes something else
+    for story in (turned, invents):
+        _, film = script(story={**story, "setting": SETTING})
+        assert [(line["who"], line["text"]) for line in film["lines"]] == [("asha", "Now."), ("bela", "You win.")]

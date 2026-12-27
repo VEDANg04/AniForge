@@ -884,3 +884,83 @@ def test_local_director_keeps_idea_choices_without_services(qt, window, monkeypa
     assert all(s["look"] == "waterlight" for s in reopened.data["plan"]["shots"])
     assert not window.store.project["shots"]
     dlg.reject()
+
+
+def directed(window):
+    """The sample's two people in one action that is shown in two pictures."""
+    project = json.loads(json.dumps(window.store.project))
+    first, second = (one["id"] for one in project["characters"][:2])
+    picture = {"camera": "wide_two", "visible": [first, second], "begins": {first: "stand", second: "stand"}, "marks": {first: {"x": -.9, "y": 0, "yaw": 90}, second: {"x": .9, "y": 0, "yaw": -90}}, "focus_on": first}
+    words = {"show": "all", "size": "far", "side": "side", "height": "low", "lens": "wide", "tilt": "none", "move": "still"}
+    project["shots"] += [{**picture, "id": "shot_90", "seconds": 1.5, "view": words, "actions": [{"who": first, "move": "wave", "start": .2, "target": None, "how": {}}]},
+                         {**picture, "id": "shot_91", "seconds": 2.0, "goes_on": 0, "view": {**words, "show": "eyes", "size": "detail"}, "actions": []}]
+    window.store.apply({**project, "max_seconds": None})
+    return first, second
+
+
+def test_the_camera_of_a_directed_shot_is_shown_and_changed_in_words(qt, window):
+    first, second = directed(window)
+    names = {c["id"]: c["name"] for c in window.store.project["characters"]}
+    page = shots(window, "shot_03")
+    assert not page.camera_panel.isVisibleTo(page) and page.camera.isVisibleTo(page)  # an older shot keeps its simple camera
+    page = shots(window, "shot_90")
+    assert page.camera_panel.isVisibleTo(page) and not page.camera.isVisibleTo(page) and page.sentence.text().startswith("Everybody, small in the place")
+    assert [page.view[key].currentData() for key in page.view] == ["all", "far", "side", "low", "wide", "none", "still"] and page.whom.currentData() == first
+
+    choose(page.view["side"], "partner")  # nobody can look at everybody through somebody's eyes
+    page.push_view("side")
+    now = window.store.shot("shot_90")
+    assert (now["view"]["side"], now["view"]["show"]) == ("partner", "one") and f"through the eyes of {names[second]}" in page.sentence.text()
+    choose(page.whom, second)
+    page.push_whom()
+    assert window.store.shot("shot_90")["focus_on"] == second and page.sentence.text().startswith(names[second])
+    window.undo_action.trigger()
+    window.undo_action.trigger()
+    assert window.store.shot("shot_90")["view"]["show"] == "all" and window.store.shot("shot_90")["focus_on"] == first and page.view["side"].currentData() == "side"
+
+    page = shots(window, "shot_91")
+    choose(page.view["size"], "whole")  # and eyes cannot be seen from head to foot
+    page.push_view("size")
+    now = window.store.shot("shot_91")
+    assert (now["view"]["size"], now["view"]["show"]) == ("whole", "all") and formats.check_project(window.store.project) == [] and window.failures == []
+
+
+def test_the_app_says_when_no_place_fits_the_words(qt, window):
+    directed(window)
+    store = window.store
+    job = {"output": "out", "mode": "still", "render": ["shot_90"], "shots": [{"id": "shot_90", "key": "a" * 64, "frames": 36}], "notes": {"shot_90": "No place for the camera fits these words, because a wall is in the way. A simple camera is used."}}
+    store.remember_made(store.project, job)
+    page = shots(window, "shot_90")
+    assert page.no_place.isVisibleTo(page) and "a wall is in the way" in page.no_place.text()
+    store.remember_made(store.project, {**job, "notes": {}})  # nothing was drawn again
+    assert "a wall is in the way" in store.camera_note("shot_90")
+    choose(page.view["height"], "level")
+    page.push_view("height")
+    assert store.camera_note("shot_90") is None and not page.no_place.isVisibleTo(page)
+
+
+def test_pictures_of_one_action_are_deleted_and_cut_without_breaking_it(qt, window):
+    directed(window)
+    page = shots(window, "shot_90")
+    assert page.only_the_cut.isVisibleTo(page)
+    page.add_shot()  # never between two pictures of one action
+    ids = [one["id"] for one in window.store.project["shots"]]
+    assert ids[ids.index("shot_90") + 1] == "shot_91"
+    window.undo_action.trigger()
+    page = shots(window, "shot_90")
+    page.delete_shot()
+    left = window.store.shot("shot_91")
+    assert left["seconds"] == 3.5 and [a["move"] for a in left["actions"]] == ["wave"] and "goes_on" not in left and page.selected == "shot_91" and window.failures == []
+
+
+def test_a_proposed_change_shows_only_the_pictures_that_change(qt, window):
+    from aniforge.app.shots import _only_changed, describe
+    directed(window)
+    project = window.store.project
+    run = [formats.full_shot(one) for one in project["shots"] if one["id"] in ("shot_90", "shot_91")]
+    new = [run[0], {**run[1], "view": {**run[1]["view"], "show": "hand"}}]
+    before, after = dict(describe(project, run, None)), dict(describe(project, new, None))
+    assert before["Length"] == "3.5 s" and before["Camera"].count("\n") == 1 and "wave" in before["Action"].lower()
+    was, becomes = _only_changed(before["Camera"], after["Camera"])
+    assert was.startswith("2. The eyes of") and becomes.startswith("2. The hand of") and [name for name in before if before[name] != after[name]] == ["Camera"]
+    assert _only_changed("a", "b") == ("a", "b") and _only_changed("a\nb", "a\nc\nd") == ("a\nb", "a\nc\nd")

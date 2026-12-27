@@ -103,6 +103,7 @@ def render_frames(studio, shot, catalogue, place):
     finally:
         scene.remove()
     (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION}) + "\n", encoding="utf-8")
+    return scene.note
 
 
 def render_still(studio, shot, catalogue, target):
@@ -121,6 +122,7 @@ def render_still(studio, shot, catalogue, target):
         save(studio, target)
     finally:
         scene.remove()
+    return scene.note
 
 
 def outdated(place):
@@ -167,6 +169,7 @@ def render_job(folder):
             ready = all((target / f"{i:04d}.png").is_file() for i in numbers)
             if "direction_notes" in shot:
                 ready = ready and (target / "take.blend").is_file() and (target / "checks.json").is_file()
+        note = None  # what the app tells the user about this shot
         if not ready:
             cast = {c["id"]: c for c in job["characters"]}
             visible = shot.get("visible", list(cast))
@@ -187,8 +190,8 @@ def render_job(folder):
                         raise ValueError(issues[0])
                 studio = Studio(dict(job, setting=setting, style=shot.get("look", job.get("style", "cel")), characters=[cast[i] for i in visible], shots=[shot]), folder)
                 studio.signature = signature
-            (render_still if still else render_frames)(studio, shot, catalogue, target)
-        tell(event="shot_done", shot=shot["id"], reused=ready)
+            note = (render_still if still else render_frames)(studio, shot, catalogue, target)
+        tell(event="shot_done", shot=shot["id"], reused=ready, **({"note": note} if note else {}))
     if not still and all((one / "done.json").exists() for one in place.values()):
         make_film(job, folder, place, out / "film.mp4")
         tell(event="film_done", file=f"out/{job['mode']}/film.mp4")

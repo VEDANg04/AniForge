@@ -6,9 +6,9 @@ actions: a duck is down when the blade passes, a fall starts when the kick lands
 
 from ..shared import formats, motion
 from ..shared.motion import ACTIONS, ANIMAL, FLAT, LOW, NEAREST
+from ..shared.view import FIELDS, nearest
+from .cutting import around, pictures
 
-WHOLE_BODY = ("low_side_track", "wide_two", "orbit")
-CLOSE = ("push_in_gentle", "close_up", "drift_slight", "fixed", "push_in_slow")
 APART = {"touching": .75, "near": 1.15, "normal": 1.8, "far": 4.4}
 TAIL, OPENING = .45, 2.2  # seconds: what remains visible after the last action, and the least for a first shot
 LEAD = .15, .40  # seconds before the first action of a shot, and before a blow or a jump: the eye has to find them first
@@ -85,7 +85,7 @@ def timeline(acts, bodies, gap, tempo=1.0):
     out, free, clock = [], dict.fromkeys(bodies, 0.0), 0.0
 
     def put(act, start, how, seconds=None):
-        out.append({"who": act["who"], "move": act["do"], "start": round(max(0, start), 2), "target": act["target"], "how": how if seconds is None else {**how, "seconds": round(max(.3, min(8, seconds)), 2)}})
+        out.append({"who": act["who"], "move": act["do"], "start": round(max(0, start), 2), "target": act["target"], "n": act.get("n"), "how": how if seconds is None else {**how, "seconds": round(max(.3, min(8, seconds)), 2)}})
 
     acts = [act for n, act in enumerate(acts) if act["do"] != "rise" or bodies[act["who"]].posture in LOW or any(one["who"] == act["who"] and motion.ends(one["do"], "stand") in LOW or one["target"] == act["who"] for one in acts[:n])]  # nobody gets up who stands
     lasting = {name: body.keeps[0] if body.keeps else None for name, body in bodies.items()}  # what somebody is in the middle of, such as a hug, tears or a song
@@ -101,6 +101,9 @@ def timeline(acts, bodies, gap, tempo=1.0):
         if len(group) == 1 and group[0]["do"] in ("hug", "hold_hands") and group[0]["target"] and not bodies[group[0]["target"]].animal and bodies[group[0]["target"]].posture not in LOW:
             group.append({**group[0], "who": group[0]["target"], "target": group[0]["who"]})  # it takes two
         lasting |= {act["who"]: act["do"] if ACTIONS[act["do"]].get("stays") and (ACTIONS[act["do"]]["kind"] in ("together", "acting") or act["do"] in BOTH_HANDS) else None for act in group}
+        group = [act for act in group if not (ACTIONS[act["do"]]["kind"] == "posture" and act["do"] != "rise" and ACTIONS[act["do"]].get("ends") == bodies[act["who"]].posture)]  # already lies or sits there
+        if not group:
+            continue
         main = next((act for act in group if ACTIONS[act["do"]]["kind"] == "attack" and act["target"]), next((act for act in group if ACTIONS[act["do"]]["kind"] == "together"), group[0]))
         plan = []
         for act in group:
@@ -198,10 +201,26 @@ def timeline(acts, bodies, gap, tempo=1.0):
     return sorted(out, key=lambda a: a["start"]), max([clock, *free.values()])
 
 
-def places(kind, distance, front, bodies, acts):
+# Seconds until the moment that counts, for actions that hit nobody: the foot meets the ball, or somebody is highest in the air.
+PEAK = {"overhead_kick": .66, "kick_ball": .44, "throw": .60, "bat": .52, "jump": .58, "leap": .62, "hop_back": .36, "flip_back": .72, "flip_front": .71, "cartwheel": .74, "dive": .62, "spring_up": .52}
+
+
+def _spans(acts, actions):
+    """{number of an action in the shot: (start, moment of the blow or None, end)}. Going there first belongs to it."""
+    out = {}
+    for act in acts:
+        number, mine = act["n"], [one for one in actions if one.get("n") == act["n"] and one["who"] == act["who"]]
+        if mine:
+            last = mine[-1]
+            contact = PEAK.get(last["move"]) and PEAK[last["move"]] * motion.pace(last["move"], last["how"]) or (ACTIONS[last["move"]].get("contact") if ACTIONS[last["move"]]["kind"] == "attack" else None)
+            out[number] = mine[0]["start"], contact and last["start"] + contact, last["start"] + motion.seconds(last["move"], last["how"])
+    return out
+
+
+def places(kind, distance, front, bodies, acts, behind=False):
     """Where everybody stands at the start of a shot. The first character of the film is always on the left, so nobody jumps from side to side.
 
-    kind: facing, side_by_side, one_behind_the_other or back_to_back. front: who is ahead."""
+    kind: facing, side_by_side, one_behind_the_other or back_to_back. front: who is ahead. behind: somebody alone is seen from the back, and looks into the place."""
     names = sorted(bodies, key=lambda name: bodies[name].side)
     half = distance / 2 + sum(body.front for body in bodies.values()) / 2
     way = lambda name: next((a["how"].get("metres") or a["how"]["seconds"] * motion.SPEED[a["move"]] for a in acts if a["who"] == name and a["how"].get("moving") and a["move"] in motion.SPEED), 0)
@@ -212,7 +231,7 @@ def places(kind, distance, front, bodies, acts):
         first = next((a["how"].get("to") for a in acts if a["who"] == name), None)
         sign = {"left": -1, "right": 1}.get(first, sign)  # already turned to where they look or go
         side = bodies[name].posture in ("lie_back", "lie_front") or any(move["kind"] in ("air", "attack", "defence", "reaction") or move.get("ends") in ("lie_back", "lie_front") or move.get("loses") for move in moves)
-        return {name: {"x": round(-sign * far / 2, 2), "y": 0, "yaw": sign * (82 if far else 74 if side else 42)}}
+        return {name: {"x": round(-sign * far / 2, 2), "y": 0, "yaw": sign * (82 if far else 144 if behind else 74 if side else 42)}}
     marks = {}
     for n, name in enumerate(names):
         sign = -1 if n == 0 else 1
@@ -231,10 +250,10 @@ def places(kind, distance, front, bodies, acts):
     return marks
 
 
-def stage(score, lines, characters, things, animals=(), begins=None, holds=None, tempo=1.0):
+def stage(score, lines, characters, things, animals=(), begins=None, holds=None, tempo=1.0, opening=True):
     """The shots of the film. score: the scene as the director has written it, with IDs in place of numbers. Returns (shots, problems).
 
-    begins, holds: the posture and the object of everybody at the start. tempo: below 1 for a film that would be too long."""
+    opening: the first of these shots is the first one of the film. begins, holds: the posture and the object of everybody at the start. tempo: below 1 for a film that would be too long."""
     bodies = {c["id"]: Body(c["id"], n, c["id"] in animals) for n, c in enumerate(characters)}
     known, shots, problems = {thing["id"]: thing for thing in things}, [], []
     for thing in things:
@@ -250,9 +269,10 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         seen = [name for name in bodies if name in raw["visible"] or any(name in (a["who"], a.get("target")) for a in raw["acts"]) or line and line["who"] == name] or list(bodies)
         for name, posture in (raw.get("start") or {}).items():  # they have changed between the shots. Getting up is worth seeing, so that is left to an action
             if posture in motion.POSTURES and (number == 1 or posture in LOW and (bodies[name].posture in LOW or name in seen)):
-                bodies[name].posture, bodies[name].keeps = posture, None
+                if posture != bodies[name].posture:  # who still kneels there may still stretch out a hand
+                    bodies[name].posture, bodies[name].keeps = posture, None
         acts, holding = [], {}
-        for act in raw["acts"]:
+        for number_, act in enumerate(raw["acts"], 1):
             body, others = bodies[act["who"]], [name for name in seen if name != act["who"]]
             act = {**act, "target": act.get("target") if act.get("target") in others else others[0] if others else None}
             if body.animal and act["do"] not in ANIMAL:
@@ -279,7 +299,7 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
                 act["target"] = None
             if act["do"] == "throw" and act.get("to") != "partner":
                 act["target"] = None
-            acts.append(act)
+            acts.append({**act, "n": number_})
         for name in seen:
             if bodies[name].thing:
                 holding[name] = bodies[name].thing
@@ -313,6 +333,9 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         if not alone and raw["stand"] == "facing" and distance < 3:  # one step away from what happens first
             distance = _meets(first) + (.35 if ACTIONS[first["do"]]["kind"] == "attack" else .55)
         actions, long = timeline(acts, here, distance + sum(body.front for body in here.values()), tempo)
+        waits, after = around(raw.get("views") or [], len(raw["acts"]))
+        if waits and not line:  # a look before anything happens
+            actions, long = [{**a, "start": round(a["start"] + waits, 2)} for a in actions], long + waits
         for name in seen:  # what the shot before has shown goes on until this body does something else
             if bodies[name].keeps:
                 move, how, other = bodies[name].keeps
@@ -338,7 +361,7 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
             elif word.get("loses"):
                 body.thing = None
         goes_on = actions and actions[-1]["how"].get("moving") and actions[-1]["move"] in motion.SPEED  # the cut comes while they still run
-        seconds = max(long + (0 if goes_on else TAIL * tempo), 1.2, OPENING * tempo if number == 1 else 0)
+        seconds = max(long + (after if goes_on else max(after, TAIL * tempo)), 1.2, OPENING * tempo if number == 1 and opening else 0)
         speaks = _voice(actions, line["who"]) if line else None
         if line:
             seconds = max(seconds, speaks + speaking_seconds(line["text"]) + .1)
@@ -347,26 +370,34 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
                 problems.append(f"{where} takes {seconds:.1f} seconds. No shot may be longer than {formats.MAX_SHOT:g}. Split it into two shots.")
             seconds = formats.MAX_SHOT
         actions = [a for a in actions if a["start"] < seconds - .25]
-        camera, subject = raw["camera"], raw.get("on") if raw.get("on") in seen else None
-        before = shots[-1] if shots else None
-        fights = any(ACTIONS[a["move"]]["kind"] == "attack" for a in actions)
-        choices = WHOLE_BODY if fights or camera in WHOLE_BODY else CLOSE
-        if fights and camera not in WHOLE_BODY:
-            camera = WHOLE_BODY[0]
-        if before and before["camera"] == camera and (camera in WHOLE_BODY or before.get("focus_on") == subject):
-            camera = "orbit" if fights and camera == WHOLE_BODY[0] else next(c for c in choices if c != camera)  # a fight stays near
-        shot = {"line": line and line["id"], "camera": camera, "seconds": round(seconds, 2), "actions": actions, "effects": list(dict.fromkeys(raw.get("effects", []))), "strength": round(raw.get("strength", .7), 2),
-                "begins": begin, "marks": places(raw["stand"], distance, raw.get("first"), here, actions)}
-        if line and speaks < seconds - 1:
-            shot["line_start"] = speaks
-        if len(seen) < len(bodies):
-            shot["visible"] = seen
-        if holding:
-            shot["holds"] = holding
-        if subject and not (camera in WHOLE_BODY and any(a["target"] for a in actions)):
-            shot["focus_on"] = subject
-        shots.append(shot)
+        spans = _spans(acts, actions)
+        actions = [{key: value for key, value in a.items() if key != "n"} for a in actions]
+        shots += _filmed(raw, {"actions": actions, "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long)
     return shots, problems
+
+
+def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, before, opening, over):
+    """One piece of action as one or several shots, which show it from different places. All of them play the same action."""
+    last = before[-1] if before else None
+    told = {**last["view"], "on": last.get("focus_on")} if last and "view" in last else None
+    cuts = pictures(raw["views"], acts, spans, seconds, list(bodies), line and line["who"], speaks, last is None and opening, told, over)
+    alone = len(bodies) == 1 and cuts[0][2]["side"] == "behind"
+    shared = {"begins": played["begins"], "marks": places(raw["stand"], distance, raw.get("first"), bodies, played["actions"], alone), **{key: played[key] for key in ("holds", "visible") if played[key]}}
+    out, ends = [], [at for at, _, _ in cuts[1:]] + [max(seconds, cuts[-1][0] + .5)]
+    for number, ((at, again, view), end) in enumerate(zip(cuts, ends)):
+        begins = at - again  # every action belongs to the picture in which it starts
+        mine = [{**action, "start": round(max(0.0, action["start"] - begins), 4)} for action in played["actions"] if at <= action["start"] < end or number == 0 and action["start"] < at]
+        words = {key: view[key] for key in FIELDS}
+        shot = {"line": line["id"] if line and number == len(cuts) - 1 else None, "camera": nearest(words), "view": words, "seconds": round(end - at + again, 4), "actions": mine,
+                "effects": list(dict.fromkeys(raw.get("effects", []))), "strength": round(raw.get("strength", .7), 2), **shared}
+        if number:
+            shot["goes_on"] = round(again, 4)
+        if shot["line"] and speaks - at + again < shot["seconds"] - 1:
+            shot["line_start"] = round(max(.05, speaks - at + again), 2)
+        if view["on"] in bodies:
+            shot["focus_on"] = view["on"]
+        out.append(shot)
+    return out
 
 
 BOTH_HANDS = ("hug", "hold_hands", "play", "work", "hammer", "stir", "dance")  # goes on while somebody looks up or nods

@@ -34,7 +34,7 @@ The bar at the bottom always says what comes next. Its burning yellow button doe
 
 1. **Idea.** Describe the genre, mood, clothing, location and lighting. Let the director pick a base look or click a look to keep it. Use **Add role** or **Omit** to set the cast for the next script. **Move up** reorders recurring actors and keeps their existing shot positions. **Silent film** tells the story through action without speech requests. Use **Redesign location** to change the set while keeping the cast and script.
 2. **Characters.** Make a character from its description, then change it by hand. Or import a `.vrm` file whose licence allows it. Use **Voice direction** to describe delivery. **Listen** casts the role and records its first line.
-3. **Shots.** Change words, direction, camera, moves and effects. You can also ask for a change, such as "make this shot angrier". You see it before it is applied. For feedback on a current render, choose **Review still** and confirm the picture. You can copy a suggestion into the change field, then use **Propose** to see the edit.
+3. **Shots.** Change words, direction, camera, moves and effects. The camera is written in words, such as "through the eyes of Ananya, from below, very wide lens". Choose other words, and the app looks for the best place. You can also ask for a change, such as "make this shot angrier". You see it before it is applied. For feedback on a current render, choose **Review still** and confirm the picture. You can copy a suggestion into the change field, then use **Propose** to see the edit.
 4. **Export.** Render a fast preview, then the final 1080p video. You see the pictures while Blender draws them. Watch the film here and save it where you want.
 
 Shots and Export show the film as a strip: pictures, voices and moves, each as long as it lasts. Click a shot to choose it, or use the arrow keys. Drag the end of a shot to change its length. The **Length** field does the same.
@@ -68,7 +68,7 @@ The more you write, the closer the film comes to what you see. One sentence is e
 
 Your shots, your names, your looks and the words in quotation marks stay as you wrote them.
 
-**Write the script** turns this into about 110 actions that bodies really know: duck, kneel, hug, cry, help somebody up, spring up from the ground, throw, play an instrument, trip, collapse, and 17 blows with and without a weapon. The model directs with words. It never moves an arm itself. The app works out when a duck has to start, how far apart two people stand, who still lies on the ground in the next shot, and where the camera must be so that you see it all. It also builds the objects that somebody holds, such as a sword, a suitcase or a ball.
+**Write the script** turns this into about 110 actions that bodies really know: duck, kneel, hug, cry, help somebody up, spring up from the ground, throw, play an instrument, trip, collapse, and 17 blows with and without a weapon. The model directs with words. It never moves an arm itself. The app works out when a duck has to start, how far apart two people stand, who still lies on the ground in the next shot, where the camera must be so that you see it all, and when the film cuts to another side of the same blow. It also builds the objects that somebody holds, such as a sword, a suitcase or a ball.
 
 On **Shots** every action can be changed: which one, when, how, where to and with which hand. Planning a scene uses about 0.5 credits and takes about 20 seconds.
 

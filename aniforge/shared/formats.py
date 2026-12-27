@@ -14,11 +14,13 @@ try:
     from . import motion, world
     from .cues import reading
     from .design import check_design
+    from .view import check_view
 except ImportError:  # inside Blender these files are not a package
     import motion
     import world
     from cues import reading
     from design import check_design
+    from view import check_view
 
 FPS = 24
 MIN_SHOT, MAX_SHOT = 1.0, 8.0
@@ -168,7 +170,7 @@ def _check_action(action, where, seconds, characters, problems, known, room):
                 problems.append(f"{where}: {action['move']} would land after the shot has ended.")
 
 
-SHOT_FIELDS = ("visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins")
+SHOT_FIELDS = ("visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins", "view")
 
 
 def visible_ids(shot, characters):
@@ -214,6 +216,10 @@ def _check_stage(shot, characters, problems, things=()):
     begins = shot.get("begins", {})
     if not isinstance(begins, dict) or any(who not in cast or posture not in motion.POSTURES for who, posture in begins.items()):
         problems.append(f"{where}: begins says how somebody in the picture is at the start: {', '.join(motion.POSTURES)}.")
+    if "view" in shot:
+        problems += [f"{where}: {problem}" for problem in check_view(shot["view"])]
+        if "begins" not in shot:
+            problems.append(f"{where}: a camera in words needs begins, how everybody is at the start.")
     again = shot.get("goes_on")
     if again is not None and (not is_number(again) or not 0 <= again <= 1):
         problems.append(f"{where}: goes_on must be 0 to 1: how many seconds of the shot before are shown again.")

@@ -10,6 +10,7 @@ from pathlib import Path
 from ..config import write_json
 from ..shared import continuity, formats, motion, world
 from ..shared.formats import COLOUR, FPS, SAFE_FILE, is_id, is_number
+from ..shared.view import check_view
 from ..shared.job import build_job, design_inputs, digest, made_for, measured_voices, takes
 from ..voice.takes import MAX_TAKES, casting_key, saved_voice, said
 
@@ -66,7 +67,7 @@ PROJECT = {
                    for i, m in marks.items()),
                "cinematic?": lambda value: type(value) is bool, "look?": _text, "expressions?": {},
                "exchange?": ({"giver": is_id, "receiver": is_id},), "focus_on?": (_text,), "story_time?": _number,
-               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
+               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), "view?": lambda view: not check_view(view), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
     "things?": lambda things: not world.check_things(things),
 }
 
@@ -135,6 +136,29 @@ def _fit_voices(project, needs):
             shot = dict(shot, seconds=round(seconds, 4))
         shots.append(shot)
     return _with_shots(project, shots)
+
+
+def _later(shot, seconds):
+    """The same shot, in which everything happens so many seconds later."""
+    out = {**shot, "actions": [{**action, "start": round(action["start"] + seconds, 4)} for action in shot.get("actions", [])]}
+    if shot.get("line") and "line_start" in shot:
+        out["line_start"] = round(shot["line_start"] + seconds, 4)
+    return out
+
+
+def _move_cut(one, two, seconds):
+    """The first of two shots that show one action gets another length. Only the cut moves: what happens stays at its moment, and belongs to the picture in which it starts."""
+    least = formats.MIN_SHOT if two.get("line") else formats.SHORTEST
+    more = min(seconds, one["seconds"] + max(0, two["seconds"] - least), one["seconds"] + two["line_start"] if two.get("line") and "line_start" in two else seconds)
+    more = round(more * FPS) / FPS - one["seconds"]  # a cut is between two frames
+    shift = one["seconds"] - two["goes_on"]
+    acts = [*one.get("actions", []), *_later(two, shift)["actions"]]
+    one = {**one, "seconds": round(one["seconds"] + more, 4), "actions": [a for a in acts if a["start"] < one["seconds"] + more]}
+    mine = [a for a in acts if a not in one["actions"]]
+    two = {**_later({**two, "actions": mine}, -shift - more), "seconds": round(two["seconds"] - more, 4)}
+    if two.get("line") and "line_start" in two:
+        two["line_start"] = round(two["line_start"] + shift, 4)
+    return one, two
 
 
 class Store:
@@ -220,11 +244,32 @@ class Store:
     def apply_shots(self, shots):
         return self.apply(_with_shots(self.project, shots))
 
+    def next_picture(self, shot_id):
+        """The shot after this one, if it shows the same action from another place, or None."""
+        shots = self.project["shots"]
+        after = shots[[s["id"] for s in shots].index(shot_id) + 1:][:1]
+        return after[0] if after and after[0].get("goes_on") is not None else None
+
     def change_shot(self, shot_id, **values):
-        shots = [{**s, **values} if s["id"] == shot_id else s for s in self.project["shots"]]
+        shots, later = [{**s, **values} if s["id"] == shot_id else s for s in self.project["shots"]], self.next_picture(shot_id)
+        if later and "seconds" in values:
+            n = shots.index(later)
+            shots[n - 1:n + 1] = _move_cut({**shots[n - 1], "seconds": self.shot(shot_id)["seconds"]}, later, values["seconds"])
         if "seconds" in values:
             return self.apply_shots(shots)
         return self.apply({**self.project, "shots": shots})
+
+    def delete_shot(self, shot_id):
+        """Takes a shot out together with its line. If the next one shows the same action, it takes over this part of it, or a kick would be missing."""
+        gone, later = self.shot(shot_id), self.next_picture(shot_id)
+        shots = [s for s in self.project["shots"] if s["id"] != shot_id]
+        if later:
+            shift = gone["seconds"] - later["goes_on"]
+            whole = {**_later(later, shift), "seconds": round(later["seconds"] + shift, 4)}
+            whole["actions"] = [*gone.get("actions", []), *whole["actions"]]
+            whole = {**{key: value for key, value in whole.items() if key != "goes_on"}, **({"goes_on": gone["goes_on"]} if gone.get("goes_on") is not None else {})}
+            shots = [whole if s is later else s for s in shots]
+        return self.apply({**self.project, "shots": shots, "lines": [l for l in self.project["lines"] if l["id"] != gone.get("line")]})
 
     def change_character(self, character_id, **values):
         people = [{**c, **values} if c["id"] == character_id else c for c in self.project["characters"]]
@@ -306,7 +351,7 @@ class Store:
     def _marks(self):
         try:
             marks = json.loads((self.folder / "render/made.json").read_text(encoding="utf-8"))
-            return {"film": dict(marks["film"]), "shots": {shot: {"mark": str(m["mark"]), "file": str(m["file"])} for shot, m in marks.get("shots", {}).items()}}
+            return {"film": dict(marks["film"]), "shots": {shot: {key: str(m[key]) for key in ("mark", "file", "note") if key != "note" or key in m} for shot, m in marks.get("shots", {}).items()}}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {"film": {}, "shots": {}}
 
@@ -327,16 +372,24 @@ class Store:
                        shots, lines, design, *design_inputs({**project, "shots": shots}), *([made] if any(made) else [])])[:16]
 
     def remember_made(self, project, job):
-        """`project` is what Blender was given. The user may have gone on changing it since then."""
+        """`project` is what Blender was given. The user may have gone on changing it since then. The job has `notes`, {shot: sentence}, if a camera could not do what the words say."""
         marks, out = self._marks(), f"{job['output']}/{job['mode']}"
         for shot in job["shots"]:
             if "render" in job and shot["id"] not in job["render"]:
                 continue
-            place = f"{out}/{shot['id']}-{shot['key'][:10]}"
-            marks["shots"][shot["id"]] = {"mark": self._mark(project, shot["id"]), "file": f"{place}.png" if job["mode"] == "still" else f"{place}/{shot['frames'] // 2 + 1:04}.png"}
+            place, before = f"{out}/{shot['id']}-{shot['key'][:10]}", marks["shots"].get(shot["id"], {})
+            marks["shots"][shot["id"]] = made = {"mark": self._mark(project, shot["id"]), "file": f"{place}.png" if job["mode"] == "still" else f"{place}/{shot['frames'] // 2 + 1:04}.png"}
+            note = job.get("notes", {}).get(shot["id"]) or (before.get("note") if before.get("mark") == made["mark"] else None)  # nothing was drawn again, so nothing was said again
+            if note:
+                made["note"] = note
         if job["mode"] != "still" and ("render" not in job or len(self.finished(job)) == len(job["shots"])):
             marks["film"][job["mode"]] = self._mark(project)
         write_json(self.job_folder / "made.json", marks)
+
+    def camera_note(self, shot_id):
+        """What the renderer had to change about the camera of a shot as it is now, or None."""
+        made = self._marks()["shots"].get(shot_id, {}) if self.folder else {}
+        return made.get("note") if made and made["mark"] == self._mark(self.project, shot_id) else None
 
     def film(self, mode=None):
         """The newest finished film, also from an earlier day, or None."""

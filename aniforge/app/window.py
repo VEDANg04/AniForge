@@ -288,12 +288,18 @@ class Window(QMainWindow):
 
         def task(tell):
             job = store.build(mode, shots, memory=available_mb())
+            job["notes"] = notes = {}  # what the renderer had to change, for the Shots screen
+
+            def heard(e):
+                if e.get("note"):
+                    notes[e["shot"]] = e["note"]
+                tell(lambda e: event(e, job), e)
             draw_captions(job, store.job_folder)
             for attempt in range(2):
                 try:
                     previous = store.film(mode) if mode == "final" else None
                     stamp = previous.stat().st_mtime_ns if previous else None
-                    blender.run(store.job_folder, on_event=lambda e: tell(lambda e: event(e, job), e))
+                    blender.run(store.job_folder, on_event=heard)
                     if mode == "final" and shots is None:
                         film = store.film(mode)
                         if not film or not film.stat().st_size or film.stat().st_mtime_ns == stamp:

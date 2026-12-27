@@ -8,7 +8,8 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `shoot.py` | One shot: who stands where, when a hit lands, every frame |
 | `moves.py` | The 28 moves for people, ten temperaments, and the body of each voice direction. Plain Python |
 | `acting.py` | The movement for each of the 110 actions that a director can ask for, made by hand and checked by eye. Plain Python |
-| `framing.py` | Where the camera of a directed shot stands, so that nobody is cut off and the action stays in the picture |
+| `camera.py` | The camera that is described in words: tries many places, measures what each one shows, keeps the best and moves it |
+| `framing.py` | The 12 simple cameras of a directed shot, so that nobody is cut off, and the geometry that `camera.py` uses |
 | `holding.py` | Objects made for one film: in the fist, on the palms, in front of the belly, on the ground, in flight. Hands on the floor, on an object or on another person |
 | `footing.py` | Feet that do not slide, head and arms that follow late. Plain Python |
 | `beasts.py` | The same 28 moves for bodies on four legs, birds and bodies without legs. Plain Python |
@@ -39,6 +40,8 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 - **Bodies go on over the cut.** Whoever fell lies there in the next shot, crossed arms stay crossed, and a hug lasts until somebody lets go.
 - **A lying, kneeling or rolling body really touches the ground** (`_rest` in `shoot.py`). A weapon is turned onto its target by the wrist, and the distance follows from its length.
 - **The camera follows from the bodies** (`framing.py`). All poses are known before the camera is placed. A close camera shows the face, and goes back as far as needed when somebody falls, jumps or touches the other one.
+- **A camera in words is a search** (`camera.py`). A shot says what is seen, how large, from where, how high, through which lens and how the camera moves. For up to 28 places that fit, five or six moments of the shot are judged: does a body or a wall stand in between, is the face turned away, do arms and legs stand out, how much of the place is behind them. It costs no request. A place that looks at somebody from the feet upwards, sits inside a body or behind a wall is never taken. Then all other sides are tried, and only if these are bad too, a simple camera is used and the app says why.
+- **What comes at the audience may leave the picture.** With `side: partner` or a very wide lens that stands still, the camera waits where the blow lands, and only that moment has to be seen in full. The one who lends the camera the eyes is not drawn, but still has a shadow.
 - **Nobody is filmed from the feet upwards.** Whoever lies or lifts a leg is seen from the side. With a dress the camera also comes up. Older shots without `begins` keep their rule in `_decent` in `shoot.py`.
 - **One action can run through several shots** (`take`). Every shot computes the whole action and draws its own part, so nobody jumps at the cut.
 - **A blow that meets nothing swings on**, and pulls the body with it.

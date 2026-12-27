@@ -281,3 +281,22 @@ def test_imported_characters_of_both_versions(qt, tmp_path):
         (tmp_path / f"{name}.vrm").write_bytes(data[:8] + struct.pack("<III", 20 + len(raw) + len(data) - 20 - size, len(raw), 0x4E4F534A) + raw + data[20 + size:])
         with pytest.raises(BlenderError, match=reason):
             draw(f"{name}.vrm")
+
+
+def test_a_camera_without_a_place_becomes_a_simple_one_and_the_app_hears_why(qt, tmp_path):
+    from aniforge.shared import formats, view
+    from aniforge.shared.design import blank
+    person = {"id": "a", "name": "Asha", "language": "en-IN", "source": {"type": "design", "design": blank(stance="person", like="human", covering="skin")}}
+    shot = {"id": "shot_01", "camera": "close_up", "seconds": 1.0, "begins": {"a": "stand"}, "view": {**view.USUAL, "show": "one", "size": "face", "side": "front"}, "actions": [{"who": "a", "move": "nod", "start": .1, "target": None, "how": {}}]}
+    place = tmp_path / "project"
+    place.mkdir()
+    (place / "project.json").write_text(json.dumps({**formats.new_project(), "characters": [person], "shots": [shot]}), encoding="utf-8")
+
+    def draw(name, script):
+        events = []
+        build_job(place, tmp_path / name, "still")
+        Blender(BLENDER, *script).run(tmp_path / name, on_event=events.append)
+        return next(e for e in events if e["event"] == "shot_done"), next((tmp_path / name).glob("out/still/*.png")).read_bytes()
+    with ThreadPoolExecutor(2) as pool:
+        (fine, one), (simple, other) = pool.map(lambda way: draw(*way), (("fine", ()), ("simple", (HERE / "probe_no_place.py",))))
+    assert "note" not in fine and "the test does not allow any" in simple["note"] and "simple camera" in simple["note"] and one != other
