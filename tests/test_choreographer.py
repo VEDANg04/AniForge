@@ -10,7 +10,7 @@ import pytest
 
 from aniforge.sarvam import choreographer, director, set_designer, staging
 from aniforge.sarvam.client import SarvamError
-from aniforge.shared import formats, motion, view, world
+from aniforge.shared import effect, formats, light, motion, view, world
 from aniforge.shared.design import blank
 from aniforge.shared.job import build_job, takes, together
 
@@ -36,16 +36,23 @@ WORDS = {"wide_two": dict(size="far", lens="wide"), "low_side_track": dict(heigh
          "push_in_gentle": dict(show="one", size="half", side="quarter", move="push_in"), "fixed": dict(show="one", size="half", side="quarter")}
 
 
-def shot(shows, *acts, line=0, visible=(1, 2), on=0, stand="facing", apart="normal", first=0, camera="wide_two", effects=(), start=("as_before", "as_before"), views=None):
+def shot(shows, *acts, line=0, visible=(1, 2), on=0, stand="facing", apart="normal", first=0, camera="wide_two", effects=(), start=("as_before", "as_before"), views=None, light=None, flies=()):
     views = views or [seen(on or (acts[0]["who"] if acts else visible[0]), **WORDS[camera])]
-    return {"shows": shows, "start": list(start), "line": line, "visible": list(visible), "stand": stand, "apart": apart, "first": first, "views": views, "effects": list(effects), "strength": .7, "acts": list(acts)}
+    return {"shows": shows, "start": list(start), "line": line, "visible": list(visible), "stand": stand, "apart": apart, "first": first, "views": views, "effects": list(effects), "strength": .7,
+            "light": {"from": "natural", "tone": "none", "focus": "natural", **(light or {})}, "flies": [dict(zip(("effect", "who", "from_act"), one)) for one in flies], "acts": list(acts)}
+
+
+def flying(name="Sparks", shape="spark", moves="bursts", at="hit", **more):
+    """An effect that the director has invented."""
+    return {"name": name, "shape": shape, "moves": moves, "at": at, "colour": "#ffe9a0", "second": "#ff8a3a", "glows": True, "size": "normal", "amount": "some", "speed": "normal", "because": "swords", **more}
 
 
 ANSWER = {"scene": "Two fighters on a roof.",
           "things": [{"name": "Sword of Asha", "because": "holds a sword", "who": 1, "from_start": True, "hold": "weapon", "look": "steel"}, {"name": "Sword of Bela", "because": "holds a sword", "who": 2, "from_start": True, "hold": "weapon", "look": "steel"},
                      {"name": "Trumpet", "because": "needs loud brass music", "who": 2, "from_start": True, "hold": "fist", "look": "brass"}],
+          "own_effects": [flying(), flying("Ribbon of light", "ribbon", "falls", "thing", glows=False)],
           "shots": [shot("They take their stance", act(1, "guard"), act(2, "guard", "with")), shot("Asha speaks", act(1, "nod"), line=1, visible=[1], on=1, camera="close_up"),
-                    shot("He cuts, she ducks and sweeps", act(2, "slash", at="head", to="partner"), act(1, "duck", "with"), act(1, "sweep", to="partner"), act(2, "swept", "with"), camera="low_side_track", effects=["dust", "rain"]),
+                    shot("He cuts, she ducks and sweeps", act(2, "slash", at="head", to="partner"), act(1, "duck", "with"), act(1, "sweep", to="partner"), act(2, "swept", "with"), camera="low_side_track", effects=["dust", "rain"], light={"from": "backlight", "focus": "to_partner"}, flies=[(1, 1, 3), (2, 2, 1)]),
                     shot("The point of the sword", act(1, "rise"), act(1, "aim", to="down"), on=1, camera="low_angle"), shot("He laughs", act(2, "laugh", manner="happy"), line=2, visible=[2], on=2, camera="push_in_gentle"),
                     shot("She helps him up", act(1, "relax"), act(1, "help_up", to="partner"), act(2, "rise", "with"), camera="wide_two")]}
 SWORD = {"two_hands": True, "second": [-10, 0, 0], "end": [80, 0, 0], "forms": [
@@ -88,9 +95,9 @@ def scenes(shots):
     return out
 
 
-def script(limit=40, **answers):
+def script(limit=40, idea=SCENE, **answers):
     api = Fake(**answers)
-    film = director.write_script(api, SCENE, limit, ("en-IN", "en-IN"), direct=choreographer.direct)
+    film = director.write_script(api, idea, limit, ("en-IN", "en-IN"), direct=choreographer.direct)
     return api, {**film, "scenes": scenes(film["shots"])}
 
 
@@ -278,7 +285,7 @@ def test_objects_change_hands():
     api = Fake(scene=answer)
     film = director.write_script(api, "Asha picks up the bread and gives it to Bela.", 40, ("en-IN", "en-IN"), direct=choreographer.direct)
     bread = film["things"][0]["id"]
-    assert [one.get("holds") for one in film["shots"]] == [{"asha": bread}, {"asha": bread}, {"bela": bread}, {"bela": bread}, None]
+    assert [one.get("holds") for one in scenes(film["shots"])] == [{"asha": bread}, {"asha": bread}, {"bela": bread}, {"bela": bread}, None]
 
 
 def test_what_somebody_does_with_an_object_says_how_it_is_held():
@@ -428,7 +435,7 @@ def test_one_shot_is_directed_again_with_a_sentence():
     fight = together(project["shots"], "shot_03")
     assert len(fight) > 2
     new = shot("She leaps back", act(2, "slash", to="partner"), act(1, "hop_back", "with"), views=[seen(2, size="far", lens="wide"), seen(2, "one", "half", "partner", "low", "extreme", "strong", from_act=1, on_hit=True)])
-    wish = Fake(scene={"summary": "She leaps back instead.", "view": [], "shot": [new]})
+    wish = Fake(scene={"summary": "She leaps back instead.", "view": [], "light": [], "own_effects": [], "shot": [new]})
     edit = director.propose_edit(wish, project, fight[1], "She should leap back instead of ducking")
     after = director.apply_edit(project, edit)
     whole = scenes(after["shots"])[2]
@@ -437,9 +444,163 @@ def test_one_shot_is_directed_again_with_a_sentence():
     assert [one["id"] for one in after["shots"] if one["id"] not in fight] == [one["id"] for one in project["shots"] if one["id"] not in fight]  # the rest of the film stays where it is
     assert "leap back" in wish.asked[0][1] and "slash at" in wish.asked[0][1] and wish.asked[0][1].count("(chosen)") == 1
     # Only another picture of the same action: nobody does anything else.
-    wish = Fake(scene={"summary": "From above.", "view": [seen(1, "all", "whole", "side", "top")], "shot": []})
+    wish = Fake(scene={"summary": "From above.", "view": [seen(1, "all", "whole", "side", "top")], "light": [], "own_effects": [], "shot": []})
     after = director.apply_edit(project, director.propose_edit(wish, project, fight[1], "Film this from above"))
     assert [one["id"] for one, was in zip(after["shots"], project["shots"]) if one["view"] != was["view"]] == [fight[1]] and scenes(after["shots"])[2]["actions"] == film["scenes"][2]["actions"]
+
+
+def test_light_and_what_flies_go_on_over_every_cut():
+    """The words belong to the action. Every picture of it knows when an effect has begun, also if that was before the cut."""
+    _, film = script()
+    project = director.apply_script(formats.new_project(), film, SCENE)
+    assert formats.check_project(project) == []
+    whole = film["scenes"][2]
+    run, begins = [formats.full_shot(one) for one in whole["pictures"]], 0.0
+    starts = {name: [] for name in ("Sparks", "Ribbon of light")}
+    for one in run:
+        begins -= one.get("goes_on", 0)
+        for row in one.get("shows", ()):
+            starts[row["effect"]["name"]].append(round(begins + row["start"], 2))
+        begins += one["seconds"]
+    cut = next(a["start"] for a in whole["actions"] if a["move"] == "slash")
+    assert len(run) > 2 and len(starts["Ribbon of light"]) >= len(run) - 1 and max(starts["Ribbon of light"]) - min(starts["Ribbon of light"]) < .1 and abs(starts["Ribbon of light"][0] - cut) < .1
+    assert starts["Sparks"] and max(starts["Sparks"]) - min(starts["Sparks"]) < .1 and starts["Sparks"][0] > cut
+    ribbon = next(row["effect"] for one in run for row in one.get("shows", ()) if row["effect"]["shape"] == "ribbon")
+    assert ribbon["moves"] == "streams" and ribbon["at"] == "thing"  # a ribbon follows what moves, whatever the model has written
+    assert all(one["light"]["from"] == "backlight" for one in run) and sum("focus" in one["light"] for one in run) == 1  # only one picture has the time to change its focus
+    assert all("light" not in one and "shows" not in one for n, other in enumerate(film["scenes"]) if n != 2 for one in other["pictures"])
+
+
+def test_the_shot_at_the_goal_is_a_whole_picture_and_then_the_foot():
+    """A model films the overhead kick of a film from the belly upwards, and nobody sees the ball."""
+    kick = shot("She kicks", act(1, "overhead_kick", to="partner", thing=1), views=[seen(1, "one", "half", "front", "low")], flies=[(1, 1, 1)])
+    ball = {"name": "Ball", "because": "a ball", "who": 1, "from_start": True, "hold": "ground", "look": "white leather"}
+    _, film = script(idea=SCENE + " She kicks a ball.", scene={**ANSWER, "things": [ball], "shots": [*ANSWER["shots"][:2], kick, *ANSWER["shots"][4:]]})
+    views = [one["view"] for one in film["scenes"][2]["pictures"]]
+    assert views[0]["size"] == "whole" and views[0]["side"] in ("side", "quarter") and any(one["show"] == "foot" for one in views[1:]), views
+
+
+def test_whoever_lies_there_and_is_out_of_breath_stays_there():
+    _, film = script(scene={**ANSWER, "shots": [*ANSWER["shots"][:3], shot("He breathes hard", act(2, "pant", manner="tired"), line=2, visible=[2], on=2, camera="close_up")]})
+    assert moves(film["scenes"][3], "bela") == ["sigh"] and film["scenes"][3]["begins"]["bela"] == "lie_back"
+
+
+def test_whoever_speaks_is_seen_from_near():
+    """A model lets somebody call from the end of the platform, and nobody sees the mouth."""
+    calls = shot("She pants and calls", act(1, "pant"), act(1, "shout"), line=1, views=[seen(1, "all", "whole", "front")])
+    says = shot("He only says it", act(2, "nod"), line=2, views=[seen(2, "one", "whole", "side")])
+    _, film = script(scene={**ANSWER, "shots": [ANSWER["shots"][0], calls, says]})
+    first, last = film["scenes"][1]["pictures"], film["scenes"][2]["pictures"]
+    assert [one["view"]["size"] for one in first] == ["whole", "half"] and first[1]["line"] == "line_01" and not first[0]["line"] and first[1]["focus_on"] == "asha"
+    assert [one["view"]["size"] for one in last] == ["half"] and last[0]["line"] == "line_02"
+
+
+def test_an_audience_sees_who_kneels_and_who_crosses_the_arms():
+    # The scene says that he kneels, and nobody has seen him kneel down: first of all from head to foot.
+    knees = shot("On his knees", act(2, "sigh"), act(2, "facepalm"), visible=[2], start=("as_before", "knees"), views=[seen(2, "one", "half", "quarter")])
+    # She sinks onto her knees: the cut to her face waits until half of it has been seen.
+    sinks = shot("She sinks down", act(1, "sigh"), act(1, "sink_down"), act(1, "cry"), visible=[1], views=[seen(1, "one", "far", "front", "high"), seen(1, "one", "half", from_act=2)])
+    # Only he does something, so the camera shows him from the front, whomever the model has named.
+    arms = shot("He crosses his arms", act(1, "stay"), act(2, "cross_arms", "with"), views=[seen(1, "all", "far", "quarter")])
+    _, film = script(scene={**ANSWER, "shots": [ANSWER["shots"][0], ANSWER["shots"][1], arms, knees, sinks, ANSWER["shots"][4]]})
+    assert film["scenes"][2]["pictures"][0]["focus_on"] == "bela" and film["scenes"][3]["pictures"][0]["view"]["size"] == "whole"
+    down = next(a["start"] for a in film["scenes"][4]["actions"] if a["move"] == "sink_down")
+    first = film["scenes"][4]["pictures"][0]
+    assert first["view"]["size"] in ("far", "whole") and first["seconds"] > down + .4
+    # Whoever has fallen before the eyes of the audience may be seen from near at once.
+    fallen = shot("He sighs", act(2, "sigh"), visible=[2], start=("as_before", "lie_back"), views=[seen(2, "one", "half", "quarter")])
+    _, film = script(scene={**ANSWER, "shots": [*ANSWER["shots"][:3], fallen, ANSWER["shots"][4]]})
+    assert film["scenes"][3]["begins"]["bela"] == "lie_back" and film["scenes"][3]["pictures"][0]["view"]["size"] == "half"
+
+
+def test_a_mood_that_the_place_has_already_is_nothing_special():
+    shots = [{"id": n, "light": {"tone": "warm", "from": "side"}} if n < 3 else {"id": n, "light": {"tone": "cold"}} if n == 3 else {"id": n} for n in range(6)]
+    calm = staging.plain_light(shots, {"place": {"light": "#ffb060"}})
+    assert [one.get("light") for one in calm] == [{"from": "side"}] * 3 + [{"tone": "cold"}, None, None]
+    assert staging.plain_light(shots, {"place": {"light": "#ffffff"}}) == shots and staging.plain_light(shots, {"layers": []}) == shots
+    assert staging.plain_light(shots[2:], {"place": {"light": "#ffb060"}})[0].get("light") == {"from": "side"}
+    once = [{"id": n, **({"light": {"tone": "warm"}} if n == 0 else {})} for n in range(8)]
+    assert staging.plain_light(once, {"place": {"light": "#ffb060"}}) == once  # one warm moment is meant
+
+
+def test_what_was_invented_for_this_film_is_seen_at_least_once():
+    """A model lets flames run up a blade, and films only the face of the girl who holds it."""
+    flames = flying("Blue flames", "flame", "rises", "thing", colour="#3fa8ff")
+    face = shot("Her eyes open", act(1, "stay"), act(1, "nod"), line=1, visible=[1], views=[seen(1, "one", "face", "quarter")], flies=[(1, 1, 2)])
+    fight = {**ANSWER["shots"][2], "flies": []}
+    _, film = script(scene={**ANSWER, "own_effects": [flames], "shots": [ANSWER["shots"][0], face, fight, *ANSWER["shots"][3:]]})
+    one, two = film["scenes"][1]["pictures"]
+    assert (one["view"]["show"], one["view"]["size"], one["focus_on"]) == ("object", "detail", "asha") and one["shows"][0]["start"] < .3 and one["seconds"] > .9
+    assert two["view"]["size"] == "face" and two["line"] == "line_01" and two["shows"][0]["start"] < 0  # they go on to burn
+    # Another shot shows her from head to foot with it, so nothing is added.
+    whole = {**ANSWER["shots"][3], "flies": [{"effect": 1, "who": 1, "from_act": 1}], "views": [seen(1, "one", "whole")]}
+    _, film = script(scene={**ANSWER, "own_effects": [flames], "shots": [ANSWER["shots"][0], face, fight, whole, *ANSWER["shots"][4:]]})
+    assert [one["view"]["size"] for one in film["scenes"][1]["pictures"]] == ["face"]
+
+
+def test_rain_has_words_of_its_own():
+    rainy = [flying("Heavy rain", "drop", "falls", "air"), flying("Sparks")]
+    _, film = script(scene={**ANSWER, "own_effects": rainy, "shots": [*ANSWER["shots"][:2], {**ANSWER["shots"][2], "flies": [{"effect": 1, "who": 1, "from_act": 0}, {"effect": 2, "who": 1, "from_act": 1}]}, *ANSWER["shots"][3:]]})
+    assert {row["effect"]["name"] for one in film["shots"] for row in one.get("shows", ())} == {"Sparks"}
+
+
+def test_only_the_light_of_one_picture_changes():
+    _, film = script()
+    project = director.apply_script(formats.new_project(), film, SCENE)
+    fight = together(project["shots"], "shot_03")
+    wish = Fake(scene={"summary": "In the colours of a dream.", "view": [], "light": [{"from": "natural", "tone": "dream", "focus": "soft"}], "own_effects": [], "shot": []})
+    after = director.apply_edit(project, director.propose_edit(wish, project, fight[0], "like a dream"))
+    changed = [new for new, old in zip(after["shots"], project["shots"]) if formats.full_shot(new) != formats.full_shot(old)]
+    assert [one["id"] for one in changed] == [fight[0]] and changed[0]["light"] == {"tone": "dream", "focus": "soft"} and formats.check_project(after) == []
+    assert "Sparks" in wish.asked[0][1] and "light from behind" in wish.asked[0][1]
+    # Something new flies in this picture, and everybody does the same as before.
+    wish = Fake(scene={"summary": "Embers rise.", "view": [], "light": [], "own_effects": [flying("Embers", "ember", "rises", "body"), flying("More rain", "drop", "falls", "body")], "shot": []})
+    warm = director.apply_edit(after, director.propose_edit(wish, after, fight[-1], "embers rise around them"))
+    last = formats.full_shot(next(one for one in warm["shots"] if one["id"] == fight[-1]))
+    assert last["shows"][-1]["effect"]["name"] == "Embers" and last["shows"][-1]["who"] in ("asha", "bela") and formats.check_project(warm) == []
+    assert not any(row["effect"]["name"] == "Embers" for one in warm["shots"] if one["id"] != fight[-1] for row in one.get("shows", ()))
+    # Back to the light of the place: nothing is left of the words.
+    wish = Fake(scene={"summary": "Plain light.", "view": [], "light": [{"from": "natural", "tone": "none", "focus": "natural"}], "own_effects": [], "shot": []})
+    again = director.apply_edit(after, director.propose_edit(wish, after, fight[0], "plain light"))
+    assert "light" not in formats.full_shot(next(one for one in again["shots"] if one["id"] == fight[0]))
+
+
+def test_a_new_effect_can_be_asked_for_with_a_sentence():
+    _, film = script()
+    project = director.apply_script(formats.new_project(), film, SCENE)
+    fight = together(project["shots"], "shot_03")
+    new = shot("He cuts, she ducks", act(2, "slash", at="head", to="partner"), act(1, "duck", "with"), flies=[(3, 2, 1), (9, 1, 1)])
+    wish = Fake(scene={"summary": "Blue flames on the blade.", "view": [], "light": [], "own_effects": [flying("Blue flames", "flame", "streams", "thing", colour="#60c0ff")], "shot": [new]})
+    after = director.apply_edit(project, director.propose_edit(wish, project, fight[0], "blue flames on his blade"))
+    shown = {row["effect"]["name"] for one in after["shots"] for row in one.get("shows", ())}
+    assert "Blue flames" in shown and formats.check_project(after) == []  # the shot had two effects already, so the new one is number 3, and there is no number 9
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_effects_without_any_sense_still_can_be_drawn(seed):
+    rng = random.Random(seed)
+    for _ in range(300):
+        raw = {name: rng.choice(rule) if isinstance(rule, tuple) else rng.random() < .5 if rule is bool else "#%06x" % rng.randrange(1 << 24) if rule is effect.COLOUR else " a word " for name, rule in effect.FIELDS.items()}
+        row = effect.settle(raw)
+        assert effect.check_effects([row]) == [] and effect.settle(row) == row and effect.sentence(row)
+        assert (row["shape"] == "ring") == (row["moves"] == "waves") and (row["shape"] != "ribbon" or row["moves"] == "streams" and row["at"] not in ("air", "ground", "hit"))
+        assert row["at"] != "hit" or row["moves"] in ("bursts", "waves")
+        assert row["at"] not in effect.AIRY or row["moves"] in ("falls", "drifts", "rises", "swirls", "hangs")
+
+
+def test_damaged_light_and_effects_are_refused():
+    _, film = script()
+    project = director.apply_script(formats.new_project(), film, SCENE)
+    at = next(n for n, one in enumerate(project["shots"]) if one.get("shows"))
+    row = project["shots"][at]["shows"][0]
+    for name, wrong in (("light", {"from": "above"}), ("light", {"glow": "warm"}), ("light", "warm"), ("light", {"tone": ["warm"]}), ("shows", [row] * 4), ("shows", [{**row, "who": "nobody"}]), ("shows", [{**row, "who": ["asha"]}]),
+                        ("shows", [{**row, "start": float("nan")}]), ("shows", [{**row, "start": True}]), ("shows", [{**row, "start": 1e9}]), ("shows", [{**row, "effect": {**row["effect"], "shape": "dragon"}}]),
+                        ("shows", [{**row, "effect": {**row["effect"], "colour": "red"}}]), ("shows", [{**row, "effect": {**row["effect"], "name": "x" * 400}}]), ("shows", [{**row, "effect": {**row["effect"], "glows": 1}}]), ("shows", {"effect": row}),
+                        ("shows", [{**row, "effect": {key: value for key, value in row["effect"].items() if key != "size"}}])):
+        bad = copy.deepcopy(project)
+        bad["shots"][at][name] = wrong
+        assert formats.check_project(bad), (name, wrong)
+    assert light.sentence(None) == "the light of the place" and light.tidy(dict(light.PLAIN)) is None and all(light.sentence({"from": a, "tone": b, "focus": c}) for a in light.FROM for b in light.TONE for c in light.FOCUS)
 
 
 def test_plain_words_tell_what_kind_of_body_it_is():

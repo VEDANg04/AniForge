@@ -349,6 +349,19 @@ def _puffs(nodes, place, rough=1.0):
     return total
 
 
+DISC = {"sun": 2.1, "moon": 2.7}  # degrees from the middle of the disc to its edge
+
+
+def move_disc(sky, mood, way=None, size=None):
+    """Puts the sun or the moon somewhere else for one shot, as large as it is wanted there. Without a way it goes back to its place."""
+    nodes = sky.data.materials[0].node_tree.nodes
+    if "disc size" not in nodes:
+        return
+    edge = math.cos(math.radians(size or DISC[mood.disc]))
+    nodes["disc way"].inputs[1].default_value = way if way is not None else mood.way
+    nodes["disc size"].inputs[1].default_value, nodes["disc size"].inputs[2].default_value = edge - .00006 * (size or 1), edge + .00006 * (size or 1)
+
+
 def sky(mood):
     """The dome around the place: from the horizon to the top, with the sun or the moon, stars and clouds. Everything depends only on the direction."""
     out = {}
@@ -362,7 +375,7 @@ def sky(mood):
         band = nodes.add("TexNoise", nodes.add("VectorMath", way, (1.2, 1.2, 3.4), operation="MULTIPLY").outputs[0])
         band.inputs["Scale"].default_value, band.inputs["Detail"].default_value = 1.6, 6
         colour = nodes.mix(nodes.add("MapRange", band.outputs[0], .50, .78, 0, .55, interpolation_type="SMOOTHSTEP").outputs[0], tint(mood.top, .55), nodes.mix(.5, mood.low, mood.glow))
-    toward = nodes.math("MAXIMUM", nodes.add("VectorMath", way, mood.way, operation="DOT_PRODUCT").outputs["Value"], 0)
+    toward = nodes.math("MAXIMUM", nodes.add("VectorMath", way, mood.way, operation="DOT_PRODUCT", name="disc way").outputs["Value"], 0)
     if mood.disc != "none":
         halo = nodes.math("ADD", nodes.math("MULTIPLY", nodes.math("POWER", toward, 7), .30 if mood.disc == "sun" else .10), nodes.math("MULTIPLY", nodes.math("POWER", toward, 60), .45 if mood.disc == "sun" else .28))
         colour = nodes.mix(halo, colour, mood.glow)
@@ -375,8 +388,9 @@ def sky(mood):
         star = nodes.math("MULTIPLY", nodes.math("LESS_THAN", node.outputs["Distance"], size), 1.0 if mood.deep else _step(nodes, up, .14, .10))
         colour = nodes.mix(star, colour, nodes.mix(chance[2], (.80, .88, 1, 1), (1, .95, .82, 1)))
     if mood.disc != "none":
-        edge = math.cos(math.radians(2.1 if mood.disc == "sun" else 2.7))
+        edge = math.cos(math.radians(DISC[mood.disc]))
         disc = _step(nodes, toward, edge, .00006)
+        disc.node.name = "disc size"
         face = mood.glow if mood.disc == "sun" else (.96, .97, .93, 1)
         if mood.disc == "moon":
             spots = nodes.add("TexNoise", way)

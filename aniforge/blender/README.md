@@ -29,6 +29,8 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `props.py`, `props_inside.py`, `props_outside.py` | About 150 things by their word, each in the two colours of this film |
 | `kit.py` | The forms from which places are built: boxes with worn edges, turned bodies, cloth, pierced walls. One mesh for each thing |
 | `set_paint.py` | Paint for places: light, shadow, lamps, air, ground, water, sky and clouds |
+| `lighting.py` | The light on the actors: that of their place, its lamps, a bright edge on the side of the strongest light, and what a shot wants otherwise |
+| `flying.py` | Everything small that flies: snow, petals, sparks, flames, lightning, notes, smoke, tears, breath in the cold, and the path of a blade |
 | `stage.py` | The simple sets of older films, courtyard, 12 cameras, effects |
 | `look.py` | Cel shading, outlines, impact frames, compositing and ten anime styles |
 | `sounds.py` | Rain, swings, hits and falls, calculated without sound files, and the mix with the voices. Plain Python |
@@ -55,7 +57,13 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 - **Grass grows where one looks** (`sow` in `surroundings.py`). For each shot up to 4,000 tufts are copied into one mesh. The same blade always stands on the same spot. It stays low where somebody goes, and never covers a face. The wind is calculated by the graphics card.
 - **Everything keeps its spot.** Chance depends on the first name of the place and on the name of a thing, not on its number in the list. So a place without its bin is the same place without the bin.
 - **Dust needs somebody who falls or lands.** Without that, the effect `dust` is the fine dust that floats in the light.
-- **Lamps can be told apart from the sun.** Their light has no blue, so a paint knows how much of each falls on it. At night the place is dark and blue, and warm around its lamps. The actors keep their light.
+- **Lamps can be told apart from the sun.** Their light has no blue, so a paint knows how much of each falls on it. At night the place is dark and blue, and warm around its lamps.
+- **The actors stand in the light of their place** (`lighting.py`). Every paint of an actor ends in the same small group of nodes. Its numbers are set for each shot, and those of the lamps for each picture, so no shader is built again: the colour of sun and shadow, a second tone where a form turns right away from the light, a warm edge where light on skin ends, two lamps, and a bright line on the side of the strongest light. On hair this line follows the whole head and not each lock, whose own edge is thinner than a pixel. Blender reads every node of every paint once more for each picture, so the group is kept small, and a drawn face is one paint with stored colours.
+- **Black shapes stand in front of the moon** (`_moon` in `shoot.py`). For a silhouette outside the sun or the moon leaves its place for this one shot, becomes as large as the picture needs it, and the stage hands carry away what covers it and lower the mountains.
+- **What is sharp** (`_sharp` in `shoot.py`). The blur is a share of the width of the picture and depends on its size: much behind a face, little in a wide shot. Everybody who is seen stays sharp. If a hand or a blade comes near the lens, the whole shot has less blur, or it would be a grey spot. The focus only goes to something that is in the picture.
+- **What flies has no memory** (`flying.py`). Each copy gets its place from the time and a chance number. The air of a place is a box around what the camera sees, and what leaves it on one side comes in on the other, so a few hundred flakes fill any place. A burst comes where a blow lands. Dust and splinters rather rise where somebody comes down, along the whole body.
+- **Some things happen by themselves**: breath in the cold, and snow, sand, leaves or water under fast feet.
+- **A foot that meets a ball is as strong a moment as a blow** (`_kicks`): the camera shakes, and an impact frame or a ring belongs to it.
 - **One action can run through several shots** (`take`). Every shot computes the whole action and draws its own part, so nobody jumps at the cut.
 - **A blow that meets nothing swings on**, and pulls the body with it.
 - **A pose says where hands and feet are**, not how joints bend. So one move fits every size, and also an imported character.

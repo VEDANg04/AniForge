@@ -11,7 +11,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox  # noqa: E402
 
 from aniforge import config  # noqa: E402
 from aniforge.app import blender as launcher  # noqa: E402
@@ -962,6 +962,63 @@ def test_the_camera_of_a_directed_shot_is_shown_and_changed_in_words(qt, window)
     page.push_view("size")
     now = window.store.shot("shot_91")
     assert (now["view"]["size"], now["view"]["show"]) == ("whole", "all") and formats.check_project(window.store.project) == [] and window.failures == []
+
+
+def test_light_focus_and_own_effects_are_shown_in_words_and_changed(qt, window):
+    from test_place import answer
+    from aniforge.sarvam import set_designer
+    from aniforge.shared import light
+    first, second = directed(window)
+    flames = {"name": "Blue flames", "shape": "flame", "moves": "streams", "at": "hands", "colour": "#60c0ff", "second": "#ffffff", "glows": True, "size": "normal", "amount": "some", "speed": "fast", "because": "magic"}
+    mist = {**flames, "name": "Mist", "shape": "puff", "moves": "hangs", "at": "ground", "glows": False}
+    page = shots(window, "shot_90")
+    assert not page.light_panel.isVisibleTo(page) and not page.own_heading.isVisibleTo(page)  # only a place in words has a light of its own
+    project = json.loads(json.dumps(window.store.project))
+    for one in project["shots"]:
+        if one["id"] in ("shot_90", "shot_91"):
+            one["shows"] = [{"effect": flames, "who": first, "start": .5 if one["id"] == "shot_90" else -1.0}]
+    window.store.apply({**project, "setting": set_designer.settle(answer("yard", air=[mist]), "a yard in the mist")})
+    window.refresh()
+    assert window.store.problems() == []
+
+    page = shots(window, "shot_90")
+    assert page.light_panel.isVisibleTo(page) and [page.light[key].currentData() for key in light.FIELDS] == ["natural", "none", "natural"]
+    choose(page.light["tone"], "dream")
+    page.push_light("tone")
+    choose(page.light["from"], "backlight")
+    page.push_light("from")
+    assert window.store.shot("shot_90")["light"] == {"from": "backlight", "tone": "dream"} and "light" not in window.store.shot("shot_91")
+    choose(page.light["from"], "natural")
+    page.push_light("from")
+    choose(page.light["tone"], "none")
+    page.push_light("tone")
+    assert "light" not in window.store.shot("shot_90")  # the light of the place is no word of its own
+
+    qt.processEvents()
+    words = [one.text() for one in page.findChildren(QLabel) if one.isVisibleTo(page)]
+    assert "Blue flames: some, trailing behind, at the hands, glowing" in words
+    page.stretch([one["id"] for one in window.store.project["shots"]].index("shot_90"), 1.0)  # the cut moves, and the flames begin at the same moment
+    assert [window.store.shot(name)["shows"][0]["start"] for name in ("shot_90", "shot_91")] == [.5, -.5]
+    page.stretch([one["id"] for one in window.store.project["shots"]].index("shot_90"), .5)  # now they begin after the cut
+    assert not window.store.shot("shot_90")["shows"] and window.store.shot("shot_91")["shows"][0]["start"] == 0
+    window.undo_action.trigger()
+    page = shots(window, "shot_90")
+    qt.processEvents()
+    [one for one in page.findChildren(QPushButton) if one.accessibleName() == "Remove Blue flames" and one.isVisibleTo(page)][0].click()
+    assert not window.store.shot("shot_90")["shows"] and not window.store.shot("shot_91")["shows"] and not page.own_heading.isVisibleTo(page)
+    window.undo_action.trigger()
+    page.delete_shot()
+    assert window.store.shot("shot_91")["shows"][0]["start"] == .5 and window.store.problems() == []
+
+    place = window.pages["Idea"].place
+    place.refresh()
+    assert any("Mist, over the ground" in one.text() for one in place.rows.findChildren(QLabel))
+    amount = [box for box in place.rows.findChildren(QComboBox) if box.accessibleName() == "How many: Mist"][0]
+    choose(amount, "few")
+    place.count("air", 0)
+    assert window.store.project["setting"]["place"]["air"][0]["amount"] == "few"
+    [one for one in place.rows.findChildren(QPushButton) if one.accessibleName() == "Remove Mist"][0].click()
+    assert window.store.project["setting"]["place"]["air"] == [] and window.store.problems() == [] and window.failures == []
 
 
 def test_the_app_says_when_no_place_fits_the_words(qt, window):

@@ -1,6 +1,35 @@
 # Status
 
-Updated 27 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+Updated 28 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+
+## Film quality, stage 5: light, lens, effects and close-ups, Mac side, 28 December
+
+Until now the actors were lit as by day in every place, everything in a picture was equally sharp, and nothing flew but rain and grey dust. Now the place gives the actors its light, the camera has a lens, and a model says in words what is in the air of this film, where its light turns, and what bursts, glows or trails at its big moments. **It never writes a number of a particle or a lamp.**
+
+| Item | Result |
+|---|---|
+| The actors stand in the light of their place | The colour of the sun and of the shadow, a second darker tone where a body turns right away from the light, two lamps or flames near them, and a bright edge on the side of the strongest light. Skin has a warmer shade than cloth. Works for designed, made and imported characters, for robots and animals |
+| What a shot can want | Light from behind, from one side, from below, even, or only a silhouette. Nine moods of the colours, from `warm` to `black_white`. A focus that goes from one face to the other, to what the hand holds, or into the distance. A mood that the place has already is left out, so that the few other shots stand out. Behind black shapes the sun or the moon comes as large as in drawn films |
+| Lens | Soft in front and behind, as much as fits the size of the picture. Everybody who is seen stays sharp. If a blade comes at the audience, the whole shot has less blur |
+| Effects that are made for one film | 18 shapes from a petal to a flash of lightning, 8 ways to move, 10 places where they belong, any two colours. All 1,440 combinations are built in Blender in the tests, and a render that was stopped goes on with the same picture. What was invented is seen at least once, also if the model has only filmed a face |
+| The air of a place | Falling snow, petals, dust in the light, moths, mist. Sunbeams fall between trees and through haze |
+| By itself | Breath in the cold, snow or water under fast feet, soft dust where somebody comes down, the path of a blade in the air |
+| Shots of a ball | A foot that meets a ball counts as a blow: impact frame, a shaking camera, and three pictures of it instead of one |
+| In the app | **Shots** has three choices for light, colours and focus of each picture, and lists the effects that were made for this film, each with **Remove**. The **Place** panel lists what is in the air. All of it can be undone. If a cut is moved, an effect stays at its moment |
+| "Ask Sarvam for a change" with the real model | Works. "Red embers rise around her, and the picture looks like an old memory" and "Light him from below, as if by a fire, and blur everything around him" did exactly that, in 2 seconds for 0.17 credits each |
+| Five known scenes and one that is new, through the app window | Works, 6 of 6, 79 pictures. The new one was written for this stage: a duel on a frozen lake with blue flames, splinters of ice, a ribbon of light and lightning. Every picture was looked at, and corrected films were made again from the saved answers of the models |
+| Whole films as a viewer sees them, measured without drawing (`tests/probe_film.py`) | Works for the six films, no problem in 79 pictures |
+| The blind viewer | Events understood: football 71, robot 67, station 64, guitar 62, frozen lake 60, duel 50 %. Stage 4 had: guitar 69, duel 65, station 60, robot 60, football 43 %. In the first try of this stage football and station had 43 %. Three rules made the difference: whoever kneels at the start of a shot is first seen from head to foot, a cut waits until somebody has sunk down, and in a wide picture the camera shows the face of whoever does something. **In the duel nobody recognises the sweep of the legs.** The judge sees 9 to 12 stills of each action, so black-and-white frames and quick cuts count against a film |
+| Tests | 471 without Blender and 41 with it, all passed |
+| Old films | Three shots of the stage 2 films, 262 pictures, drawn again, are the same as with the code of `main`, pixel by pixel |
+| Drawing time, nothing else running | 0.27 to 0.55 seconds for a picture. The frozen lake takes longest: two people, a forest, 620 flakes, flames and lightning. After stage 4 it was 0.24 to 0.45. The limit that the owners agreed on is 0.56, **so there is no room left for more in a full picture** |
+| Cost | The words of a film, from the idea to script and voices, cost about 0.85 credits. This stage used 7.5 credits. 87.2 of the 100 credits for all stages are used |
+
+**Found by looking at the films, and fixed:** Every lock of hair had a dotted bright edge, because this edge is thinner than a pixel. Now the bright line follows the whole head. Dust was first a heap of hard discs, then balls of cotton, and floated at the height of the hips of a girl who had landed. The old dust put grey boulders in front of her face. A model filmed the overhead kick of a film from the belly upwards, so nobody saw the ball. Mist on the ground turned a yellow coat brown. The focus went to the man whose eyes the camera had borrowed, and the whole picture was blurred. A blade that came at the audience was a blue spot. The arm of the guitar player went through his guitar. A silhouette "in front of the moon" stood in front of a mountain. Pale skin turned purple in the shade of a sunset, and brown at night. A model wrote "rain" once more as snow. A man who "lies there and breathes hard" got up first. Blue flames were green, burned only at the tip of the sword, and nobody saw them, because the picture showed the face. **Two crashes:** a room with windows down to the floor stopped the renderer, and so did every character of the character maker in the new code. The first came from stage 4. Both are fixed and tested.
+
+**Still weak:** An axe that misses stops at the height of the hips, so the splinters of ice fly there and not from the ground. An effect belongs to one action: flames that run up a blade are gone in the next shot, unless the model lists them there again. It is told to now, but no film was made with that yet. Models like the new words: nearly every shot of a film gets some light of its own, although they are asked for two to five. Everything that flies is a flat form that faces the camera. Lamps light the actors without a shadow. Behind a close face there is mostly a soft wall of colour. White hair turns lilac in the shade of a sunset.
+
+**Untested:** Windows. Films in Hindi and Marathi with the new light. Full quality for a whole film. No owner has seen these films yet.
 
 ## Film quality, stage 4: places and objects, Mac side, 27 December
 

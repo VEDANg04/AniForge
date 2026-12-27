@@ -22,6 +22,7 @@ import set_paint
 import surroundings
 from kit import Kit, put, rgb
 from place import DARK, INDOORS, THINGS
+from lighting import Light, calm, level
 from set_paint import Mood
 
 LIT = {"dusk": .55, "night": .62, "moonlight": .30, "storm": .25}  # the share of windows in which light burns
@@ -34,33 +35,47 @@ FRONTS = ("rock", "crates", "barrels", "sacks", "basket", "pot", "bench", "schoo
 FULL = {"preview": .62, "still": .8, "final": 1.0}  # how thick a field of grass is
 
 
-def _level(colour, top):
-    """A colour with its largest part at this value."""
-    big = max(1e-3, *colour[:3])
-    return tuple(c * top / big for c in colour[:3])
-
-
 def mood_of(setting, sun):
     """The light of the place. sun: degrees, as in the setting."""
     place, colour = setting["place"], lambda text: tuple(float(c) for c in rgb(text)[:3])
     light, shadow, top, low = colour(place["light"]), colour(place["shadow"]), colour(setting["sky"]), colour(setting["horizon"])
     bright, dim = BRIGHT[place["time"]]
     dark, indoors = place["time"] in DARK, place["space"] in INDOORS
-    calm = lambda c, much: tuple(v * (1 - much) + max(c) * much for v in c)  # no colour of light may paint everything the same
-    if dark:  # the moon is weak and has the colour of the sky, the described light is that of the lamps
-        moon = _level(calm(tuple(a + b for a, b in zip(shadow, low)), .45), bright)
-        day, lamp = (tuple(.45 * a + .55 * b for a, b in zip(moon, _level(calm(light, .35), .70))) if indoors else moon), _level(calm(light, .18), 1.12)
+    if dark:  # the moon is weak and has the colour of the sky, the described light is that of the lamps. No light may paint everything the same
+        moon = level(calm(tuple(a + b for a, b in zip(shadow, low)), .45), bright)
+        day, lamp = (tuple(.45 * a + .55 * b for a, b in zip(moon, level(calm(light, .35), .70))) if indoors else moon), level(calm(light, .18), 1.12)
         dim = dim * 1.45 if indoors else dim
         if place["space"] == "cave":  # nobody finds the way in a black hole
-            day, dim, lamp = _level(day, .60), dim * 1.15, _level(lamp, 1.3)
+            day, dim, lamp = level(day, .60), dim * 1.15, level(lamp, 1.3)
     else:
-        day, lamp = _level(calm(light, .45), bright), _level(calm(light, .1), 1.1)
-    shade = _level(calm(shadow, .22), dim)
+        day, lamp = level(calm(light, .45), bright), level(calm(light, .1), 1.1)
+    shade = level(calm(shadow, .22), dim)
     angle = math.radians(sun * .8)
     way = {"sunset": (.30, 1, .13), "dawn": (-.34, 1, .11), "dusk": (.3, 1, .1), "night": (-.42, 1, .42), "moonlight": (.36, 1, .40)}.get(place["time"], (math.sin(angle) * .8 or .1, .9, .62))
-    glow = _level(calm(light, .25), 1.0) if not dark else _level(calm(low, .4), .85)
+    glow = level(calm(light, .25), 1.0) if not dark else level(calm(low, .4), .85)
     return Mood(sun=day, shade=shade, air=tuple(.80 * a + .20 * b for a, b in zip(low, top)), thick=.0035 + .030 * place["haze"] ** 1.4 if not indoors else .002, start=11.0, corners=.60 if not dark else .55, lamp=lamp, top=top, low=low,
                 clouds=place["clouds"], cloud=colour(place["cloud_colour"]), disc=place["disc"], stars=place["stars"], deep=any(row["what"] == "space" for row in place["far"]), way=way, glow=glow)
+
+
+# How strong the bright line along the edge of an actor is, and how much of its colour the light keeps there.
+RIMS = {"dawn": 1.0, "morning": .50, "day": .40, "afternoon": .60, "sunset": 1.0, "dusk": .75, "night": .80, "moonlight": .85, "storm": .45}
+
+
+def light_of(setting, mood):
+    """The same light for the actors. They are never as dark as their place at night, because one has to read their faces."""
+    place, colour = setting["place"], lambda text: tuple(float(c) for c in rgb(text)[:3])
+    bright, dim = BRIGHT[place["time"]]
+    dark, indoors = place["time"] in DARK, place["space"] in INDOORS
+    key = level(calm(mood.sun[:3], .42), .52 + .48 * min(1.0, bright) + (.10 if dark and indoors else 0))
+    shade = level(calm(mood.shade[:3], .40), .60 + .40 * min(1.0, dim / .62))
+    low, light = colour(setting["horizon"]), colour(place["light"])
+    if place["time"] in ("dawn", "sunset"):
+        rim = level(calm(light, .12), 1.25)
+    elif dark:
+        rim = level(calm(tuple(a + b for a, b in zip(low, mood.sun[:3])), .35), .85)
+    else:
+        rim = level(calm(light, .45), 1.10)
+    return Light(key, shade, (.86, .84, .92) if not dark else (.80, .80, .92), rim, RIMS[place["time"]], level(calm(mood.lamp[:3], .10), 1.05))
 
 
 class Item:
@@ -82,6 +97,7 @@ class Place:
         self.where, self.setting, self.plan, self.mode = where, setting, layout.whole(setting), mode
         self.frame, self.dark = layout.frame(self.plan), self.plan["time"] in DARK
         self.mood = mood_of(setting, setting["sun"])
+        self.light, self.trains = light_of(setting, self.mood), []  # trains: (y, height) of long rows of lit windows
         self.paints = set_paint.paints(self.mood)
         self.items, self.lamps, self.fields, self.solid, self.meshes = [], [], [], [], {}
         self.wet, self.boxes, self.grass, self.fronts, self.extra = wet, None, None, {}, []
@@ -162,6 +178,8 @@ class Place:
         self.add(name, parts, (spot["x"], spot["y"], z), spot["turn"], size, name, spot.get("wall"), soft=hangs, shadow=not hangs or name == "canopy")
         if name in FRONTS and not spot.get("wall") and spot["z"] < .1:
             self.fronts[name, spot["n"]] = (name, parts, size)
+        if name == "train" and lit:
+            self.trains.append((spot["y"] - 1.45, spot["z"] + 2.3))
         if name in SHINES and lit:
             x, y, up, power = SHINES[name]
             c, s = math.cos(math.radians(spot["turn"])), math.sin(math.radians(spot["turn"]))
@@ -203,6 +221,32 @@ class Place:
             lamp.location = (x, y, z)
             self.where.objects.link(lamp)
             lamp.light_linking.receiver_collection = self.where
+
+    # --- the light on the actors ---
+
+    def glows(self, middle):
+        """[(place, reach, None)] of the lamps that shine on somebody who stands here, the nearest first."""
+        found = []
+        for x, y, z, power in self.lamps:
+            found.append((math.dist((x, y, z), middle), (x, y, z), 1.05 * math.sqrt(power / 12)))
+        for y, z in self.trains:
+            found.append((math.dist((middle[0], y, z), middle), (middle[0], y, z), 1.9))
+        return [(at, reach, None) for far, at, reach in sorted(found) if far < 4.5 * reach][:3]
+
+    def source(self, middle, ahead):
+        """(the way to the strongest light behind the actors, how much it counts, its colour or None for that of the sky)."""
+        best = (.55, self.mood.way, 1.0, None)
+        if self.plan["space"] in INDOORS and not self.dark and getattr(self, "windows", None):  # by day a room has its light from the windows
+            sides = [side for side, *_ in self.windows]
+            side = max(set(sides), key=sides.count)
+            best = (1.2, {"left": (-.96, .1, .26), "right": (.96, .1, .26), "back": (.1, .96, .26), "front": (.1, -.96, .26)}.get(side, self.mood.way), 1.5, None)
+        for at, reach, _ in self.glows(middle):
+            way = np.array(at) - middle
+            far = max(.3, float(np.linalg.norm(way)))
+            strong = (1.5 if self.dark else .5) * reach / far * (1.0 if float(way @ ahead) > -.3 * far else .5)
+            if strong > best[0]:
+                best = (strong, way / far, min(1.25, .7 + .3 * strong), self.light.lamp)
+        return best[1:]
 
     # --- what the camera asks ---
 
@@ -249,24 +293,45 @@ class Place:
 
     # --- one shot ---
 
-    def dress(self, eyes, looks, spots, paths, fov, aspect, seed=0):
-        """Makes room for one shot. eyes: places of the camera, looks: (right, up, ahead) for each, spots: for each the points of the actors that must be seen,
+    def dress(self, eyes, looks, spots, paths, fov, aspect, seed=0, moon=None):
+        """Makes room for one shot. moon: (way, degrees) if the actors are only shapes in front of a large moon or sun, which nothing may cover.
+        eyes: places of the camera, looks: (right, up, ahead) for each, spots: for each the points of the actors that must be seen,
         paths: where bodies are during the shot (points), fov: degrees. Returns what has been carried away."""
         gone = []
         eyes = np.asarray(eyes, float)
+        set_paint.move_disc(self.sky, self.mood, *(moon or ()))
         for item in self.items:
             if item.instead:
                 item.show(self._behind_wall(item.instead, eyes) and not (item.wall and self._behind_wall(item.wall, eyes)))
                 continue
             if item.fixed:
+                for thing in item.things:
+                    if item.what == "far":  # low hills below a large moon
+                        thing.scale[2] = .34 if moon else 1.0
+                    elif thing.name.startswith("beam"):
+                        thing.hide_render = moon is not None
                 continue
-            away = self._in_the_way(item, eyes, spots, paths) or self._in_front(item, eyes, looks, spots, fov, aspect)
+            away = self._in_the_way(item, eyes, spots, paths) or self._in_front(item, eyes, looks, spots, fov, aspect) or moon is not None and self._covers(item, eyes[len(eyes) // 2], *moon)
             item.show(not away)
             if away:
                 gone.append(item.what)
         self._sow(eyes, looks, spots, paths, fov, aspect)
         self._in_the_front(eyes, looks, spots, paths, fov, aspect, random.Random(seed))
         return gone
+
+    @staticmethod
+    def _covers(item, eye, way, size):
+        """Whether something stands in front of the moon."""
+        corners = np.array([(x, y, z) for x in (item.low[0], item.high[0]) for y in (item.low[1], item.high[1]) for z in (item.low[2], item.high[2])]) - eye
+        up = np.array((0, 0, 1.0))
+        right = np.cross(way, up)
+        right /= np.linalg.norm(right)
+        deep = corners @ way
+        if deep.max() < .5 or item.high[2] < 1.2:
+            return False
+        safe, wide = np.maximum(deep, .3), math.tan(math.radians(size)) * .92
+        x, y = corners @ right / safe, corners @ np.cross(right, way) / safe
+        return x.min() < wide and x.max() > -wide and y.min() < wide and y.max() > -.2 * wide
 
     @staticmethod
     def _flat(points, eye, look, fov, aspect):

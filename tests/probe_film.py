@@ -52,9 +52,9 @@ def in_front(eye, spot, owner):
     way = spot - eye
     while True:
         found, at, _, _, thing, _ = studio.scene.ray_cast(studio.scene.view_layers[0].depsgraph, eye, way.normalized(), distance=max(.01, way.length - .02))
-        if not found or not thing.hide_render:
-            break
-        eye = at + way.normalized() * .002  # the stage hands have carried this away for the shot
+        if not found or not thing.hide_render and not thing.name.startswith("flying "):
+            break  # snow, dust and sparks are small, or one sees through them
+        eye = at + way.normalized() * .002  # the stage hands have carried this away for the shot, or it flies
         way = spot - eye
     held = scene.actors[owner].holder.thing
     if not found or thing.name.startswith(f"{owner} ") or held and thing.name.startswith(held.name) or (at - spot).length < .13:

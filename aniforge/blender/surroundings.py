@@ -15,7 +15,7 @@ import layout
 import plants
 import set_paint
 from kit import Kit, arc, blend, box, lathe, lump, many_boxes, outline, pierced, placed, plain_box, put, rgb, sheet, tube
-from place import DARK, INDOORS
+from place import DARK, DENSITIES, INDOORS
 
 ROUND = 170.0  # metres to the sky
 TURN = {"back": 0, "front": 180, "left": 90, "right": -90}
@@ -288,7 +288,34 @@ def _sunlight(place):
     if light.parts:
         place.paints["patch"], place.paints["beam"] = set_paint.sunbeams(place.mood)
         for kit, name in ((light, "ground light"), (beam, "beam")):
+            if not kit.parts:  # windows down to the floor have no beam above it
+                continue
             place.add(name, [(kit.mesh(name, place.paints), kit.limits(), False)], what="ground light", fixed=True)
+
+
+def _shafts(place):
+    """Outside: sunbeams that fall through the crowns of trees, or through thick haze. They stand behind the actors."""
+    plan, f = place.plan, place.frame
+    trees = sum(DENSITIES[row["amount"]] for row in plan["plants"] if row["form"] in ("tree", "conifer", "palm", "bamboo") and row["height"] > 2.5)
+    much = {"dawn": 1.0, "morning": 1.0, "afternoon": .8, "sunset": .9, "day": .55, "moonlight": 1.25}.get(plan["time"], 0) * min(1.0, .35 + 1.3 * plan["haze"])
+    if not much or plan["clouds"] in ("storm", "cover") or not trees and plan["haze"] < .5:
+        return
+    rng, kit = _chance(place, "shafts"), Kit()
+    x, y, z = place.mood.way
+    side = math.copysign(max(.30, abs(x)), x) * .9
+    way = np.array([side, .18 * y, 1.0]) / math.sqrt(side ** 2 + (.18 * y) ** 2 + 1)
+    first = plan["free"][3] + 1.0 if plan.get("free") else 1.8
+    for n in range(9):  # broad and narrow ones, in small groups
+        foot = np.array([-9.5 + 19 * (n + rng.uniform(.1, .9)) / 9, first + rng.uniform(0, 5.5), 0.0])
+        wide, long, strong = rng.uniform(.22, .75), rng.uniform(8, 12), rng.uniform(.7, 1.5) * much * 2.7
+        rows, tones = [], []
+        for share, light in ((0, .25), (.12, .55), (.55, 1.0), (1.0, 0.0)):
+            for aside, solid in ((-1, 0.0), (-.4, 1.0), (.4, 1.0), (1, 0.0)):
+                rows.append(foot + way * long * share + np.array([aside * wide * (1.15 - .45 * share), 0, .02]))
+                tones.append((strong * light * solid,) * 3 + (0,))
+        kit.add((np.array(rows), [(r * 4 + c, r * 4 + c + 1, r * 4 + c + 5, r * 4 + c + 4) for r in range(3) for c in range(3)]), np.array(tones, np.float32), "beam")
+    place.paints["beam"] = set_paint.sunbeams(place.mood)[1]
+    place.add("beam", [(kit.mesh("beam", place.paints), kit.limits(), False)], what="ground light", fixed=True)
 
 
 def _cave(place):
@@ -787,6 +814,8 @@ def build(place):
     {"open": _open, "street": _street, "yard": _yard, "roof": _roof, "platform": _platform, "bridge": _bridge, "room": _room, "hall": _room, "cave": _cave}[space](place)
     _marks(place)
     _far(place)
+    if space not in INDOORS:
+        _shafts(place)
 
 
 # --- own things ---

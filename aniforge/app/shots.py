@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinB
 
 from .. import config
 from ..sarvam import director
-from ..shared import formats, motion
+from ..shared import effect, formats, light, motion
 from ..shared.cues import LOCAL, reading
 from ..shared.formats import CATALOGUE, full_shot
 from ..shared.job import focus, takes, together
@@ -83,7 +83,9 @@ def describe(project, shots, line):
     said_as = [("Words", line["text"]), ("Direction", title_of("directions", line["direction"])),
                ("Sound", title_of("sounds", line["sound"]) if line["sound"] else "None")] if line else []
     return [*said_as, ("Length", f"{seconds:g} s"), ("Camera", pictures[0] if len(shots) == 1 else "\n".join(f"{n}. {text}" for n, text in enumerate(pictures, 1))), ("Strength", f"{shot['strength']:.0%}"),
-            ("Action", ", ".join(actions) or "None"), ("Effects", ", ".join(title_of("effects", e) for e in shot["effects"]) or "None")]
+            ("Action", ", ".join(actions) or "None"), ("Effects", ", ".join(title_of("effects", e) for e in shot["effects"]) or "None"),
+            *([("Light", "\n".join(dict.fromkeys(light.sentence(one.get("light")) for one in shots)))] if any(one.get("light") for one in shots) else []),
+            *([("Made for this film", "\n".join(dict.fromkeys(effect.sentence(row["effect"]) for one in shots for row in one.get("shows", ()))))] if any(one.get("shows") for one in shots) else [])]
 
 
 class ShotsPage(Page):
@@ -133,6 +135,7 @@ class ShotsPage(Page):
         self._line_panel()
         self._ask_panel()
         self._camera_panel()
+        self._light_panel()
         self._picture_panel()
         self.column.addStretch(1)
 
@@ -229,6 +232,17 @@ class ShotsPage(Page):
         self.camera_panel.box.addLayout(fields)
         self.column.addWidget(self.camera_panel)
 
+    def _light_panel(self):
+        """The place gives every shot its light. Here one picture can differ from it."""
+        self.light_panel = Panel("Light and focus")
+        self.light, fields = {}, form()
+        for key, title in light.TITLES.items():
+            self.light[key] = combo([(word, text[0].upper() + text[1:]) for word, text in light.MENU[key].items()], lambda key=key: self.push_light(key))
+            fields.addRow(title, self.light[key])
+        self.focus_row = (fields, self.light["focus"])
+        self.light_panel.box.addLayout(fields)
+        self.column.addWidget(self.light_panel)
+
     def _picture_panel(self):
         panel = Panel("Picture")
         panel.add(row(button("Save technique…", lambda: techniques.library(self, True)),
@@ -259,6 +273,10 @@ class ShotsPage(Page):
             self.effects[key].clicked.connect(lambda _: self.push_shot())
             grid.addWidget(self.effects[key], number // 2, number % 2)
         panel.box.addLayout(grid)
+        self.own_heading, self.own_effects = label("Made for this film", "heading"), QVBoxLayout()
+        self.own_effects.setSpacing(6)
+        panel.add(self.own_heading)
+        panel.box.addLayout(self.own_effects)
         self.column.addWidget(panel)
 
     # --- the shot being edited ---
@@ -310,6 +328,10 @@ class ShotsPage(Page):
         people = len(formats.visible_ids(self.shot, self.app.store.project["characters"]))
         view = settle({**tidy(self.shot["view"], people), key: self.view[key].currentData()}, key, people)
         self.after(self.app.store.change_shot(self.selected, view=view, camera=nearest(view)))
+
+    def push_light(self, key):
+        if not self._filling and self.shot:
+            self.after(self.app.store.light_shot(self.selected, light.tidy({**self.shot.get("light", {}), key: self.light[key].currentData()})))
 
     def push_whom(self):
         if not self._filling and self.shot:
@@ -517,6 +539,7 @@ class ShotsPage(Page):
         try:
             self._fill_still(shot)
             self._fill_camera(shot, line, project)
+            self._fill_light(shot, project)
             self.seconds.setMaximum(formats.MAX_DIALOGUE if line else formats.MAX_SHOT)
             self.line_start.setMaximum(max(formats.MAX_SHOT, shot["seconds"]))
             set_spin(self.seconds, shot["seconds"])
@@ -565,6 +588,21 @@ class ShotsPage(Page):
         note = self.app.store.camera_note(shot["id"])
         self.no_place.setVisible(bool(note))
         self.no_place.setText(note or "")
+
+    def _fill_light(self, shot, project):
+        placed, shown = "place" in project.get("setting", {}), shot.get("shows", [])
+        self.light_panel.setVisible(placed)
+        for key, box in self.light.items():
+            choose(box, {**light.PLAIN, **shot.get("light", {})}[key])
+        fields, field = self.focus_row
+        fields.setRowVisible(field, "view" in shot)
+        _clear(self.own_effects)
+        self.own_heading.setVisible(bool(shown))
+        for number, one in enumerate(shown):
+            remove = button("Remove", lambda n=number: self.after(self.app.store.without_effect(shot["id"], n)), tip="From every picture of this action. Undo brings it back")
+            remove.setAccessibleName(f"Remove {one['effect']['name']}")
+            words = label(effect.sentence(one["effect"]))
+            self.own_effects.addWidget(row(words, remove, stretch=words))
 
     # --- the picture, or the film itself when it is up to date ---
 

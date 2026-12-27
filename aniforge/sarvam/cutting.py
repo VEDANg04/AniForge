@@ -11,6 +11,7 @@ from ..shared.view import NEARER, PARTS, tidy
 
 LEAST = {"detail": .46, "face": .58, "half": .58, "whole": .75, "far": 1.0}  # seconds that the eye needs for a picture
 BIG = ("attack", "air", "reaction", "travel")  # nobody understands these from a face or a hand
+BALLS = ("kick_ball", "overhead_kick", "bat")  # as large as a blow, although they only meet a ball
 QUIET = 1.7  # seconds that a picture lasts at least where nobody fights, falls or runs: calm needs time
 LEFT = .5  # seconds: the least that a last picture lasts, so that the result can be read
 BEFORE, AFTER = .62, .95  # seconds of a picture before anything happens, such as the eyes before a blow, and of one after everything
@@ -22,6 +23,13 @@ LANDS = .09  # seconds after a blow at which the film cuts to a hand or a foot, 
 LONG = 4.4  # seconds that an audience likes to look at small people
 STRONG = ("happy", "proud", "angry", "hard", "fast")  # who acts like this is seen from below
 TURNED = {"front": "quarter", "quarter": "side", "side": "quarter", "behind": "quarter", "partner": "quarter"}
+
+
+AT_THE_LEGS = ("sweep", "kick_low")
+
+
+def _big(act):
+    return ACTIONS[act["do"]]["kind"] in BIG or act["do"] in BALLS
 
 
 def around(views, last):
@@ -88,7 +96,7 @@ def readable(cuts, acts, spans, seconds):
     ends = [at for at, _, _ in cuts[1:]] + [seconds]
     for act in acts:
         number = act["n"]
-        if ACTIONS[act["do"]]["kind"] not in BIG or number not in spans:
+        if not _big(act) or number not in spans:
             continue
         start, hit, end = spans[number]
         end = min(seconds, max(end, (hit or 0) + .5))
@@ -115,14 +123,14 @@ def visible(cuts, acts, spans, seconds):
     """A cut waits until at least half of what somebody does has been seen. If no picture shows it at all, the longest one shows everybody."""
     ends = lambda: [at for at, _, _ in cuts[1:]] + [seconds]
     for act in acts:
-        if ACTIONS[act["do"]]["kind"] in BIG or act["do"] == "stay" or act["n"] not in spans:
+        if _big(act) or act["do"] == "stay" or act["n"] not in spans:
             continue
         start, _, end = spans[act["n"]]
         end = min(end, seconds)
-        half = start + .5 * (end - start)
+        half, down = start + .5 * (end - start), ACTIONS[act["do"]]["kind"] == "posture"  # nobody can see from a half picture that somebody kneels down
         for k, ((at, _, view), stop) in enumerate(zip(cuts, ends())):
             latest = stop - LEAST[view["size"]]
-            if k and start < at < half and latest > at and not view["on_hit"] and _shows(cuts[k - 1][2], act) and not _shows(view, act):
+            if k and start < at < half and latest > at and not view["on_hit"] and _shows(cuts[k - 1][2], act) and not (_shows(view, act) and not (down and view["size"] == "half")):
                 cuts[k] = round(min(latest, half) * FPS) / FPS, 0.0, view
         share = [max(0.0, min(stop, end) - max(at, start)) for (at, _, _), stop in zip(cuts, ends())]
         if sum(long for long, (_, _, view) in zip(share, cuts) if _shows(view, act)) < .25 * (end - start):
@@ -136,7 +144,7 @@ def nearer(cuts, acts, spans, seconds):
     out = []
     for (at, again, view), stop in zip(cuts, [at for at, _, _ in cuts[1:]] + [seconds]):
         out.append((at, again, view))
-        new = next((act for act in acts if act["n"] in spans and ACTIONS[act["do"]]["kind"] not in BIG and act["do"] != "stay" and spans[act["n"]][0] > at + LEAST["far"] + .4 and stop - spans[act["n"]][0] > 1.2), None)
+        new = next((act for act in acts if act["n"] in spans and not _big(act) and act["do"] != "stay" and spans[act["n"]][0] > at + LEAST["far"] + .4 and stop - spans[act["n"]][0] > 1.2), None)
         if view["size"] == "far" and stop - at > LONG and new:
             strong = new.get("manner") in STRONG
             out.append((round((spans[new["n"]][0] + STEP) * FPS) / FPS, 0.0, {**view, "show": "one", "on": new["who"], "size": "half" if ACTIONS[new["do"]]["kind"] in ("acting", "object") else "whole", "side": "front" if strong else "quarter",
@@ -176,25 +184,30 @@ def fresh(view, before, calm=False):
     return out
 
 
-def pictures(views, acts, spans, seconds, seen, line=None, speaks=None, first=False, before=None, over=None):
+def pictures(views, acts, spans, seconds, seen, line=None, speaks=None, first=False, before=None, over=None, low=()):
     """The pictures of one shot: [(second at which it begins, seconds shown once more, view with `on`)].
 
-    acts: what happens, with IDs, and `n`, the number of each action. seen: who is in the shot. line: who speaks, or None. first: the first shot of the film. before: the last view of the shot before. over: when everything has happened."""
+    acts: what happens, with IDs, and `n`, the number of each action. seen: who is in the shot. line: who speaks, or None. first: the first shot of the film. before: the last view of the shot before. over: when everything has happened. low: who sits, kneels or lies there without having been seen getting down."""
     ready, blows = [], [act for act in acts if ACTIONS[act["do"]]["kind"] == "attack"]
     for raw in views:
         on = raw.get("on") if raw.get("on") in seen else line or next((act["who"] for act in acts), seen[0])
         if raw.get("side") == "partner" and raw.get("on_hit") and blows:  # the blow comes at the audience, so they look at whoever strikes
             on = min(blows, key=lambda act: abs(act["n"] - (raw.get("from_act") or 1)))["who"]
-        ready.append({**tidy({key: raw[key] for key in ("show", "size", "side", "height", "lens", "tilt", "move") if key in raw}, len(seen)), "on": on, "from_act": raw.get("from_act"), "on_hit": raw.get("on_hit")})
+        ready.append({**tidy({key: raw[key] for key in ("show", "size", "side", "height", "lens", "tilt", "move") if key in raw}, len(seen)), "on": on, "from_act": raw.get("from_act"), "on_hit": raw.get("on_hit"), "keep": raw.get("keep", False)})
     for view in ready[1:]:  # a picture of somebody begins when they do something, and not while the other one still acts
         now = next((act for act in acts if act["n"] == view["from_act"]), None)
         if now and view["show"] != "all" and view["on"] not in (now["who"], now.get("target")):
             view["from_act"] = next((act["n"] for act in acts if act["n"] > now["n"] and act["who"] == view["on"]), view["from_act"])
     ready[1:] = sorted(ready[1:], key=lambda view: view["from_act"] or 1)
+    if ready[0]["show"] == "all" and ready[0]["size"] in ("far", "whole") and not blows:  # everybody is seen, but the camera stands where whoever does something is seen from the front
+        busy = [act["who"] for act in acts if act["do"] not in ("stay", "look") and act["who"] in seen]
+        ready[0]["on"] = ready[0]["on"] if not busy or ready[0]["on"] in busy else busy[0]
+    if ready[0]["on"] in low and ready[0]["size"] in ("half", "face") and ready[0]["show"] == "one":
+        ready[0] |= {"size": "whole", "move": "push_in" if ready[0]["move"] in ("still", "drift") else ready[0]["move"]}
     if first and ready[0]["size"] not in ("far", "whole"):
         ready[0] |= {"show": "all" if len(seen) > 1 else "one", "size": "far" if seconds > 2 else "whole", "lens": "wide"}  # first of all: where are we?
-    if not any(ACTIONS[act["do"]]["kind"] in BIG for act in acts):  # a second picture of something calm has to be worth it
-        calm = [view for view in ready[1:] if not view["on_hit"] and ((spans.get(view["from_act"]) or (over if over is not None and (view["from_act"] or 0) > max(spans, default=0) else 0,))[0] or 0) > QUIET][:1]
+    if not any(map(_big, acts)):  # a second picture of something calm has to be worth it
+        calm = [view for view in ready[1:] if ready[0]["keep"] or not view["on_hit"] and ((spans.get(view["from_act"]) or (over if over is not None and (view["from_act"] or 0) > max(spans, default=0) else 0,))[0] or 0) > QUIET][:1]
         ready = ready[:1] + calm
     cuts = moments(ready, spans, seconds, speaks if line else None, over, {act["n"]: act["target"] for act in acts if act.get("target")})
     if not line:
@@ -208,8 +221,14 @@ def pictures(views, acts, spans, seconds, seen, line=None, speaks=None, first=Fa
             view["lens"] = "wide" if view["lens"] == "extreme" else view["lens"]
             view["side"] = "quarter" if view["side"] == "behind" else view["side"]
         cuts[-1] = at, again, view
+        if view["size"] in ("far", "whole") and speaks is not None and seconds - speaks > .9:  # a voice from somebody whose mouth nobody can see
+            near, cut = {**view, "show": "one", "size": "half", "side": "quarter" if view["side"] != "front" else "front", "lens": "normal", "tilt": "none", "move": "push_in", "on_hit": False}, round((speaks - .12) * FPS) / FPS
+            if cut - at >= max(LEAST[view["size"]], again + .4):
+                cuts.append((cut, 0.0, near))
+            elif not any(_big(act) for act in acts):
+                cuts[-1] = at, again, near
     out = []
-    large = [spans[act["n"]] for act in acts if act["n"] in spans and ACTIONS[act["do"]]["kind"] not in ("acting", "object", "together")]
+    large = [spans[act["n"]] for act in acts if act["n"] in spans and (_big(act) or ACTIONS[act["do"]]["kind"] not in ("acting", "object", "together"))]
     for (at, again, view), stop in zip(cuts, [at for at, _, _ in cuts[1:]] + [seconds]):
         view = fresh(view, before, all(min(stop, end) - max(at, start) < .3 for start, _, end in large))
         out.append((at, again, view))
@@ -217,17 +236,50 @@ def pictures(views, acts, spans, seconds, seen, line=None, speaks=None, first=Fa
     return out
 
 
+SHOWN = {"thing": "object", "hands": "hand", "feet": "foot"}  # which picture shows an effect that belongs there
+
+
+def _shows_effect(view, row):
+    """Whether the place where an effect burns, glows or flies is in this picture."""
+    near = view["size"] in ("face", "detail") or view["show"] in (*PARTS, "eyes")
+    return view["show"] == SHOWN[row["effect"]["at"]] and view["on"] == row["who"] or not near and (view["show"] == "all" or view["on"] == row["who"] and view["show"] != "partner") and (view["size"] != "half" or row["effect"]["at"] != "feet")
+
+
+def noticed(score):
+    """What was invented for this film is seen at least once. A model lets flames run up a blade, and films only the face."""
+    for shot in score:
+        for row in shot.get("shows", ()):
+            if row["effect"]["at"] not in SHOWN or row["who"] is None or any(_shows_effect(view, other) for one in score for other in one.get("shows", ()) if other["effect"] == row["effect"] and other["who"] == row["who"] for view in one["views"]):
+                continue
+            if len(shot["views"]) >= 4 or len(shot["acts"]) < 2 or shot["acts"][0]["who"] != row["who"] or _big(shot["acts"][0]):
+                continue  # there is no calm moment for it
+            row["from_act"] = 1
+            shot["views"] = [{"on": row["who"], "show": SHOWN[row["effect"]["at"]], "size": "detail", "side": "quarter", "height": "low", "lens": "normal", "tilt": "slight", "move": "drift", "from_act": 1, "on_hit": False, "keep": True},
+                             *({**view, "from_act": max(2, view["from_act"] or 1)} for view in shot["views"])]
+    return score
+
+
 def thrill(score):
-    """What a fight on the screen lives from, if the director has forgotten it: the eyes before the first blow, and one blow that comes at the audience."""
+    """What a fight on the screen lives from, if the director has forgotten it: the eyes before the first blow, and one blow that comes at the audience.
+    And the shot at the goal is seen as a whole, and once more from near when the foot meets the ball."""
+    for shot in score:
+        number = next((number for number, act in enumerate(shot["acts"], 1) if act["do"] in BALLS), None)
+        if number and len(shot["views"]) == 1:
+            view, who = shot["views"][0], shot["acts"][number - 1]["who"]
+            shot["views"] = [{**view, "on": who, "show": "one", "size": "whole", "side": view["side"] if view["side"] in ("side", "quarter") else "side"},
+                             {"on": who, "show": "object" if shot["acts"][number - 1]["do"] == "bat" else "foot", "size": "detail", "side": "side", "height": "low", "lens": "wide", "tilt": "strong", "move": "still", "from_act": number, "on_hit": True}]
     fights = [shot for shot in score if any(ACTIONS[act["do"]]["kind"] == "attack" for act in shot["acts"])]
     if not fights:
         return score
     views = [view for shot in score for view in shot["views"]]
-    first = fights[0]
-    blow = next(number for number, act in enumerate(first["acts"], 1) if ACTIONS[act["do"]]["kind"] == "attack")
-    who = first["acts"][blow - 1]["who"]
+    high = lambda act: ACTIONS[act["do"]]["kind"] == "attack" and act["do"] not in AT_THE_LEGS and act.get("at") != "legs"
+    first = next((shot for shot in fights if any(map(high, shot["acts"]))), fights[0])
+    blow = next((number for number, act in enumerate(first["acts"], 1) if high(act)), None) or next(number for number, act in enumerate(first["acts"], 1) if ACTIONS[act["do"]]["kind"] == "attack")
+    who, legs = first["acts"][blow - 1]["who"], not high(first["acts"][blow - 1])
     if not any(view["side"] == "partner" and view["on_hit"] for view in views):
         daring = {"on": who, "show": "one", "size": "half", "side": "partner", "height": "low", "lens": "extreme", "tilt": "strong", "move": "still", "from_act": blow, "on_hit": True}
+        if legs:  # nobody sees his own legs being kicked away
+            daring |= {"show": "foot", "size": "detail", "side": "side", "height": "ground", "lens": "wide", "tilt": "slight"}
         there = next((number for number, view in enumerate(first["views"]) if view["on_hit"] and view["show"] not in PARTS), None)
         if there:
             first["views"][there] = daring

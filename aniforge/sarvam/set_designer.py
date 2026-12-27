@@ -10,13 +10,14 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from ..shared import formats, place
+from ..shared import effect, formats, place
 from ..shared.formats import _list, _number, _object, _one_of
 from ..shared.layout import belongs
 from .client import SarvamError
 from .director import PlanError, _ask
 
 AT_ONCE = 3
+AIR_SHAPES = ("flake", "petal", "leaf", "feather", "paper", "ember", "star", "bubble", "puff")
 
 
 def _patient(task):
@@ -77,9 +78,19 @@ things, 6 to {place.MOST['things']}, each with one of these words, a count, a si
 
 own: up to {place.MOST['own']} things that the scene names and for which there is no word above, or one that makes this place special. Mostly none or one. look says shape, parts, materials and colours so exactly that somebody can build it. width, depth and height in metres. Never use own for something that has a word, for a being, or for the moon, the sky, light, smoke or cables.
 
+air: up to {effect.MOST_AIR} kinds of small things that are in the air of this place all the time and bring it to life: falling snow, petals or dry leaves in the wind, dust in the light of a window, fireflies, embers over a fire, ash, mist over the ground. Choose one if the scene names it, or if the place, the time and the season clearly have it. Never rain, which has its own field. Quiet and natural, seldom many.
+- name. shape: {_menu({name: what for name, what in effect.SHAPES.items() if name in AIR_SHAPES})}. Mist and smoke are puff. moves: falls, drifts (past, with the wind), rises, swirls or hangs (floats and glitters). at: air, or ground for mist and what blows over the floor. colour, second, glows (fireflies and embers), size, amount, speed.
+
 far, up to {place.MOST['far']}: {_menu(place.FAR)}, with colour, height and snow on it. Only what one can see from there. A closed room without a view has none.
 
 where: {_menu(place.WHERE)}."""
+
+
+def effect_schema(places, shapes=tuple(effect.SHAPES)):
+    """The words of one kind of thing that flies. places: where it can come from."""
+    text, colour = {"type": "string", "minLength": 1, "maxLength": effect.LONGEST}, {"type": "string", "pattern": f"^{effect.COLOUR.pattern}$"}
+    words = {**effect.FIELDS, "at": places, "shape": shapes}
+    return _object(**{name: text if rule is None else {"type": "boolean"} if rule is bool else _one_of(rule) if isinstance(rule, tuple) else colour for name, rule in words.items()})
 
 
 def schema():
@@ -104,7 +115,7 @@ def schema():
     art = _object(outline=colour, rim=colour, **{name: _number(*limits) for name, limits in formats.ART.items()})
     art["properties"]["hold"]["type"] = "integer"
     return _object(picture={"type": "string", "minLength": 1, "maxLength": 900}, named=_list(text, 0, 14), name=text, **{key: whole[key] for key in ("space", "size", "age", "time", "light", "shadow")}, top=colour, low=colour, **{key: whole[key] for key in ("haze", "clouds", "cloud_colour", "disc", "stars")},
-                   floor=_one_of(place.GROUNDS), ground=colour, **{key: whole[key] for key in ("second", "relief", "marks", "snow", "wet", "edge", "edge_colour", "wall", "wall_colour", "wall_low", "trim", "ceiling")}, sun=_number(-70, 70), art=art, **rows)
+                   floor=_one_of(place.GROUNDS), ground=colour, **{key: whole[key] for key in ("second", "relief", "marks", "snow", "wet", "edge", "edge_colour", "wall", "wall_colour", "wall_low", "trim", "ceiling")}, sun=_number(-70, 70), art=art, **rows, air=_list(effect_schema(effect.AIRY, AIR_SHAPES), 0, effect.MOST_AIR))
 
 
 OWN_RULES = """You build one thing for the set of an anime film from simple forms. Output one compact plan, no code. Centimetres. Original design, no brand, no writing.
@@ -253,6 +264,9 @@ def settle(answer, text, whole=True):
         sun = min(sun, -48.0)  # the light comes in where the windows are
     elif indoors and sides & {"wall_right", "right"} and not sides & {"wall_left", "left"}:
         sun = max(sun, 48.0)
+    air = [effect.settle(row) for row in answer.get("air", ()) if not effect.is_rain(row)]
+    if air := [row for row in air if row["at"] in effect.AIRY][:effect.MOST_AIR]:
+        made["air"] = air
     made |= {"things": room, "buildings": [{**row, "colour": _quiet(row["colour"])} for row in houses], "plants": plants, "own": own, "picture": answer["picture"].strip()[:900]}
     made |= {part: _quiet(made[part]) for part in ("second", "wall_colour", "wall_low", "edge_colour")}
     return {"name": answer["name"].strip()[:160], "art": answer["art"], "sky": answer["top"], "horizon": answer["low"], "ground": _quiet(answer["ground"]), "surface": floor, "sun": max(-70.0, min(70.0, sun)), "ink": 1.0, "shade": 1.0, "place": made}
@@ -291,6 +305,7 @@ def design(sarvam, description, text=None):
 def as_answer(setting):
     """A setting in the form in which the model has written it, so that it can change it."""
     made = {key: value for key, value in setting["place"].items() if key not in ("free", "made", "picture", "seed")}
+    made.setdefault("air", [])
     return {"picture": setting["place"].get("picture", setting["name"]), "named": [], "name": setting["name"], "top": setting["sky"], "low": setting["horizon"], "floor": setting["surface"], "ground": setting["ground"], "sun": setting["sun"], "art": setting["art"], **made}
 
 

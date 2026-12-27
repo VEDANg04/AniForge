@@ -16,7 +16,7 @@ from ..shared.formats import CATALOGUE, full_shot
 from ..shared.job import together
 from ..shared.layout import free_ground
 from .client import SarvamError, Unfinished
-from .staging import speaking_seconds
+from .staging import plain_light, speaking_seconds
 
 
 class PlanError(ValueError):
@@ -401,6 +401,7 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
             settle_place()
             if "place" in script.get("setting", {}):  # nothing stands where somebody goes in this film
                 script["setting"]["place"]["free"] = free_ground([full_shot(shot) for shot in made["shots"]])
+                made["shots"] = plain_light(made["shots"], script["setting"])
             return {**script, **{part: made[part] for part in ("shots", "things")}, "notes": [*story.get("notes", []), *made["notes"]]}
 
     if "setting" not in script:

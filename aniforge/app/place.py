@@ -4,14 +4,15 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QSpinBox, QWidget
 
 from ..sarvam import director, set_designer
-from ..shared import place
+from ..shared import effect, place
 from ..shared.formats import FPS
 from ..shared.layout import free_ground, placed
 from ..shared.formats import full_shot
 from .ui import Panel, TextBox, button, choose, combo, label, row
 
+COUNTED_IN_WORDS = ("plants", "air")
 AMOUNTS = [("one", "one"), ("few", "a few"), ("some", "some"), ("many", "many"), ("carpet", "a carpet")]
-HEADINGS = {"buildings": "Buildings", "plants": "Plants", "things": "Things", "own": "Built for this film"}
+HEADINGS = {"buildings": "Buildings", "plants": "Plants", "things": "Things", "own": "Built for this film", "air": "In the air"}
 
 
 def without(setting, group, number):
@@ -24,7 +25,7 @@ def without(setting, group, number):
 
 def with_count(setting, group, number, value):
     """The setting with another number of one kind of thing."""
-    key = "amount" if group == "plants" else "count"
+    key = "amount" if group in COUNTED_IN_WORDS else "count"
     return {**setting, "place": {**setting["place"], group: [{**row, key: value} if n == number else row for n, row in enumerate(setting["place"][group])]}}
 
 
@@ -76,10 +77,10 @@ class PlacePanel(Panel):
                 line, group_before = line + 1, group
             entry = words[group][number]
             what = sentence.split(":", 1)
-            grid.addWidget(label(f"{what[0][:1].upper()}{what[0][1:]}, {place.WHERE_WORDS[entry['where']]}"), line, 0)
-            grid.addWidget(label(reason if (group, number) in found else "There is no room for it, so the film does not show it.", "soft"), line, 1)
-            if group == "plants":
-                count = combo(AMOUNTS, lambda g=group, n=number: self.count(g, n))
+            grid.addWidget(label(f"{what[0][:1].upper()}{what[0][1:]}, {effect.PLACED[entry['at']] if group == 'air' else place.WHERE_WORDS[entry['where']]}"), line, 0)
+            grid.addWidget(label(reason if group == "air" or (group, number) in found else "There is no room for it, so the film does not show it.", "soft"), line, 1)
+            if group in COUNTED_IN_WORDS:
+                count = combo([one for one in AMOUNTS if group == "plants" or one[0] in effect.AMOUNTS], lambda g=group, n=number: self.count(g, n))
                 choose(count, entry["amount"])
             else:
                 count = QSpinBox()
@@ -112,11 +113,11 @@ class PlacePanel(Panel):
     def count(self, group, number, box=None):
         setting = self.app.store.project["setting"]
         value = box.value() if box else self.sender_value(group, number)
-        if setting["place"][group][number]["amount" if group == "plants" else "count"] != value:
+        if setting["place"][group][number]["amount" if group in COUNTED_IN_WORDS else "count"] != value:
             self._apply(with_count(setting, group, number, value))
 
     def sender_value(self, group, number):
-        """What has just been chosen for a kind of plant."""
+        """What has just been chosen for a kind of plant, or for what is in the air."""
         boxes = [one for one in self.rows.findChildren(QWidget) if one.property("kind") == group]
         return boxes[number].currentData()
 

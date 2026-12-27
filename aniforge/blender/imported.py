@@ -5,6 +5,7 @@ Hair and clothes with their own bones follow the body stiffly for now.
 """
 
 import json
+import re
 import struct
 import tempfile
 from pathlib import Path
@@ -13,7 +14,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-from look import CLOTH_SHADE, add_outline, toon
+from look import CLOTH_SHADE, STYLE, add_outline, toon
 from people import Body
 
 NEEDED = ("hips", "spine", "head", "leftUpperArm", "leftLowerArm", "leftHand", "rightUpperArm", "rightLowerArm", "rightHand",
@@ -66,10 +67,27 @@ def _rename(content):
     """Our own names for everything, so each thing can be found again after Blender's import, and no name in the file matters."""
     for kind, letter in (("nodes", "n"), ("meshes", "m"), ("materials", "c"), ("images", "i")):
         for number, item in enumerate(content.get(kind) or []):
-            item["name"] = f"vrm_{letter}{number}"
+            item["called"], item["name"] = str(item.get("name", "")), f"vrm_{letter}{number}"
     for mesh in content.get("meshes") or []:
         count = max((len(p.get("targets") or []) for p in mesh["primitives"]), default=0)
         mesh.setdefault("extras", {})["targetNames"] = [f"t{number}" for number in range(count)]
+
+
+SKIN = re.compile("skin|face|body", re.I)
+
+
+def _own_shade(content, number, material):
+    """How dark and in which tone the file wants this material in the shade, compared with its lit colour. A soft warm tone if it does not say so."""
+    extensions = material.get("extensions") or {}
+    new = (extensions.get("VRMC_materials_mtoon") or {}).get("shadeColorFactor") if isinstance(extensions, dict) else None
+    older = (((content.get("extensions") or {}).get("VRM") or {}).get("materialProperties") or [])
+    words = (older[number].get("vectorProperties") or {}) if number < len(older) and isinstance(older[number], dict) else {}
+    shade, lit = (new, (material.get("pbrMetallicRoughness") or {}).get("baseColorFactor") or [1, 1, 1]) if new else (words.get("_ShadeColor"), words.get("_Color") or [1, 1, 1])
+    if not all(isinstance(row, list) and len(row) >= 3 and all(isinstance(v, (int, float)) and 0 <= v <= 8 for v in row[:3]) for row in (shade, lit)):
+        return (.80, .64, .66, 1)
+    if not new:  # older files store what the eye sees
+        shade, lit = ([v ** 2.2 for v in row[:3]] for row in (shade, lit))
+    return (*(min(1.0, max(.30, a / max(.05, b))) for a, b in zip(shade, lit)), 1)
 
 
 class Imported(Body):
@@ -161,7 +179,9 @@ class Imported(Body):
             except (KeyError, IndexError, TypeError):
                 pass
             clear = material.get("alphaMode", "OPAQUE") != "OPAQUE"
-            made = toon(f"{self.armature.name} {number}", (*colour[:3], 1), CLOTH_SHADE, .35, texture=picture, cutout=(material.get("alphaCutoff", .5) if clear else None))
+            own = _own_shade(content, number, material) if STYLE.get("placed") else CLOTH_SHADE  # a place colours the shade once more, and skin would turn blue
+            shade = (*(v ** .55 for v in own[:3]), 1) if STYLE.get("placed") else own
+            made = toon(f"{self.armature.name} {number}", (*colour[:3], 1), shade, .35, texture=picture, cutout=(material.get("alphaCutoff", .5) if clear else None), skin=bool(SKIN.search(material.get("called", ""))))
             made["see_through"] = clear and picture is not None
             painted[f"vrm_c{number}"] = made
         for thing in meshes:

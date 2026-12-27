@@ -6,8 +6,10 @@ from simple forms, like the own objects of a film (world.py). Standard library o
 """
 
 try:
+    from .effect import AIRY, MOST_AIR, check_effects, sentence as flies
     from .world import COLOUR, is_number, is_vector
 except ImportError:  # inside Blender the files of this folder are plain modules
+    from effect import AIRY, MOST_AIR, check_effects, sentence as flies
     from world import COLOUR, is_number, is_vector
 
 SPACES = {
@@ -136,8 +138,11 @@ def check_place(place):
         problems.append("Place: the description must be a text.")
     if not isinstance(place.get("seed", ""), str) or len(place.get("seed", "")) > 200:
         problems.append("Place: the seed must be a text.")
-    if set(place) - set(WHOLE) - set(FIELDS) - {"free", "made", "picture", "seed"}:
+    if set(place) - set(WHOLE) - set(FIELDS) - {"free", "made", "picture", "seed", "air"}:
         problems.append("Place: there is a field that does not belong there.")
+    if "air" in place:
+        wrong = check_effects(place["air"], "Place: what is in the air", MOST_AIR)
+        problems += wrong or [f"Place: {row['name']} is in the air or over the ground, and not at somebody." for row in place["air"] if row["at"] not in AIRY]
     for group, fields in FIELDS.items():
         rows = place.get(group)
         if not isinstance(rows, list) or len(rows) > MOST[group]:
@@ -191,7 +196,7 @@ def words(place):
     for group in ("buildings", "plants", "things", "own"):
         for number, row in enumerate(place[group]):
             out.append((group, number, sentence(group, row), row["because"]))
-    return out
+    return out + [("air", number, flies(row), row["because"]) for number, row in enumerate(place.get("air", ()))]
 
 
 WHERE_WORDS = {"back": "behind the actors", "left": "on the left", "right": "on the right", "sides": "on both sides", "around": "all round", "front": "in front", "everywhere": "everywhere", "far": "far away", "above": "overhead", "wall_back": "at the back wall", "wall_left": "at the left wall",

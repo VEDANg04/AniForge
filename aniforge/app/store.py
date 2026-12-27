@@ -8,10 +8,11 @@ import uuid
 from pathlib import Path
 
 from ..config import write_json
-from ..shared import continuity, formats, motion, world
+from ..shared import continuity, formats, light, motion, world
+from ..shared.effect import MOST_SHOWN, check_shown
 from ..shared.formats import COLOUR, FPS, SAFE_FILE, is_id, is_number
 from ..shared.view import check_view
-from ..shared.job import build_job, design_inputs, digest, made_for, measured_voices, takes
+from ..shared.job import build_job, design_inputs, digest, made_for, measured_voices, takes, together
 from ..voice.takes import MAX_TAKES, casting_key, saved_voice, said
 
 HOME = Path.home() / "AniForge"
@@ -32,6 +33,10 @@ def _file(value):
 
 def _colour(value):
     return _text(value) and COLOUR.fullmatch(value) is not None
+
+
+def _effects(rows):
+    return isinstance(rows, list) and not check_shown(rows, [row["who"] for row in rows if isinstance(row, dict) and is_id(row.get("who"))])
 
 
 # What a project file must look like before any screen shows it. "?" marks a field that may be missing,
@@ -67,7 +72,7 @@ PROJECT = {
                    for i, m in marks.items()),
                "cinematic?": lambda value: type(value) is bool, "look?": _text, "expressions?": {},
                "exchange?": ({"giver": is_id, "receiver": is_id},), "focus_on?": (_text,), "story_time?": _number,
-               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), "view?": lambda view: not check_view(view), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
+               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), "view?": lambda view: not check_view(view), "light?": lambda words: not light.check_light(words), "shows?": lambda rows: _effects(rows), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
     "things?": lambda things: not world.check_things(things),
 }
 
@@ -143,7 +148,17 @@ def _later(shot, seconds):
     out = {**shot, "actions": [{**action, "start": round(action["start"] + seconds, 4)} for action in shot.get("actions", [])]}
     if shot.get("line") and "line_start" in shot:
         out["line_start"] = round(shot["line_start"] + seconds, 4)
+    if shot.get("shows"):
+        out["shows"] = [{**row, "start": round(row["start"] + seconds, 4)} for row in shot["shows"]]
     return out
+
+
+def _flies_too(shot, rows):
+    """The shot with these effects as well, as far as they begin before it ends."""
+    has = shot.get("shows", [])
+    known = [(row["effect"], row["who"]) for row in has]
+    more = [row for row in [*has, *(row for row in rows if (row["effect"], row["who"]) not in known)] if row["start"] < shot["seconds"]]
+    return {**shot, "shows": more[:MOST_SHOWN]} if has or more else shot
 
 
 def _move_cut(one, two, seconds):
@@ -155,9 +170,12 @@ def _move_cut(one, two, seconds):
     acts = [*one.get("actions", []), *_later(two, shift)["actions"]]
     one = {**one, "seconds": round(one["seconds"] + more, 4), "actions": [a for a in acts if a["start"] < one["seconds"] + more]}
     mine = [a for a in acts if a not in one["actions"]]
+    one = _flies_too(one, _later(two, shift).get("shows", []))
     two = {**_later({**two, "actions": mine}, -shift - more), "seconds": round(two["seconds"] - more, 4)}
     if two.get("line") and "line_start" in two:
         two["line_start"] = round(two["line_start"] + shift, 4)
+    if two.get("shows"):
+        two["shows"] = [{**row, "start": round(row["start"] + shift, 4)} for row in two["shows"]]
     return one, two
 
 
@@ -259,6 +277,15 @@ class Store:
             return self.apply_shots(shots)
         return self.apply({**self.project, "shots": shots})
 
+    def light_shot(self, shot_id, words):
+        """words: what differs from the light of the place, or None."""
+        return self.apply({**self.project, "shots": [{**{key: value for key, value in s.items() if key != "light"}, **({"light": words} if words else {})} if s["id"] == shot_id else s for s in self.project["shots"]]})
+
+    def without_effect(self, shot_id, number):
+        """Takes away an effect that was made for this film, from every picture of the same action."""
+        gone, same = self.shot(shot_id)["shows"][number]["effect"], together(self.project["shots"], shot_id)
+        return self.apply({**self.project, "shots": [{**s, "shows": [row for row in s["shows"] if row["effect"] != gone]} if s["id"] in same and s.get("shows") else s for s in self.project["shots"]]})
+
     def delete_shot(self, shot_id):
         """Takes a shot out together with its line. If the next one shows the same action, it takes over this part of it, or a kick would be missing."""
         gone, later = self.shot(shot_id), self.next_picture(shot_id)
@@ -269,6 +296,7 @@ class Store:
                 shift = max(0, shift)
                 whole = {**_later(later, shift), "seconds": round(later["seconds"] + shift, 4)}
                 whole["actions"] = [*gone.get("actions", []), *whole["actions"]]
+                whole = _flies_too(whole, gone.get("shows", []))
                 whole = {**{key: value for key, value in whole.items() if key != "goes_on"}, **({"goes_on": before} if before is not None else {})}
             else:  # it shows the whole part once more already
                 whole = {**later, "actions": [*_later(gone, -shift)["actions"], *later.get("actions", [])], "goes_on": round(min(1, before - shift), 4)}

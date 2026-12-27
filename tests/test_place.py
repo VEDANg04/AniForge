@@ -11,7 +11,7 @@ import pytest
 from aniforge.app.place import with_count, without
 from aniforge.sarvam import choreographer, director, set_designer
 from aniforge.sarvam.client import SarvamError
-from aniforge.shared import formats, layout, place
+from aniforge.shared import effect, formats, layout, place
 from test_choreographer import SCENE, SETTING, STORY, Fake
 
 ART = {"outline": "#202030", "rim": "#ffd9a0", "saturation": 1.0, "threshold": .34, "bloom": .1, "hold": 1}
@@ -60,6 +60,7 @@ def any_answer(rng):
             return rng.randint(max(1, round(rule[0])), round(rule[1])) if name in ("count", "storeys") else rng.uniform(*rule)
         return rng.choice(list(rule))
     rows = {group: [{name: value(rule, name) for name, rule in fields.items()} for _ in range(rng.randint(0, place.MOST[group]))] for group, fields in place.FIELDS.items()}
+    rows["air"] = [{name: colour() if rule is effect.COLOUR else value(rule) for name, rule in {**effect.FIELDS, "at": effect.AIRY, "shape": set_designer.AIR_SHAPES}.items()} for _ in range(rng.randint(0, effect.MOST_AIR))]
     return {"picture": "p", "named": rng.sample(["a red train", "two lamps", "the goal", "something"], rng.randrange(4)), "name": f"Place {rng.random():.4f}", **{name: value(rule) for name, rule in place.WHOLE.items()}, "top": colour(), "low": colour(), "floor": rng.choice(list(place.GROUNDS)), "ground": colour(), "sun": rng.uniform(-70, 70), "art": dict(ART), **rows}
 
 
@@ -69,6 +70,17 @@ def test_answers_without_any_sense_still_become_places():
         setting = set_designer.settle(any_answer(rng), "a scene by the sea with a train and a king in the snow")
         assert formats.check_setting(setting) == [], setting["name"]
         assert len(json.dumps(setting)) < 60000
+
+
+def test_the_air_of_a_place_is_alive():
+    petals = {"name": "Petals", "shape": "petal", "moves": "drifts", "at": "air", "colour": "#ff90b0", "second": "#ffffff", "glows": False, "size": "small", "amount": "few", "speed": "slow", "because": "spring"}
+    setting = set_designer.settle(answer("yard", air=[petals, {**petals, "name": "Mist", "shape": "puff", "at": "ground", "moves": "hangs"}]), "a yard in spring")
+    assert [row["name"] for row in setting["place"]["air"]] == ["Petals", "Mist"] and formats.check_setting(setting) == []
+    assert "air" not in set_designer.settle(answer("yard", air=[]), "a yard")["place"]  # nothing is stored where nothing is
+    assert set_designer.settle(answer("yard", air=[petals]), "a yard")["place"]["air"] == set_designer.as_answer(setting)["air"][:1] and set_designer.as_answer(set_designer.settle(answer(), "a room"))["air"] == []
+    assert "air" not in set_designer.settle(answer("yard", air=[{**petals, "name": "Steady rain", "shape": "flake"}]), "a yard in the rain")["place"]  # rain has a word of its own
+    for wrong in ([petals] * 3, [{**petals, "at": "hands"}], [{**petals, "shape": "cow"}], [{**petals, "colour": "pink"}], {"petals": 1}, [{**petals, "more": 1}]):
+        assert formats.check_setting({**setting, "place": {**setting["place"], "air": wrong}}), wrong
 
 
 def spots_of(setting, **more):

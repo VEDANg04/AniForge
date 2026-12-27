@@ -70,7 +70,9 @@ Your shots, your names, your looks and the words in quotation marks stay as you 
 
 **Write the script** turns this into about 110 actions that bodies really know: duck, kneel, hug, cry, help somebody up, spring up from the ground, throw, play an instrument, trip, collapse, and 17 blows with and without a weapon. The model directs with words. It never moves an arm itself. The app works out when a duck has to start, how far apart two people stand, who still lies on the ground in the next shot, where the camera must be so that you see it all, and when the film cuts to another side of the same blow. It also builds the objects that somebody holds, such as a sword, a suitcase or a ball.
 
-On **Shots** every action can be changed: which one, when, how, where to and with which hand. Planning a scene uses about 0.5 credits and takes about 20 seconds.
+Say what the light and the air are like, if you care: "petals in the wind", "the sun behind them", "like an old memory", "blue flames on his blade". Otherwise the model decides. The place gives everybody its light, and a few shots get their own: light from behind or from one side, warm, cold or faded colours, and a focus that goes from a face to what the hand holds. Up to four kinds of effects are invented for each film, such as sparks where blades meet or notes that rise from a guitar.
+
+On **Shots** every action can be changed: which one, when, how, where to and with which hand. **Light and focus** has three choices for each picture, and effects that were made for this film can be removed. What is in the air of a place is listed in the **Place** panel on **Idea**. Planning a scene uses about 0.5 credits and takes about 20 seconds.
 
 ## Character workshop
 

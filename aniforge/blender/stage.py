@@ -629,8 +629,9 @@ class Effects:
             return t
         return t - .86 * t * t / (2 * self.length)
 
-    def show(self, t, camera, glowing=None, blow=0.0, faces=()):
-        """camera: its world matrix and field of view. glowing: (world middle, height) of the character with the aura. faces: where heads are, no speed line crosses them."""
+    def show(self, t, camera, glowing=None, blow=0.0, faces=(), glass=.5):
+        """camera: its world matrix and field of view. glowing: (world middle, height) of the character with the aura. faces: where heads are, no speed line crosses them.
+        glass: how far from the camera speed lines are, which is where the picture is sharp."""
         view, fov, wide = camera
         right, up, back = (view.to_3x3().col[i].normalized() for i in range(3))
         eye = view.translation
@@ -673,7 +674,7 @@ class Effects:
             move_points(self.rings, np.concatenate([place[:, None] + unit * outer[:, None, None], place[:, None] + unit * inner[:, None, None]], 1))
         if hasattr(self, "streaks"):
             points = []
-            far = .5
+            far = glass
             if STYLE.get("name") == "impact":
                 centre = view.inverted() @ spot
                 cx, cy = centre.x / max(.01, -centre.z) / half, centre.y / max(.01, -centre.z) / half * wide

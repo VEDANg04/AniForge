@@ -8,19 +8,20 @@ of its own. The answers are only ever data that is checked, never code.
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from ..shared import formats, motion, view, world
+from ..shared import effect, formats, light, motion, view, world
 from ..shared.formats import CATALOGUE, _list, _number, _object, _one_of
 from ..shared.job import takes, together
 from . import cutting, staging
 from .client import SarvamError
 from .director import PlanError, _ask, excludes_rain
-from .set_designer import _patient
+from .set_designer import _patient, effect_schema
 
 AT_ONCE = 3
 MOST_THINGS, MOST_ACTS, MOST_SHOTS, MOST_VIEWS = 4, 7, 24, 4
 STARTS = ("as_before", "stand", "crouch", "kneel", "knees", "sit", "lie_back", "lie_front", "curl")
 STANDS = ("facing", "side_by_side", "one_behind_the_other", "back_to_back")
 SHOWS = ("all", "one", "hand", "foot", "object", "eyes")  # whose hand it is, or who the one is, says `on`
+FROM_SOMEBODY = tuple(name for name in effect.AT if name not in effect.AIRY)  # what is in the air belongs to the place
 
 
 def _words(names=None):
@@ -56,6 +57,8 @@ The fields of a shot:
 - views: 1 to {MOST_VIEWS} pictures of the same shot. See "How to film it".
 - effects: usually none. {', '.join(name for name in CATALOGUE['effects'] if name != 'title_card')}. Rain only if it rains in the scene. dust for falls and slides, impact_frame and shake_strong only for the one or two hardest hits, energy_glow only for supernatural power.
 - strength: 0 to 1, how strongly it is acted.
+- light: the place already has its own light, so most shots are natural, none, natural. Change it only in the two to five shots in which the feeling turns or something terrible or wonderful happens, and the audience will feel it without knowing why. from: {'; '.join(f"{name} is {what}" for name, what in light.FROM.items())}. tone, the colours of the whole picture: {'; '.join(f"{name} ({what})" if what else name for name, what in light.TONE.items())}. focus: {'; '.join(f"{name}: {what}" for name, what in light.FOCUS.items())}.
+- flies: which of your own_effects can be seen in this shot, at most 2. effect is its number, who is the number of the character it belongs to, from_act the number of the action with which it begins, or 0 for the whole shot. Whatever still burns or glows in the next shots is listed there again. Mostly empty.
 - acts: 1 to {MOST_ACTS} actions, in the order in which they happen.
 
 The fields of an action:
@@ -101,6 +104,12 @@ Rules for the pictures:
 - tilt strong and lens extreme only in the two or three strongest moments. Talk has tilt none.
 
 things: objects that the scene really needs in somebody's hands or right in front of them, at most {MOST_THINGS}. Never a character, a part of a body, clothes, furniture of the place or a vehicle. because: copy the words of the scene that ask for it. If two people fight with weapons, each of them needs one. from_start is true if the character has it from the first shot on, false if it is picked up later. hold is how it is held once somebody has it, also if it lies on the ground before: {'; '.join(f"{name}: {what}" for name, what in world.HOLDS.items())}. look: shape, parts, size in centimetres, materials and colours, so that somebody can build it. Original design, no brand and no logo.
+
+own_effects: at most {effect.MOST} kinds of small things that fly, glow or burst at the big moments of this film, invented for it. The renderer draws them from your words. Snow, petals and dust in the air of the place are made elsewhere, and so are rain and the reaction to a blow.
+- name. shape: {'; '.join(f"{name} ({what})" if what else name for name, what in effect.SHAPES.items())}. moves: {'; '.join(f"{name} ({what})" if what else name for name, what in effect.MOVES.items())}. at: {'; '.join(f"{name} ({what})" if what else name for name, what in effect.AT.items() if name not in effect.AIRY)}.
+- colour and second: its two colours as the audience sees them. glows: true for fire, magic, sparks and lightning. size, amount, speed. because: the words of the scene that ask for it.
+- They belong to the world of the film. A fight with swords has sparks where the blades meet and splinters of the floor where somebody falls. Music has notes or rings of sound. Joy in a comedy has stars, tears fall from the eyes of whoever cries. Flames, lightning and ribbons of light are for power, speed and magic: for a goal of the century or the solo of a guitar, not for a goodbye.
+- One or two for the strongest moments. Quiet talk has none.
 
 The actions:
 {_words()}
@@ -172,13 +181,17 @@ def shot_schema(people, lines, things, views=MOST_VIEWS):
     act = _object(who=whole(1, people), do=_one_of(motion.ACTIONS), when=_one_of(("then", "with")), to=_maybe_one(motion.TO), manner=_maybe_one(motion.MANNERS), at=_maybe_one(motion.HEIGHTS), side=_maybe_one(motion.SIDES), free_hand=_maybe_one(motion.HANDS),
                   metres=_number(0, 12), thing=whole(0, things))
     return _object(shows=text, start=_list(_one_of(STARTS), people, people), line=whole(0, lines), visible=_list(whole(1, people), 1, people), stand=_one_of(STANDS), apart=_one_of(staging.APART), first=whole(0, people), views=_list(view_schema(people), 1, views),
-                   effects=_list(_one_of(name for name in CATALOGUE["effects"] if name != "title_card"), 0, 3), strength=_number(0, 1), acts=_list(act, 1, MOST_ACTS))
+                   effects=_list(_one_of(name for name in CATALOGUE["effects"] if name != "title_card"), 0, 3), strength=_number(0, 1), light=light_schema(), flies=_list(_object(effect=whole(1, effect.MOST), who=whole(1, people), from_act=whole(0, MOST_ACTS)), 0, 2), acts=_list(act, 1, MOST_ACTS))
+
+
+def light_schema():
+    return _object(**{name: _one_of(words) for name, words in light.FIELDS.items()})
 
 
 def scene_schema(people, lines, least, most):
     text = {"type": "string", "minLength": 1, "maxLength": 400}
     thing = _object(name=text, because=text, who=_number(1, people) | {"type": "integer"}, from_start={"type": "boolean"}, hold=_one_of(world.HOLDS), look=text)
-    return _object(scene={"type": "string", "minLength": 1, "maxLength": 2200}, things=_list(thing, 0, MOST_THINGS), shots=_list(shot_schema(people, lines, MOST_THINGS), least, most))
+    return _object(scene={"type": "string", "minLength": 1, "maxLength": 2200}, things=_list(thing, 0, MOST_THINGS), own_effects=_list(effect_schema(FROM_SOMEBODY), 0, effect.MOST), shots=_list(shot_schema(people, lines, MOST_THINGS), least, most))
 
 
 def _what(words):
@@ -230,15 +243,16 @@ def _carried(things, score):
     return things
 
 
-def _shot(raw, people, lines, things):
-    """One shot of the answer with IDs in place of numbers."""
+def _shot(raw, people, lines, things, effects=()):
+    """One shot of the answer with IDs in place of numbers. effects: what the director has invented for this film."""
     name = lambda number: people[int(number) - 1] if 1 <= int(number) <= len(people) else None
     acts = []
     for act in raw["acts"]:
         one = {**{key: act[key] for key in ("do", "when", "to", "manner", "at", "side", "metres")}, "who": name(act["who"]), "thing": things.get(int(act["thing"]), {}).get("id")}
         acts.append({**one, "hand": act["free_hand"]})
     return {**raw, "acts": acts, "start": {who: posture for who, posture in zip(people, raw["start"]) if posture != "as_before"}, "line": lines[int(raw["line"]) - 1]["id"] if 1 <= int(raw["line"]) <= len(lines) else None, "visible": [name(n) for n in raw["visible"] if name(n)], "first": name(raw["first"]),
-            "views": [{**one, "on": name(one["on"]), "from_act": int(one["from_act"])} for one in raw["views"]]}
+            "views": [{**one, "on": name(one["on"]), "from_act": int(one["from_act"])} for one in raw["views"]],
+            "shows": [{"effect": effects[int(one["effect"]) - 1], "who": name(one["who"]), "from_act": int(one["from_act"])} for one in raw.get("flies", ()) if 1 <= int(one["effect"]) <= len(effects) and effects[int(one["effect"]) - 1]]}
 
 
 def cast_list(characters):
@@ -265,7 +279,8 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
     def build(answer):
         tries.append(1)
         found = _wanted_things(answer["things"], people, characters, words)
-        score = cutting.thrill([_shot(raw, people, lines, found) for raw in answer["shots"]])
+        own = [None if effect.is_rain(row) else effect.settle(row) for row in answer.get("own_effects", ())]
+        score = cutting.noticed(cutting.thrill([_shot(raw, people, lines, found, own) for raw in answer["shots"]]))
         things = _carried(list(found.values()), score)
         for shot in score:
             shot["effects"] = [e for e in shot["effects"] if (e != "energy_glow" or aura) and (e not in ("rain", "rain_slow") or rain)]
@@ -320,17 +335,30 @@ def redirect(sarvam, project, shot, wish):
     run = [formats.full_shot(one) for one in project["shots"] if one["id"] in same]
     first, acts, seen = run[0], takes(run)[same[0]][2], formats.visible_ids(shot, characters)
     line = next((line for line in project["lines"] if line["id"] in [one["line"] for one in run]), None)
-    schema = _object(summary={"type": "string", "minLength": 1, "maxLength": 200}, view=_list(view_schema(len(everybody)), 0, 1), shot=_list(shot_schema(len(everybody), 1 if line else 0, len(things)), 0, 1))
+    has = []
+    for one in run:  # the effects that this action has already
+        has += [row["effect"] for row in one.get("shows", ()) if row["effect"] not in has]
+    schema = _object(summary={"type": "string", "minLength": 1, "maxLength": 200}, view=_list(view_schema(len(everybody)), 0, 1), light=_list(light_schema(), 0, 1),
+                     own_effects=_list(effect_schema(FROM_SOMEBODY), 0, 2), shot=_list(shot_schema(len(everybody), 1 if line else 0, len(things)), 0, 1))
 
     def build(answer):
-        if answer["view"]:  # everybody does the same, and only this picture shows it in another way
-            on = everybody[int(answer["view"][0]["on"]) - 1]
-            words = view.tidy({key: answer["view"][0][key] for key in view.FIELDS}, len(seen))
-            new = {**shot, "view": words, "camera": view.nearest(words), **({"focus_on": on} if on in seen else {})}
-            return (answer["summary"], [new if one["id"] == shot["id"] else one for one in run]), [] if on in seen else ["on has to be somebody who is in this shot."]
+        fresh = [effect.settle(row) for row in answer["own_effects"] if not effect.is_rain(row)]
+        if (answer["view"] or answer["light"] or fresh) and not answer["shot"]:  # everybody does the same, and only this picture looks different
+            new, wrong = {key: value for key, value in shot.items() if key != "light" or not answer["light"]}, []
+            if answer["light"] and light.tidy(answer["light"][0]):
+                new["light"] = light.tidy(answer["light"][0])
+            if answer["view"]:
+                on = everybody[int(answer["view"][0]["on"]) - 1]
+                words = view.tidy({key: answer["view"][0][key] for key in view.FIELDS}, len(seen))
+                new |= {"view": words, "camera": view.nearest(words), **({"focus_on": on} if on in seen else {})}
+                wrong = [] if on in seen else ["on has to be somebody who is in this shot."]
+            if fresh:  # it belongs to whom the picture is about
+                who = new.get("focus_on") if new.get("focus_on") in seen else seen[0]
+                new["shows"] = [*shot.get("shows", ()), *({"effect": row, "who": who, "start": 0.0} for row in fresh)][-effect.MOST_SHOWN:]
+            return (answer["summary"], [new if one["id"] == shot["id"] else one for one in run]), wrong
         if not answer["shot"]:
-            return (answer["summary"], run), ["Give one view, or the whole shot."]
-        score = _shot(answer["shot"][0], everybody, [line] if line else [], dict(enumerate(things, 1)))
+            return (answer["summary"], run), ["Give one view, a light, an effect, or the whole shot."]
+        score = _shot(answer["shot"][0], everybody, [line] if line else [], dict(enumerate(things, 1)), [*has, *fresh])
         score["line"] = line and line["id"]
         shots, problems = staging.stage([score], [line] if line else [], characters, things, animals, first.get("begins", {}), first.get("holds", {}), opening=False)
         taken, names = {one["id"] for one in project["shots"]}, list(same)
@@ -341,13 +369,14 @@ def redirect(sarvam, project, shot, wish):
         return (answer["summary"], shots), problems or formats.check_shots(shots, [line["id"]] if line else [], everybody, None, things)
 
     listed = "\n".join(f"{n}. {thing['name']}" for n, thing in enumerate(things, 1)) or "none"
+    flying = "\n".join(f"{n}. {effect.sentence(row)}" for n, row in enumerate(has, 1)) or "none"
     now = "; ".join(f"{everybody.index(a['who']) + 1} {a['move']} at {a['start']:g} s" + "".join(f" {key}={value}" for key, value in a.get("how", {}).items()) for a in acts)
     pictures = "\n".join(f"- {_filmed_now(one, everybody)}, {one['seconds']:g} seconds" + " (chosen)" * (one["id"] == shot["id"]) for one in run)
     return _ask(sarvam, "scene", schema, [
         {"role": "system", "content": SCENE_RULES + "\n\nYou now change one single shot of the film as the user asks, and nothing else. summary is one short English sentence about the change. There are no new objects. "
-         "If everybody does the same as before and only the chosen picture is to look different, give one view with from_act 1 and on_hit false, and leave shot empty. "
+         "If everybody does the same as before and only the chosen picture is to look different, give one view with from_act 1 and on_hit false, or a light, or new own_effects that begin with this picture, or several of these, and leave shot empty. "
          "If somebody is to do something else, or the user wants more, fewer or other pictures of the action, leave view empty and give the whole shot with all its views, where everything that the user does not mention stays as it is."},
-        {"role": "user", "content": f"Characters:\n{cast}\nObjects:\n{listed}\nThe line of this shot: {line['meaning'] if line else 'none, line is 0'}\nAt the start: {', '.join(f'{name} {posture}' for name, posture in first.get('begins', {}).items())}. Actions: {now or 'none'}\nThe pictures of the shot now:\n{pictures}\nThe user asks: {wish}"}],
+        {"role": "user", "content": f"Characters:\n{cast}\nObjects:\n{listed}\nEffects that this shot has already, with their numbers. New ones in own_effects get the numbers after them:\n{flying}\nThe light of the chosen picture: {light.sentence(shot.get('light'))}\nThe line of this shot: {line['meaning'] if line else 'none, line is 0'}\nAt the start: {', '.join(f'{name} {posture}' for name, posture in first.get('begins', {}).items())}. Actions: {now or 'none'}\nThe pictures of the shot now:\n{pictures}\nThe user asks: {wish}"}],
         build, 3200)
 
 

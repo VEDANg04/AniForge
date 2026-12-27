@@ -188,7 +188,7 @@ def render_job(folder):
                     issues = check_setting(setting)
                     if issues:
                         raise ValueError(issues[0])
-                studio = Studio(dict(job, setting=setting, style=shot.get("look", job.get("style", "cel")), characters=[cast[i] for i in visible], shots=[shot]), folder)
+                studio = Studio(dict(job, setting=setting, style=shot.get("look", job.get("style", "cel")), characters=[cast[i] for i in visible], shots=[shot], film=job["shots"]), folder)
                 studio.signature = signature
             note = (render_still if still else render_frames)(studio, shot, catalogue, target)
         tell(event="shot_done", shot=shot["id"], reused=ready, **({"note": note} if note else {}))

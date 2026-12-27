@@ -6,7 +6,9 @@ actions: a duck is down when the blade passes, a fall starts when the kick lands
 
 from ..shared import formats, motion
 from ..shared.motion import ACTIONS, ANIMAL, FLAT, LOW, NEAREST
-from ..shared.view import FIELDS, nearest
+from ..shared.effect import MOST_SHOWN
+from ..shared.light import tidy as tidy_light
+from ..shared.view import FIELDS, PARTS, nearest
 from .cutting import around, pictures
 
 APART = {"touching": .75, "near": 1.15, "normal": 1.8, "far": 4.4}
@@ -106,6 +108,7 @@ def timeline(acts, bodies, gap, tempo=1.0):
         group = [act for act in group if not (ACTIONS[act["do"]]["kind"] == "reaction" and motion.ends(act["do"], "stand") in LYING and bodies[act["who"]].posture in LYING)]  # nobody falls twice: the first fall is written as two of these words
         if not group:
             continue
+        group = [{**act, "do": "sigh"} if act["do"] == "pant" and bodies[act["who"]].posture in LYING else act for act in group]  # out of breath on the back, and not first on the feet
         main = next((act for act in group if ACTIONS[act["do"]]["kind"] == "attack" and act["target"]), next((act for act in group if ACTIONS[act["do"]]["kind"] == "together"), group[0]))
         plan = []
         for act in group:
@@ -269,10 +272,12 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
     for number, raw in enumerate(score, 1):
         where, line = f"Shot {number}", spoken.get(raw.get("line"))
         seen = [name for name in bodies if name in raw["visible"] or any(name in (a["who"], a.get("target")) for a in raw["acts"]) or line and line["who"] == name] or list(bodies)
+        unseen = []  # who kneels or lies there now, and nobody has seen it happen
         for name, posture in (raw.get("start") or {}).items():  # they have changed between the shots. Getting up is worth seeing, so that is left to an action
             if posture in motion.POSTURES and (number == 1 or posture in LOW and (bodies[name].posture in LOW or name in seen)):
                 if posture != bodies[name].posture:  # who still kneels there may still stretch out a hand
                     bodies[name].posture, bodies[name].keeps = posture, None
+                    unseen += [name] * (posture in LOW and name in seen)
         acts, holding = [], {}
         for number_, act in enumerate(raw["acts"], 1):
             body, others = bodies[act["who"]], [name for name in seen if name != act["who"]]
@@ -365,6 +370,8 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         goes_on = actions and actions[-1]["how"].get("moving") and actions[-1]["move"] in motion.SPEED  # the cut comes while they still run
         seconds = max(long + (after if goes_on else max(after, TAIL * tempo)), 1.2, OPENING * tempo if number == 1 and opening else 0)
         speaks = _voice(actions, line["who"]) if line else None
+        if line and raw["views"][0].get("keep"):  # first of all everybody sees what burns or glows there
+            speaks = max(speaks, next((a["start"] for a in actions if a.get("n") == 2), 1.0) + .25)
         spoken_until = min(formats.MAX_DIALOGUE, speaks + speaking_seconds(line["text"]) + .1) if line else 0
         seconds, most = max(seconds, spoken_until), max(formats.MAX_SHOT, spoken_until)
         if seconds > most:
@@ -375,24 +382,52 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         actions = [a for a in actions if a["start"] < seconds - lands(a)]  # a blow that would land after the end is left out
         spans = _spans(acts, actions)
         actions = [{key: value for key, value in a.items() if key != "n"} for a in actions]
-        shots += _filmed(raw, {"actions": actions, "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long)
+        shots += _filmed(raw, {"actions": actions, "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long, unseen)
     return shots, problems
 
 
-def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, before, opening, over):
+def plain_light(shots, setting):
+    """A colour mood that the place has already says nothing if it is in many shots. Without it the few shots with another mood stand out."""
+    light = setting.get("place", {}).get("light")
+    if not light:
+        return shots
+    red, blue = (int(light[n:n + 2], 16) for n in (1, 5))
+    usual = "warm" if red > blue + 24 else "cold" if blue > red + 12 else None
+    tone = lambda shot: (shot.get("light") or {}).get("tone")
+    if usual is None or sum(tone(shot) == usual for shot in shots) <= len(shots) * .2:
+        return shots
+    out = []
+    for shot in shots:
+        if tone(shot) == usual:
+            lit = {name: word for name, word in shot["light"].items() if name != "tone"}
+            shot = {**{key: value for key, value in shot.items() if key != "light"}, **({"light": lit} if lit else {})}
+        out.append(shot)
+    return out
+
+
+def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, before, opening, over, unseen=()):
     """One piece of action as one or several shots, which show it from different places. All of them play the same action."""
     last = before[-1] if before else None
     told = {**last["view"], "on": last.get("focus_on")} if last and "view" in last else None
-    cuts = pictures(raw["views"], acts, spans, seconds, list(bodies), line and line["who"], speaks, last is None and opening, told, over)
+    cuts = pictures(raw["views"], acts, spans, seconds, list(bodies), line and line["who"], speaks, last is None and opening, told, over, unseen)
     alone = len(bodies) == 1 and cuts[0][2]["side"] == "behind"
     shared = {"begins": played["begins"], "marks": places(raw["stand"], distance, raw.get("first"), bodies, played["actions"], alone), **{key: played[key] for key in ("holds", "visible") if played[key]}}
     out, ends = [], [at for at, _, _ in cuts[1:]] + [max(seconds, cuts[-1][0] + .5)]
+    flying = [(one, spans.get(one.get("from_act"), (0.0,))[0]) for one in raw.get("shows", ())]  # what flies begins with an action, or with the shot
+    calm = max(range(len(cuts)), key=lambda n: (cuts[n][2]["show"] not in PARTS and cuts[n][2]["size"] in ("face", "half", "whole"), ends[n] - cuts[n][0]))  # the focus moves in one picture only: the longest that shows somebody
     for number, ((at, again, view), end) in enumerate(zip(cuts, ends)):
         begins = at - again  # every action belongs to the picture in which it starts
         mine = [{**action, "start": round(max(0.0, action["start"] - begins), 4)} for action in played["actions"] if at <= action["start"] < end or number == 0 and action["start"] < at]
         words = {key: view[key] for key in FIELDS}
         shot = {"line": line["id"] if line and number == len(cuts) - 1 else None, "camera": nearest(words), "view": words, "seconds": round(end - at + again, 4), "actions": mine,
                 "effects": list(dict.fromkeys(raw.get("effects", []))), "strength": round(raw.get("strength", .7), 2), **shared}
+        shown = [{"effect": one["effect"], "who": one["who"] if one["who"] in bodies else None, "start": round(at_ - begins, 3)} for one, at_ in flying if at_ < end and (one["effect"]["moves"] != "bursts" or one["effect"]["at"] == "hit" or at_ > begins - 2)]
+        if shown:
+            shot["shows"] = shown[:MOST_SHOWN]
+        speaks_here = line and number == len(cuts) - 1 and (raw.get("light") or {}).get("focus") in ("to_thing", "to_distance")  # whoever speaks stays sharp
+        lit = tidy_light({**(raw.get("light") or {}), **({} if number == calm and not speaks_here else {"focus": "natural"})})
+        if lit:
+            shot["light"] = lit
         if number:
             shot["goes_on"] = round(again, 4)
         if shot["line"] and speaks - at + again < shot["seconds"] - 1:
