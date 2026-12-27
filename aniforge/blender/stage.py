@@ -563,9 +563,10 @@ def shake(t, starts, strength, seed):
 
 class Effects:
     """All effects of one shot. `hits` are (film time, world point), in order. Without a hit, effects start at `spot` at once.
-    `glowing` is the character that gets the aura."""
+    `landings` are the same for everybody who comes down on the ground: there the dust rises. `glowing` is the character that gets the aura."""
 
-    def __init__(self, shot, where, hits, spot, glowing, camera):
+    def __init__(self, shot, where, hits, spot, glowing, camera, ground=None, landings=()):
+        self.landings = landings or hits or [(0.0, spot)]
         self.names, self.hits, self.length, self.seed = set(shot["effects"]), hits or [(0.0, spot)], shot["frames"] / FPS, shot["seed"]
         self.struck, self.random = bool(hits), random.Random(self.seed)
         white = glow("white", (.86, .92, 1, 1))
@@ -592,11 +593,12 @@ class Effects:
             self.ring = mesh_object("shock ring", np.zeros((k * 2, 3)), [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)], white, smooth=False, where=where)
         if "dust" in self.names:
             r = self.random
-            self.puffs = [(r.uniform(0, 2 * math.pi), r.uniform(.20, 1.0), r.uniform(.18, .42), r.uniform(0, .10)) for _ in range(16)]
+            self.puffs = [(r.uniform(0, 2 * math.pi), r.uniform(.20, 1.0), r.uniform(.18, .42) * (.62 if ground else 1), r.uniform(0, .10)) for _ in range(16)]
             unit = [(math.cos(a) * math.cos(b), math.sin(a) * math.cos(b), math.sin(b)) for b in np.linspace(-1.5, 1.5, 7) for a in np.linspace(0, 2 * np.pi, 12, endpoint=False)]
             self.unit = np.array(unit)
             faces = [(o + j * 12 + i, o + j * 12 + (i + 1) % 12, o + (j + 1) * 12 + (i + 1) % 12, o + (j + 1) * 12 + i) for o in range(0, 16 * 84, 84) for j in range(6) for i in range(12)]
-            self.dust = mesh_object("dust", np.zeros((16 * 84, 3)), faces, toon("dust", (.20, .225, .32, 1), (.70, .72, .84, 1), rim=0), where=where)
+            pale = (*(.36 * a + .64 * b for a, b in zip(linear(ground), (.78, .75, .70))), 1) if ground else (.70, .72, .84, 1)  # the colour of the ground, but dry and light: red dust would look like blood
+            self.dust = mesh_object("dust", np.zeros((16 * 84, 3)), faces, toon(f"dust {ground}", tint(pale, .62) if ground else (.20, .225, .32, 1), pale, rim=0), where=where)
         if "energy_glow" in self.names:
             self.rising = bpy.data.objects.new("rising", None)
             where.objects.link(self.rising)
@@ -717,7 +719,8 @@ class Effects:
             outer = .15 + 1.75 * grow
             move_points(self.ring, np.concatenate([centre + unit * outer, centre + unit * max(0, outer - .08 * (1 - max(0, min(1, age))))]) if alive else np.zeros((96, 3)))
         if hasattr(self, "dust"):
-            points = []
+            fell, spot = next((one for one in reversed(self.landings) if one[0] <= t + 1e-6), self.landings[0])
+            since, points = t - fell, []
             for a, far, size, late in self.puffs:
                 life = (since - late) / .75
                 s = size * min(1, life * 7) * (1 - life ** 3) if 0 < life < 1 else 0

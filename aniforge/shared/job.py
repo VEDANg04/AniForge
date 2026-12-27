@@ -37,6 +37,31 @@ def design_inputs(project):
     return [RENDER_VERSION, project.get("setting")]
 
 
+def made_for(project, shot):
+    """The film's own objects that a shot shows. If one of them changes, the shot is drawn again."""
+    held = set(shot.get("holds", {}).values())
+    return [one for one in project.get("things", []) if one["id"] in held]
+
+
+def takes(shots):
+    """What is played in one go. A shot that `goes_on` shows the same action as the one before it, from the moment of the cut or a little earlier.
+
+    Returns {shot ID: (frames of the whole action, the frame at which this shot starts, every action in it)}. All shots of one action get
+    the same list, so everybody is in the same place on both sides of a cut.
+    """
+    runs = []
+    for shot in shots:
+        long = shot_frames(shot)
+        if shot.get("goes_on") is None or not runs:
+            runs.append({"frames": 0, "parts": [], "actions": []})
+        run = runs[-1]
+        first = max(0, run["frames"] - round((shot.get("goes_on") or 0) * FPS))
+        run["parts"].append((shot["id"], first))
+        run["actions"] += [{**a, "start": round(a["start"] + first / FPS, 4)} for a in shot["actions"]]
+        run["frames"] = max(run["frames"], first + long)
+    return {name: (run["frames"], first, sorted(run["actions"], key=lambda a: a["start"])) for run in runs for name, first in run["parts"]}
+
+
 def digest(data):
     if not isinstance(data, bytes):
         data = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
@@ -172,6 +197,7 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
     style = project.get("style", DEFAULT_STYLE)
     cast = {c["id"]: c for c in characters}
     job_shots, first_frame = [], 0
+    played, start_seed = takes(list(map(full_shot, project["shots"]))), None
     for shot in map(full_shot, project["shots"]):
         line = lines.get(shot["line"])
         take = chosen_take(line) if line else None
@@ -182,6 +208,13 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
                  "direction": line["direction"] if line else None,
                  # Each shot has its own seed, so changing one never moves the rain in another.
                  "seed": int(digest([project["seed"], shot["id"]])[:8], 16)}
+        whole, first, actions = played[shot["id"]]
+        if first:  # it goes on with the shot before, so the same people breathe and step in the same way
+            entry["seed"] = start_seed
+        else:
+            start_seed = entry["seed"]
+        if whole > entry["frames"]:
+            entry |= {"actions": actions, "take": {"frames": whole, "first": first}}
         if directions is not None:
             entry["direction_notes"] = directions[shot["id"]]
             entry["board"] = board
@@ -203,7 +236,7 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         # The key covers everything that changes the pictures. Same key: the finished frames are reused.
         if detail.get(shot["id"], "full") != "full":
             entry["detail"] = detail[shot["id"]]
-        inputs = design_inputs({**project, "shots": [shot]})
+        inputs = design_inputs({**project, "shots": [shot]}) + made_for(project, shot)
         # An explicit shot look already lives in the entry and overrides the project look.
         styled = [] if "look" in shot or style == DEFAULT_STYLE else [style]
         def frame_key(candidate):
@@ -230,8 +263,9 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
     job = {"format": "aniforge.job", "version": 1, "title": project["title"], "mode": mode, "style": style, "fps": FPS,
            "resolution": list(MODES[mode]), "frames": first_frame, "characters": characters,
            "shots": job_shots, "render": wanted, "output": "out"}
-    if "setting" in project:
-        job["setting"] = project["setting"]
+    for part in ("setting", "things"):
+        if project.get(part):
+            job[part] = project[part]
     job_dir.mkdir(parents=True, exist_ok=True)
     (job_dir / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     return job

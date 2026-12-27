@@ -53,7 +53,24 @@ If your system is set to show less motion, the app does not move by itself.
 
 Describe any person, animal, dragon, robot or spirit in **Characters**, with body, colours and temperament, and select **Make from the description**. A film written from an idea designs its whole cast by itself. One request to Sarvam picks a design from fixed lists, and the app sculpts, paints and rigs it on your computer. All of them know every move, so a wolf and a robot can fight.
 
-Change anything afterwards: every choice is a field below the picture, and undo works. Wishes that the lists cannot show, such as a sword, are named under the description.
+Change anything afterwards: every choice is a field below the picture, and undo works. Wishes that the lists cannot show, such as a scar, are named under the description. A sword or a guitar comes from the idea of the film, see below.
+
+## Describe the scene like a director
+
+The more you write, the closer the film comes to what you see. One sentence is enough for a film. A whole scene is better. Say where it is, how everybody looks, and then what happens, shot by shot:
+
+> Place: the tiled roof of an old house in Jaipur at sunset.
+> People: Ananya, 19, a slim woman with short black hair and a dark red jacket. Raghav, 52, a tall man with long white hair and a blue coat. Each of them holds a curved sword.
+> Shot 1. Wide. They stand a few steps apart and take their fighting stance.
+> Shot 2. Close on Ananya. She breathes in. She says: "Today I win, master."
+> Shot 3. From the side. Raghav swings at her head. She ducks under the blade, spins and kicks his legs away. He falls onto his back.
+> Shot 4. She points her sword down at him. He laughs.
+
+Your shots, your names, your looks and the words in quotation marks stay as you wrote them.
+
+**Write the script** turns this into about 110 actions that bodies really know: duck, kneel, hug, cry, help somebody up, spring up from the ground, throw, play an instrument, trip, collapse, and 17 blows with and without a weapon. The model directs with words. It never moves an arm itself. The app works out when a duck has to start, how far apart two people stand, who still lies on the ground in the next shot, and where the camera must be so that you see it all. It also builds the objects that somebody holds, such as a sword, a suitcase or a ball.
+
+On **Shots** every action can be changed: which one, when, how, where to and with which hand. Planning a scene uses about 0.5 credits and takes about 20 seconds.
 
 ## Character workshop
 

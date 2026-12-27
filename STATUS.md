@@ -1,6 +1,54 @@
 # Status
 
-Updated 26 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+Updated 27 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+
+## Film quality, stage 2: bodies that act, objects, and a camera that shows it, Mac side, 27 December
+
+**The first version of this stage was bad, and an owner rejected it.** On 26 December a language model wrote where hands and feet go at every moment of a film. It cannot see a body. Its numbers were valid and the movement made no sense: a man lay folded on his head, a goalkeeper squatted for no reason, a fox stood still for a whole film. **All tests passed, because they only measured geometry:** nobody in the ground, every blow touches, the sword stays in the hand. No test asked whether anybody understands the film, and only one picture in 18 had been looked at. That code is gone.
+
+Now the model only directs with words. It gets the whole scene and picks from 112 actions, such as `duck`, `hug`, `help_up` or `cry`, with their order, manner and direction. The movement of every action was made by hand and checked picture by picture. The app works out the timing, the distances, who still lies on the ground in the next shot, and where the camera has to stand.
+
+| Item | Result |
+|---|---|
+| Five complete scenes, written like a director with place, people and 7 or 8 shots, typed into the app window | Works, 5 of 5: sword duel, farewell at a station, football, robot and fox, guitar. 22 to 38 seconds each. Every shot was looked at in steps of 8 to 10 frames |
+| **New: a blind viewer.** A model that has not read the scene says what it sees, and another one compares that with the scene (`python -m aniforge.lab.viewer PROJECT`) | Events understood, first version of this stage: duel 0 %, football 33 %, guitar 0 %, robot 17 %. Now: station 77 %, guitar 72 %, football 71 %, duel 68 %, robot 62 %. **The judge is strict and not steady:** two drawings of nearly the same duel got 66 % and 46 %, the station film got 91 % once, and it took a crying woman for one with a camera. It finds nonsense, but it does not replace an owner |
+| Every action with five bodies, in the real Blender | Works, no problem in 15,667 frames each for a woman, a child, a robot and a figure from the character maker, and 2,726 for a fox. The test asks for meaning: who cries has the hands on the face, who is swept lies on the back, a kicked ball is gone, whoever leaps over somebody does not go through them. It also plays 30 random chains of actions with a sword, a suitcase, a guitar, bread, a cup or nothing in the hands, and no hand, elbow, foot or knee jumps from one frame to the next |
+| Whole films as a viewer sees them, measured without drawing | Works for the five films: heads and the parts that matter are in the picture, no cut in the middle of a fall, no two people in each other, nobody filmed from the feet upwards, no hand or knee that jumps |
+| Objects | Swords, a football, a suitcase that hangs from the hand, an electric guitar. An instrument that the model builds lying on its back is turned to the audience |
+| Cost and time | About 0.8 to 1.4 credits for a film with its script, looks, place and objects, in 13 to 24 seconds. Watching a film with the blind viewer costs 0.2 to 0.7 |
+| Drawing time, nothing else running | 240 seconds for a duel of 723 frames, which is 0.33 seconds for a picture. Before stage 1 it was 0.28. The films with a dark, soft look take longer, up to 11 minutes with a second film drawn at the same time |
+
+**What was wrong on the way, and is fixed:** animals did not move at all when they sneaked, and their hind legs came out through the back when they lay down. A real fox was designed as a boy with fox ears. The camera looked down at the floor whenever a child crouched. Two people hugged a suitcase that was between them. A laughing old man was only hair and beard. Old films briefly got the new moves, which a test of the old films found.
+
+**Found only after the first commit of this version:** hands that jumped up to 80 cm from one picture to the next, for example when a fighter raised the sword or two people took each other's hands. The test had only followed head, chest and hips. A child with a lively temperament threw the heels through the hips at every running step. Whoever got up from the back alone rose like a plank, because an edit had cut off that part of the code. The camera went up together with somebody who jumped, so nobody could see the jump. A goalkeeper stood in a cloud of dust before he dived, because the dust came at the start of a shot. The very first picture of a fresh Blender differed from the same picture drawn later in 3 pixels, by 4 of 255 steps of brightness, so it is now drawn twice. The tests follow the hands, elbows, feet and knees too, and all five films were drawn again with these repairs.
+
+**Still weak:** the places. Walls are plain boxes, a paper lantern may hang where none belongs, and the end of the platform is empty. There is no plain shirt or jersey, so a football shirt becomes an open jacket. Long coats and robes cut through a knee when somebody kneels. Two swords can cross in front of two people who only stand there. These belong to the stages for places and for characters.
+
+**Untested:** Windows. Hindi and Marathi films with the new directing. No owner has seen these films yet.
+
+## Film quality, stage 1: smooth movement, Mac side, 26 December
+
+The goal is the quality of four reference videos, not their looks. The stages after this one: own moves and held objects, camera, places and objects, light and effects, direction. Eight fixed test ideas were made into films through the app before anything was changed.
+
+| Measured in every shot, with the same scripts. Before: seven films, because the robot film crashed. Now: all eight | Before | Now |
+|---|---|---|
+| Frames in which a body does not move at all, middle value | 51 %, never under 50 % | 4 %. Robots with the temperament "mechanical" still stop on purpose, up to 83 % |
+| Feet dragging over the ground, in each second | 4.6 cm, at worst 43 cm | 0 cm, at worst 3.8 cm |
+| Sudden change of speed of head, chest or hands, away from hits | 5.2 metres per second, at worst 24 | 1.6, at worst 20, in a heavy punch that misses |
+| Blows, people | Largest gap 0.6 cm | 0.5 cm |
+| Drawing time of the duel, 500 frames, nothing else running | 140 seconds | 138 seconds |
+
+`tests/probe_motion.py` measures this for any finished job.
+
+New: moves join without a jerk, bodies in the air fall as things fall, a dodged blow swings on, fighters step and feint between blows, breath and small weight shifts everywhere. A fight shot now ends soon after its last action, instead of two people waiting on guard. Two attacks at the same moment become an attack and a counter, because the bodies went through each other.
+
+**Which model can write a new move?** Tested with 12 wishes such as a slide, a backflip, drawing a sword and an overhead kick, in a language of named places instead of joint numbers. GLM-5.3 Flash gave a readable movement for all 12. DeepSeek V4.1 Flash was as good in 7 and refused 5 because of too many requests at once. Sarvam 105B was clearly weaker. Judged from stick figures by the agent that wrote the test. Not yet part of the app.
+
+**Problems found and fixed:** a robot with armour stopped the renderer. A fighter fell at the start of a kick instead of when it landed, if the director had planned the fall itself.
+
+**Still weak, seen in the eight films:** a runner leaves the picture or runs through the camera. Swords, a guitar and a ball are missing. Lanterns stand in a flower field. The same guard stance fills most of a fight. These are the next stages.
+
+**Untested:** Windows. The look was judged only by the agent that made it.
 
 ## Designed characters and new fight movement, Mac side, 26 December
 
@@ -21,7 +69,7 @@ Updated 26 December 2026. Words used here: **works** (run for real), **failed**,
 
 **Problems found and fixed:** a voice up to one frame longer than its shot passed the check in the app, but stopped the film at the end. A red dragon vanished in front of a red valley, so the set now turns to ash where it has the colour of a creature. The camera filmed whoever stood still while the other one roared. In the style `vivid` skin became orange.
 
-**Still weak:** nothing can be held in a hand. City towers and power lines appear in places that should have none, because the model picks them for the set. Robots and spirits have simple hands. The free shapes of the workshop remain for things without a body plan.
+**Still weak at that time:** nothing could be held in a hand, see stage 2. City towers and power lines appear in places that should have none, because the model picks them for the set. Robots and spirits have simple hands. The free shapes of the workshop remain for things without a body plan.
 
 ## Windows character workshop
 

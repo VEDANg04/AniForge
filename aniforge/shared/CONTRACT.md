@@ -33,7 +33,11 @@ job/
 | `shots[].detail` | Optional light or storyboard setting for previews and stills. Finals use full detail |
 | `shots[].eye_patches` | Visible changes resolved at story time. The job excludes the separate history and voice library |
 | `shots[].direction`, `strength` | Acting for the speaker. Look up face and body in `catalogue.json` |
-| `shots[].actions` | `who`, `move`, `start` in seconds from the start of the shot, `target` |
+| `shots[].actions` | `who`, `move`, `start` in seconds from the start of the shot, `target`, and in a directed shot `how` |
+| `shots[].begins` | Only in a directed shot, see below: the posture in which everybody in the picture starts |
+| `shots[].holds` | Which character has which own object in this shot |
+| `things` | Optional. Objects written for this film, see below |
+| `shots[].take` | The shot is part of an action that runs through several shots: `frames` is the length of the whole action, `first` the frame of it at which this shot starts. `actions` then lists the whole action, counted from its beginning, and all its shots have the same seed. In the project this is `goes_on`: how many seconds of the shot before are shown again |
 | `shots[].audio` | `file` and `seconds`. It starts `line_start` seconds into the shot |
 | `shots[].mouth` | Starts at the same moment as the audio |
 | `shots[].seed` | The only source of randomness allowed in this shot |
@@ -49,6 +53,18 @@ A `platform` landmark builds a train, platform edge and overhead lines. A locati
 Silent films have an empty `lines` list. Their shots have null line, audio, mouth and caption fields. Gesture stills sample the action so shorter movements remain visible. No audio take is required for these shots.
 
 A maker can carry a local `portrait` fit with bounded facial proportions, a shirt swatch and feature flags. Maker designs store the final slider values and optional sculpted details in the project. An optional `trouser_colour` separates trousers from the upper garment. Each detail has three control points in centimetres relative to its bone, a width, tip radius, thickness ratio, colour and mirror flag. The renderer never executes code from a design. Use the same renderer revision on both computers for these jobs.
+
+### Directed shots and own objects
+
+Both are optional. Files without them are read and drawn as before.
+
+A shot with `begins` is directed: its actions come from the vocabulary of [motion.py](motion.py), about 110 words such as `duck`, `help_up` or `cry`, and not from the 28 moves of the catalogue. `begins` maps every visible character to a posture: `stand`, `guard`, `crouch`, `kneel`, `knees`, `sit`, `long_sit`, `fours`, `lie_back`, `lie_front` or `curl`. Every action has `how`, an object with only the wishes that matter: `to`, `manner`, `side`, `at`, `left_hand`, `right_hand`, `metres`, `seconds`, `mirror`, and `moving` for something that is already going on when the shot starts. `{}` is allowed. `check_how` refuses everything else. An action without `how` is one of the 28 old moves.
+
+`ACTIONS` in `motion.py` holds what script, sound and pictures have to agree on: how long a word takes, when it touches, how far apart two people are then, and in which posture it ends. `aniforge/blender/acting.py` has the movement for every word, made by hand. **A model picks the words. It never says where an arm or a leg goes**, because it cannot see the result.
+
+An own object is checked by `check_thing` in `world.py`. It has `hold` (`weapon`, `fist`, `hang`, `palm`, `body` or `ground`), the words of the idea it comes from in `because`, and 1 to 40 `forms` in centimetres around the place where it is held. `second` is the place of the other hand, `end` its far end.
+
+No part of a project is ever run as code.
 
 ### Constructed actors
 

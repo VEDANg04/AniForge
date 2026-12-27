@@ -18,7 +18,8 @@ sys.path.insert(0, str(HERE.parent / "shared"))
 sys.dont_write_bytecode = True
 
 from design import check_design  # noqa: E402
-from formats import FPS, check_setting, check_parts, check_build, speech_frames, voice_seconds  # noqa: E402
+from formats import FPS, check_setting, check_parts, check_build, menu, speech_frames, voice_seconds  # noqa: E402
+from world import check_things  # noqa: E402
 from film import make_film, pictures  # noqa: E402
 from moves import VERSION  # noqa: E402
 from shoot import Shot, Studio, featured  # noqa: E402
@@ -38,6 +39,7 @@ def read_job(folder):
     if job.get("mode") not in ("still", "preview", "final"):
         raise ValueError("Unknown render mode.")
     problems = check_setting(job["setting"]) if "setting" in job else []
+    problems += check_things(job.get("things", []))
     for character in job["characters"]:
         if character["source"]["type"] == "vrm":
             path = (folder / character["source"]["file"]).resolve()
@@ -109,9 +111,10 @@ def render_still(studio, shot, catalogue, target):
         frame = shot["frames"] // 2
         for action in shot["actions"]:
             move = catalogue["moves"][action["move"]]
-            if move["kind"] == "gesture":
+            if "how" in action or move["kind"] == "gesture":
                 # A short gesture may already have ended at the middle of the shot.
-                frame = min(shot["frames"] - 1, round((action["start"] + move["seconds"] * .42) * studio.scene.render.fps))
+                late = shot["take"]["first"] if shot.get("take") else 0
+                frame = min(shot["frames"] - 1, max(0, round((action["start"] + (move["seconds"] or 1) * .42) * studio.scene.render.fps) - late))
                 break
         for number in range(frame + 1):
             scene.frame(number)
@@ -134,6 +137,9 @@ def outdated(place):
 def save(studio, target):
     """A picture gets its real name only when it is complete."""
     part = target.with_name("part.png")
+    if not studio.warm:  # the very first picture of a fresh Blender can differ in a few pixels from the same picture drawn later, so it is drawn twice
+        studio.picture(part)
+        studio.warm = True
     studio.picture(part)
     part.replace(target)
 
@@ -142,6 +148,7 @@ def render_job(folder):
     folder = folder.resolve()
     job = read_job(folder)
     catalogue = json.loads((HERE.parent / "shared" / "catalogue.json").read_text(encoding="utf-8"))
+    catalogue["moves"] = menu()
     out, still, studio = folder / "out" / job["mode"], job["mode"] == "still", None
     out.mkdir(parents=True, exist_ok=True)
     if not still:
@@ -163,7 +170,7 @@ def render_job(folder):
         if not ready:
             cast = {c["id"]: c for c in job["characters"]}
             visible = shot.get("visible", list(cast))
-            gesture = any(catalogue["moves"][a["move"]]["kind"] == "gesture" for a in shot["actions"])
+            gesture = "begins" in shot or any(catalogue["moves"][a["move"]]["kind"] == "gesture" for a in shot["actions"])
             important = featured(shot)
             rain = bool({"rain", "rain_slow"}.intersection(shot["effects"]))
             notes = shot.get("direction_notes")

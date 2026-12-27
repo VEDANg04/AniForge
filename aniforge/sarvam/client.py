@@ -26,7 +26,8 @@ ARTIST = "glm5.3-flash"
 STORYBOARD = "deepseekv4.1-flash-1214"
 TOKEN_PRICES = {WRITER: (10, 25), ARTIST: (13.5, 45), STORYBOARD: (14, 55)}
 DEPARTMENTS = {"character": ARTIST, "design": ARTIST, "inspect": ARTIST, "parts": ARTIST, "location": ARTIST, "review": ARTIST,
-               "construct": STORYBOARD, "shots": STORYBOARD, "edit": STORYBOARD}
+               "thing": ARTIST,
+               "construct": STORYBOARD, "scene": STORYBOARD, "shots": STORYBOARD, "edit": STORYBOARD}
 
 
 class SarvamError(RuntimeError):

@@ -289,14 +289,15 @@ def iris_widths(scene, person, rot, points):
     return result
 
 
-def steer(person, side, goal, direction, normal, weight):
-    """Solve the two arm links, then set the wrist independently of the elbow."""
+def steer(person, side, goal, direction, normal, weight, elbow=None):
+    """Solve the two arm links, then set the wrist independently of the elbow. elbow: a function that says where it points for a direction of the arm.
+    Without one it stays on the side where it is."""
     upper, lower, hand = (side+part for part in ("UpperArm","LowerArm","Hand"))
     rest, pos, turn = person.rest, person.places, person.turns
     a, b = rest[lower]-rest[upper], rest[hand]-rest[lower]
     inverse = person.world.inverted()
     target = pos[hand].lerp(inverse @ goal, weight)
-    joint, tip = reach(pos[upper], target, a.length, b.length, pos[lower]-pos[upper])
+    joint, tip = reach(pos[upper], target, a.length, b.length, elbow(target-pos[upper]) if elbow else pos[lower]-pos[upper])
     for bone, link, delta in ((upper,a,joint-pos[upper]),(lower,b,tip-joint)):
         turn[bone] = (turn[bone] @ link).rotation_difference(delta) @ turn[bone]
     pos[lower], pos[hand] = joint, tip

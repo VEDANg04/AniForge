@@ -61,6 +61,7 @@ class Creature(Features, Plates, Body):
         self.large = f.thick * 8 if self.stance == "serpent" else f.long  # the measure for spikes, fins and manes
         if not self.upright:
             self.moves = beasts.REPERTOIRES[self.stance]
+            self.feet = {"four_legs": ("lh", "rh", "lf", "rf"), "bird": ("lf", "rf")}.get(self.stance, ())
         self.swinging, self.pose, self.drawn = [], None, None
         self.tones = {name: tuple(.012 + .988 * c for c in linear(value)[:3]) + (1,) for name, value in d["colours"].items()}  # never quite black, or shade and lines would vanish
         self._ear_joints()
@@ -1337,6 +1338,8 @@ class Creature(Features, Plates, Body):
             low = np.array((-.5, -f.long, 0)) if not self.upright else np.array((-.4, -.3, f.middle - .3))
             high = -low * (1, 1, 0) + (0, 0, f.middle + .5)
             body = [part for key, part, _ in self.parts if key in ("trunk",)]
+            if not body:  # a machine has a shell of its own, and no skin that a plate could sit on
+                continue
             points, faces = skin(lambda p: body[0]((np.abs(p[0]), p[1], p[2])) - grow, low, high, self.CELL * 1.2, even=True)
             value = inside(points)
             points, faces, edge = cut(points, faces, value, value)
@@ -1491,7 +1494,7 @@ class Creature(Features, Plates, Body):
         if limb == "wing":
             return self.point("chest", (self.frame.shoulder[0] + self.frame.span * .9, 0, .1))
         if self.stance == "four_legs":
-            return self.point({"lh": "leftPaw", "rh": "rightPaw", "rf": "rightFoot"}[limb])
+            return self.point({"lh": "leftPaw", "rh": "rightPaw", "rf": "rightFoot", "lf": "leftFoot"}[limb])
         return super().tip(limb)
 
     def elbow(self, limb):
@@ -1504,7 +1507,7 @@ class Creature(Features, Plates, Body):
             return self.point(names[len(names) * 2 // 3])
         if limb == "wing":
             return self.point("chest")
-        return self.point({"lh": "leftLowerArm", "rh": "rightLowerArm", "rf": "rightHock"}[limb])
+        return self.point({"lh": "leftLowerArm", "rh": "rightLowerArm", "rf": "rightHock", "lf": "leftHock"}[limb])
 
     def mark(self, name):
         """Where a blow lands on this body, and how far in front of that point the skin is."""

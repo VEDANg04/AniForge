@@ -1,6 +1,7 @@
 """Rain, hits and the mix. Plain numpy, so no Blender is needed."""
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def test_mix_windows_cover_a_long_film_with_context_at_each_join():
 def test_a_hit_is_heard_on_its_frame_and_a_dodge_only_swings():
     hit, missed = shot(("a", "kick_high", .4, "b")), shot(("a", "kick_high", .4, "b"), ("b", "dodge", .6, None))
     (blow,), _ = fight(hit, REACTIONS)
-    assert blow["hit"] and blow["reaction"] == "hit_heavy" and round(blow["time"] * 24) % 2 == 0
+    assert blow["hit"] and blow["reaction"] == "hit_heavy" and blow["time"] * 24 == pytest.approx(math.ceil((.4 + .42) * 24))
     track, air = (sounds.fight_track(film(one), REACTIONS, 3 * RATE) for one in (hit, missed))
     at = blow["time"]
     assert np.abs(track[:round((at - .2) * RATE)]).max() < 1e-9
@@ -65,9 +66,17 @@ def test_harder_blows_are_louder_and_a_block_is_softer():
 
 def test_two_hits_and_a_fall_follow_the_stops_of_the_picture():
     blows, falls = fight(shot(("a", "punch_heavy", 0, "b"), ("a", "final_blow", 1, "b")), REACTIONS)
-    assert [round(blow["time"] * 24) for blow in blows] == [12, 44]  # the second one waits for the 4 still frames of the first
+    assert [round(blow["time"] * 24) for blow in blows] == [12, 43]  # the second one waits for the 4 still frames of the first
     assert falls == [pytest.approx(1.62 + 1.05 + 8 / 24)]
     assert fight(shot(("a", "punch_jab", 2.9, "b")), REACTIONS) == ([], [])  # it would land after the cut
+
+
+def test_nobody_falls_before_the_blow_lands():
+    early = shot(("a", "kick_spin", .5, "b"), ("b", "knockdown", .5, None), ("b", "get_up", 2.4, None))
+    (blow,), (fall,) = fight(early, REACTIONS)
+    assert blow["hit"] and blow["reaction"] is None and blow["moment"] == pytest.approx(1.06)
+    assert fall == pytest.approx(1.06 + 1.05 + 4 / 24)  # the planned fall, counted from the contact and after the still frames
+    assert early["actions"][1]["start"] == .5  # the shot itself stays as it was written
 
 
 def test_rain_only_where_it_rains_and_softer_under_speech():

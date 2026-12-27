@@ -7,7 +7,8 @@ import wave
 
 import numpy as np
 
-from moves import FPS, fight
+import acting  # noqa: F401  it adds the actions that a director can ask for
+from moves import FPS, entry_of, fight
 
 RATE = 48000
 CEILING = .89  # -1 dB, because AAC can overshoot a little
@@ -79,13 +80,13 @@ def fight_track(job, reactions, count):
         random, begin, length = np.random.default_rng(shot["seed"]), shot["first_frame"] / FPS, shot["frames"] / FPS
         blows, falls = fight(shot, reactions)
         for blow in blows:
-            power = POWER[blow["action"]["move"]]
-            if blow["time"] < length:
+            power = POWER.get(blow["action"]["move"]) or {"hit_light": .5, "stumble": .5, "hit_heavy": .8, "swept": .8}.get(entry_of(blow["action"])["reaction"], 1.0)
+            if 0 <= blow["time"] < length:
                 _put(track, swing(random, power), begin + blow["time"] - .19)
                 if blow["hit"]:
                     _put(track, strike(random, power, blow["answer"] == "block"), begin + blow["time"])
         for time in falls:
-            if time < length:
+            if 0 <= time < length:
                 _put(track, fall(random, bool({"rain", "rain_slow"} & set(shot["effects"]))), begin + time)
     if track.any():
         t = _clock(.8)

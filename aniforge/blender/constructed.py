@@ -41,6 +41,7 @@ def seat_detail(points, shell):
 
 
 class Constructed(Body):
+    feet = ()  # its legs turn at the hip and do not bend, so they cannot hold on to a spot
     def __init__(self, character, collection):
         plan = character["source"]["plan"]
         errors = check_build(plan)
@@ -166,6 +167,12 @@ class Constructed(Body):
         if role in ("spine", "chest"):
             return super().point(self.root, offset)
         return super().point(role, offset)
+
+    def elbow(self, limb):
+        """Its limbs do not bend, so the trail of a blow starts where the limb is attached."""
+        side = "left" if limb[0] == "l" else "right"
+        part = self.by_motion.get(side + ("_arm" if limb[1] == "h" else "_leg"), self.root)
+        return super().point(part)
 
     def solve(self, pose, aim=None):
         self.pose = pose

@@ -130,6 +130,14 @@ def test_voice_preflight_and_recovery_on_a_real_final(qt, tmp_path):
     assert first.stat().st_mtime_ns == kept and last.stat().st_size > 0
 
 
+def test_bodies_flow_and_feet_stand(film):
+    done = subprocess.run(command(BLENDER, HERE / "probe_motion.py", film.job_folder), capture_output=True, text=True, timeout=100)
+    said = [line for line in done.stdout.splitlines() if line.startswith("MOTION ")]
+    assert said, done.stdout[-1500:] + done.stderr[-1500:]
+    for row in json.loads(said[0][7:]):
+        assert row["slide"] < 3 and row["still"] < .35, row  # cm in each second, and the share of frames without any movement
+
+
 def test_only_the_changed_shot_is_made_again_and_the_rest_stays_identical(film):
     film.render()  # already there when the whole file runs
     job, reused, _ = film.render()

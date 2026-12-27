@@ -9,7 +9,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
-from ..shared.formats import CATALOGUE, MAX_DIALOGUE, MAX_SHOT, MIN_SHOT, chosen_take, full_shot
+from ..shared.formats import CATALOGUE, MAX_DIALOGUE, MAX_SHOT, MIN_SHOT, SHORTEST, chosen_take, full_shot, menu
 from .scene import FIELD, LANTERN, PANEL, PEOPLE, SOFT, TEXT, colour_of, cover, display, rounded
 
 GUTTER, RULER, PICTURES, VOICE, MOVES, GAP = 58, 20, 78, 34, 24, 3
@@ -49,7 +49,7 @@ def small(path, _changed, high):
 
 def clips(store):
     project, made = store.project, []
-    people = {c["id"]: c["name"] for c in project["characters"]}
+    people, known = {c["id"]: c["name"] for c in project["characters"]}, menu()
     for number, shot in enumerate(map(full_shot, project["shots"]), 1):
         line = store.line(shot["line"]) if shot["line"] else None
         take, voice = chosen_take(line) if line else None, None
@@ -57,8 +57,10 @@ def clips(store):
             file = store.folder / take["file"]
             heard = loudness(str(file), file.stat().st_mtime_ns if file.is_file() else 0)
             voice = (shot["line_start"], *heard) if heard else (shot["line_start"], take["seconds"], ())
-        moves = tuple((a["start"], colour_of(project, a["who"]), CATALOGUE["moves"].get(a["move"], {}).get("kind") == "attack") for a in shot["actions"])
-        acted = [f"{people.get(a['who'], a['who'])}: {CATALOGUE['moves'].get(a['move'], {}).get('label', a['move']).lower()}" for a in shot["actions"][:3]]
+        moves = tuple((a["start"], colour_of(project, a["who"]), known.get(a["move"], {}).get("kind") == "attack") for a in shot["actions"])
+        acted = [f"{people.get(a['who'], a['who'])}: {known.get(a['move'], {}).get('label', a['move']).lower()}" for a in shot["actions"][:3]]
+        if shot.get("goes_on") is not None:
+            acted = ["The same action from another side", *acted]
         said = [f"{people.get(line['who'], line['who'])}, {CATALOGUE['directions'].get(line['direction'], {}).get('label', '?').lower()}: {line['text']}",
                 *([] if take else ["No voice yet"])] if line else []
         words = "\n".join([f"Shot {number}, {round(shot['seconds'], 2):g} seconds", *(said or acted or ["Nobody moves"])])
@@ -178,8 +180,8 @@ class Timeline(QWidget):
             number, start, was, scale, _ = self._drag
             seconds = round((was + (x - start) / scale) / STEP) * STEP
             clip = self.clips[number]
-            limit = MAX_DIALOGUE if clip.voice or clip.silent else MAX_SHOT
-            self._drag = (number, start, was, scale, min(limit, max(MIN_SHOT, seconds)))
+            spoken = clip.voice or clip.silent
+            self._drag = (number, start, was, scale, min(MAX_DIALOGUE if spoken else MAX_SHOT, max(MIN_SHOT if spoken else SHORTEST, seconds)))
             QToolTip.showText(event.globalPosition().toPoint(), f"{self._drag[4]:g} seconds", self)
             self.update()
         else:

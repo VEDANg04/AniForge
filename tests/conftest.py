@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,10 @@ import pytest
 # Qt's offscreen plugin on Windows otherwise measures every glyph as an empty square.
 if os.name == "nt":
     os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ["WINDIR"]) / "Fonts"))
+
+# Inside Blender the renderer and the shared files are plain modules, not a package. The tests read them in the same way.
+for part in ("blender", "shared"):
+    sys.path.append(str(Path(__file__).resolve().parents[1] / "aniforge" / part))
 
 from aniforge.app import store
 

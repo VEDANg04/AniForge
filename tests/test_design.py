@@ -90,13 +90,24 @@ def test_the_workshop_improves_a_design_after_a_review(tmp_path):
 def test_creatures_know_every_move_and_hit_at_the_same_moment_as_people():
     import beasts
     for kind, table in beasts.REPERTOIRES.items():
-        assert set(table.MOVES) == set(moves.MOVES), kind
+        assert set(table.MOVES) - {"trot"} == set(moves.MOVES), kind  # short legs trot where people walk
         for name, move in table.MOVES.items():
+            if name == "trot":
+                assert table.speed("walk", .4) < table.speed("trot", .4) < table.speed("run", .4)
+                continue
             for manner in design.CHOICES["manner"]:
                 assert all(set(table.sample(name, n / 8, manner)) == set(beasts.REST) for n in range(24)), (kind, name)
-            for told in ("contact", "stop", "lands") if move.get("loop") else ("contact", "seconds", "stop", "lands"):
+            for told in ("contact", "stop", "lands") if move.get("loop") or "gait" in move else ("contact", "seconds", "stop", "lands"):
                 assert move.get(told) == moves.MOVES[name].get(told), (kind, name, told)  # sound and script follow these
         assert table.speed("walk", .8) > 0
+
+
+def test_a_real_animal_never_becomes_a_person_with_ears():
+    from aniforge.sarvam.designer import wrong_body
+    person, fox = design.blank(stance="person", like="human"), design.blank(stance="four_legs", like="fox")
+    assert "four_legs" in wrong_body("A fox. Chiku, a small young fox with orange fur.", person)[0]
+    assert wrong_body("A fox. Chiku, a small young fox with orange fur.", fox) == []
+    assert wrong_body("A girl with fox ears and a tail.", person) == [] and wrong_body("A woman, 25, who loves her fox", person) == [] and wrong_body("A robot, tall and old", person) == []
 
 
 def solid(p):
@@ -160,7 +171,7 @@ CREATURES = {
     "naga": dict(stance="serpent", like="snake", covering="scales", markings="bands", belly="plates", size=2.2),
     "shark": dict(stance="swimmer", like="shark", covering="scales", tail="fish", teeth="sharp", size=2.4),
     "ghost": dict(stance="floating", like="fox", covering="fur", eyes="glowing", ears="pointed", tail="bushy", size=1.2),
-    "robot": dict(stance="upright", like="human", covering="metal", eyes="glowing", feet="boots", size=1.8),
+    "robot": dict(stance="upright", like="human", covering="metal", eyes="glowing", feet="boots", size=1.8, wear=["armour"]),
     "robot dog": dict(stance="four_legs", like="dog", covering="metal", eyes="single", size=.7),
     "golem": dict(stance="upright", like="human", covering="stone", bulk=1.5, size=2.2),
     "panda": dict(stance="upright", like="bear", covering="fur", markings="patches", ears="round", size=1.6),
