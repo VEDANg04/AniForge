@@ -74,19 +74,24 @@ def _put(track, sound, second):
 
 
 def fight_track(job, reactions, count):
-    """All swings, hits and falls, with a short echo from the walls of the courtyard."""
-    track = np.zeros(count)
+    """All swings, hits and falls, with a short echo from the walls of the courtyard.
+
+    One action can be shown by several pictures (`take`). A picture that shows a blow once more makes no second sound."""
+    track, heard = np.zeros(count), (None, 0)  # the action, by its seed, and how far it has been heard
     for shot in job["shots"]:
         random, begin, length = np.random.default_rng(shot["seed"]), shot["first_frame"] / FPS, shot["frames"] / FPS
+        late = (shot.get("take") or {"first": 0})["first"]
+        new = max(0, heard[1] - late) / FPS if late and heard[0] == shot["seed"] else 0
+        heard = shot["seed"], late + shot["frames"] if not new else max(heard[1], late + shot["frames"])
         blows, falls = fight(shot, reactions)
         for blow in blows:
             power = POWER.get(blow["action"]["move"]) or {"hit_light": .5, "stumble": .5, "hit_heavy": .8, "swept": .8}.get(entry_of(blow["action"])["reaction"], 1.0)
-            if 0 <= blow["time"] < length:
+            if new <= blow["time"] < length:
                 _put(track, swing(random, power), begin + blow["time"] - .19)
                 if blow["hit"]:
                     _put(track, strike(random, power, blow["answer"] == "block"), begin + blow["time"])
         for time in falls:
-            if 0 <= time < length:
+            if new <= time < length:
                 _put(track, fall(random, bool({"rain", "rain_slow"} & set(shot["effects"]))), begin + time)
     if track.any():
         t = _clock(.8)

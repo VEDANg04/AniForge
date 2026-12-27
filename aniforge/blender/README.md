@@ -48,7 +48,7 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 - **A pose says where hands and feet are**, not how joints bend. So one move fits every size, and also an imported character.
 - **Every blow touches.** The attacker steps forward by the measured gap. A small fighter who cannot reach leaps. A block stops the blow at the hands, and a dodge makes it miss.
 - **Both bodies stand still for 2 or 4 frames at a hit.** Then the other one reacts with the `reaction` from the catalogue.
-- **Picture and sound share one rule for hits**, `fight` in `moves.py`. A hit sounds on the frame on which it lands, a block sounds softer, and a dodge leaves only the swing.
+- **Picture and sound share one rule for hits**, `fight` in `moves.py`. A hit sounds on the frame on which it lands, a block sounds softer, and a dodge leaves only the swing. A picture that shows the same blow once more makes no second sound.
 - **Rain is heard only in shots with a rain effect.** It gets half as loud while somebody speaks.
 - **A shot look overrides the project style.** The `STYLES` entries in `look.py` control outlines, shadows and compositing. The four entries with bounce light also change maker geometry and atmospheric detail. The renderer rebuilds the scene when the look changes. `cel` changes nothing, so it stays the look of the main film.
 - **Randomness comes only from the seed of the shot.** The same job gives the same picture files on the same computer.
