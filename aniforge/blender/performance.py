@@ -9,9 +9,10 @@ import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 
-from look import flat, glow, lantern_spill, light_faces, linear, mesh_object, move_points, painted, paper_light, toon
+from look import STYLE, flat, glow, lantern_spill, light_faces, linear, mesh_object, move_points, painted, paper_light, toon
 from people import ball, join, tube, reach
 from stage import box
+from timing import exposure, ramp
 
 
 def ease(x):
@@ -34,7 +35,13 @@ def details(where, world):
     rng = random.Random(54)
     for key, xyz in world["objects"].items():
         draw(key, [box(xyz, (.26, .22, .25))], "#bf6746", where)
-    if kind == "clock":
+    if kind == "street":
+        from street import street
+        street(where)
+    if kind == "clock" and "office" in world["set"]["name"].lower():
+        from business import office
+        office(where)
+    elif kind == "clock":
         for x, y, z, r in [(-1.28, 1.9, 1.58, .79), (1.3, 2.6, 1.6, 1.02), (0, 4, 1.4, 1.13)]:
             gold, ink = [], []
             for j in range(60):
@@ -169,24 +176,46 @@ def raincoat(person, ease_m):
     seams = [tube(list(zip(x, depth, z)), [.003]*len(z), 6)
              for x, depth in ((np.zeros_like(w), y-d-.002), (w,y), (-w,y))]
     attach("Storm seams", join(seams), trim, False)
+    person.cuff_keys = {}
+    person.sleeves = {}
     for side in ("left","right"):
         a,b,c = (np.array(person.rest[side+bone]) for bone in ("UpperArm","LowerArm","Hand"))
         t = np.linspace(0, min(.98, .92*person.parts.get("sleeves",1)), 15)
         path = a + np.outer(np.minimum(2*t,1), b-a) + np.outer(np.maximum(2*t-1,0),c-b)
         radius = np.interp(2*t,(0,.5,1,1.35,2),(*s["upper_arm"],*s["lower_arm"][1:]))*build
         radius += ease_m*.65 + .007 + person.outfit["wide"]*np.minimum(1,t/max(.01,person.outfit["sleeve"]))**1.6
-        cap = ball(a, (radius[0]*1.01,)*3, 20, 12)
+        if STYLE.get("approach"):
+            # Join shoulder to collar with a sloping yoke, avoiding a spherical sleeve seam.
+            inside = a.copy()
+            inside[0] *= .40
+            inside[2] = neck-.012
+            cap = tube([inside, .52*inside+.48*a, a, a+.12*(b-a)],
+                       [(radius[0]*1.30,radius[0]*.96), (radius[0]*1.26,radius[0]*.95),
+                        (radius[0]*1.08,radius[0]*.91), (radius[0]*.88,radius[0]*.83)],20)
+        else:
+            cap = ball(a, (radius[0]*1.01,)*3, 20, 12)
         person.dress(mesh_object(side+" sleeve cap", *cap, person.cloth, where=person.where),
-                     {side+"UpperArm":.5, "chest":.5})
+                     {side+"UpperArm":.5, "chest":.5}, outline=not STYLE.get("approach"))
         sleeve = tube(path,radius,20,close=False)
         obj = mesh_object(side+" storm sleeve", *sleeve, person.cloth, where=person.where)
         lower = np.repeat(np.clip((t-.40)*5,0,1),20)
         person.dress(obj, {side+"UpperArm":1-lower,side+"LowerArm":lower},open_edge=True)
         obj.vertex_groups.new(name="Cuff").add(list(range(len(t)*20-20,len(t)*20)),1.,'REPLACE')
+        obj.shape_key_add(name="Unloaded")
+        pinch = obj.shape_key_add(name="Grip compression", from_mix=False)
+        cuff = sleeve[0].reshape(-1,20,3)-path[:,None,:]
+        tucks = np.linspace(0,.32,5)[:,None,None]
+        compressed = sleeve[0].copy().reshape(-1,20,3)
+        compressed[-5:] -= cuff[-5:]*tucks
+        compressed[-5:] -= (c-b)*np.linspace(0,.055,5)[:,None,None]
+        pinch.data.foreach_set("co",compressed.astype("f").ravel())
+        person.cuff_keys[side] = pinch
+        person.sleeves[side] = obj
     return np.interp(neck-.126, z, y-d)
 
 
 def wardrobe(person, spec):
+    person.portrait_style = spec
     if not hasattr(person, "face"):
         return []
     where, neck = person.where, person.rest["neck"].z
@@ -197,6 +226,18 @@ def wardrobe(person, spec):
         surface = raincoat(person, spec["coat_ease_mm"]*.001)
         hood = tube([(0,.06,neck-.1),(0,.03,neck-.02),(0,.025,neck+.03)],[(.163,.145),(.13,.151),(.09,.1)],24)
         person.dress(mesh_object("Folded hood",*hood,person.cloth,where=where),{"chest":1.})
+        if STYLE.get("approach"):
+            for sign in (-1,1):
+                path = [(0,.125,neck+.022),(sign*.119,.056,neck+.032),
+                        (sign*.148,-.016,neck+.027),(sign*.116,-.08,neck-.004),
+                        (sign*.053,-.114,neck-.052),(sign*.016,-.14,neck-.086)]
+                band = np.column_stack((path,[(.034,.042),(.039,.041),(.031,.033),
+                                               (.032,.033),(.026,.024),(.007,.014)]))
+                for _ in range(2):
+                    a,b = band[:-1],band[1:]
+                    band = np.vstack((band[0], np.stack((.75*a+.25*b,.25*a+.75*b),axis=1).reshape(-1,5),band[-1]))
+                lapel = tube(band[:,:3], band[:,3:].tolist(),16,axis=np.array([0.,0.,1.]))
+                person.dress(mesh_object("Folded collar",*lapel,person.cloth,where=where),{"chest":1.})
     anchor = Vector((0, surface-.008, neck-.126))
     person.clasp = anchor-person.rest["chest"]
     trim = []
@@ -356,6 +397,11 @@ class Performance:
         self.lead = shot.shot["focus"][0]
         self.cast = list(studio.people.values())
         self.cue = self.notes["performance"]
+        self.approach = self.notes.get("approach")
+        self.contact = self.notes.get("contact")
+        self.slots = [(studio.people[self.contact[key]], self.contact[side]) for key, side in
+                      (("actor", "side"), ("target","target_side"))] if self.contact else [
+                          (person, side) for person, side in zip(self.cast, ("right","left"))]
         self.length = shot.shot["frames"]
         self.board = shot.shot["board"]
         studio.scene.frame_end = self.length
@@ -363,6 +409,9 @@ class Performance:
             studio.scene.eevee.taa_render_samples = 3
         details(studio.scenery, self.notes["world"])
         self.panels, self.bakes, self.metrics = [], {}, []
+        from drawings import Drawings
+        self.drawings = [Drawings(p, self.approach, studio.scene.collection) for p in self.cast
+                         if self.approach in ("drawn","hybrid")]
         self.eyes = []
         self.door = self.notes["world"]["kind"] == "gate" and any(a["move"]=="walk" for a in shot.shot["actions"])
         if self.door:
@@ -413,6 +462,11 @@ class Performance:
             light.parent, light.location = self.lantern, (0,-.14,-.14)
             lamp.energy, lamp.color = 8, (1,.36,.08)
             lantern_spill(light, self.cast)
+        from rescue import Rescue
+        self.rescue = Rescue(self) if self.notes.get("rescue") or self.contact and self.contact["kind"] == "wrist" else None
+        from business import Press
+        self.press = Press(self) if self.notes.get("press") else None
+        self.inserts = {n:cut for cut in self.notes.get("inserts", []) for n in range(cut["start"],cut["end"])}
         self.pin = None
         if self.cue == "pin":
             self.pin = draw("Setting", [disc(0,0,0,.039,.012)], "#ffb34c", studio.scene.collection, 1.2)
@@ -425,10 +479,26 @@ class Performance:
                    (((.021,-.021,0),(.004,-.027,-.025),(-.007,-.027,-.008)), [(0,1,2)])]
             draw("Cut facets", cut, "#91ffef", studio.scene.collection, 1.3).parent = self.pin
 
-    def act(self, name, pose, face, t):
+    def sample(self, number, fallback):
+        return exposure(number, self.approach, self.notes.get("timing")) if self.approach else fallback
+
+    def act(self, name, pose, face, t, frame):
+        from business import reaction
+        self.base_act(name, pose, face, t, frame)
+        cut = self.inserts.get(frame)
+        if cut and name == cut["subject"]:
+            reaction(cut, pose, face, frame, self.shot.actors[name] is not self.shot.speaker)
+
+    def base_act(self, name, pose, face, t, frame):
         f = t*24/max(1,self.length-1)
         a = ease((f-.12)/.53)
         silent = self.shot.actors[name] is not self.shot.speaker
+        if self.press:
+            self.press.act(name, pose, face, frame, silent)
+            return
+        if self.rescue:
+            self.rescue.act(name, pose, face, t*24, frame, silent)
+            return
         if name == self.lead:
             turn = self.notes["turn"]
             recoil = math.sin(math.pi*ease(f/.18)) if self.cue == "turn" else 0
@@ -447,7 +517,7 @@ class Performance:
         if self.lantern and name == self.lead:
             face["left_curl"] = self.curls(f, .04, .94)
         if self.cue in ("pin", "catch"):
-            first = name == self.shot.shot["visible"][0]
+            first = name == (self.contact["actor"] if self.contact else self.shot.shot["visible"][0])
             if silent and face["face"] == "calm":
                 if self.cue == "catch":
                     face.update(face="hard_brows_tight_mouth" if first else "wide_eyes",
@@ -472,7 +542,8 @@ class Performance:
                     pose["bend"] += (-7 if first else 12)*load
                     pose["lh" if first else "rh"] = (.43+.19*load, -.54, -.70+.32*load if first else -.24+.46*load)
                     face["open_hand"] = .81
-                    face["right_curl" if first else "left_curl"] = self.curls(f,.47,.60 if first else .44)
+                    _, side = self.slots[0 if first else 1]
+                    face[side+"_curl"] = self.curls(f,.47,.60 if first else .44)
                 else:
                     pose["fwd"] += .098*ease((f-.05)/.46)*(1-ease((f-.84)/.16))
                     # Index and thumb present the stone. The other fingers fold away.
@@ -490,11 +561,17 @@ class Performance:
         for person in self.cast:
             for finger in getattr(person, "fingers", ()):
                 finger.keyframe_insert("value", frame=n+1)
+        if self.press:
+            self.press.solve(n)
+            return
+        if self.rescue:
+            self.rescue.solve(n)
+            return
         if self.cue not in ("catch","pin"):
             return
         f = sample/max(1,self.length-1)
-        a,b = self.cast
-        start = a.point("rightUpperArm")
+        (a, one), (b, two) = self.slots
+        start = a.point(one+"UpperArm")
         if self.pin:
             rotation = b.world.to_quaternion() @ b.turns["chest"]
             normal = rotation @ Vector((0,1,0))
@@ -522,7 +599,7 @@ class Performance:
             key_transform(self.pin,n+1)
             return
 
-        end = b.point("leftUpperArm")
+        end = b.point(two+"UpperArm")
         axis = (end-start).normalized()
         if axis.length < .01:
             axis = Vector((1,0,0))
@@ -535,7 +612,7 @@ class Performance:
         mid += Vector((0,-.105,-.13-.09*math.sin(f*math.pi)))*min(1,slack/.27)
         weight = ease((f-.04)/.43)
         def place(gap):
-            for p,side,sign in ((a,"right",1),(b,"left",-1)):
+            for p,side,sign in ((a,one,1),(b,two,-1)):
                 delta = axis*(.055*p.scale*p.shape["hand"]) + normal*gap*.5
                 steer(p,side,mid-sign*delta,axis*sign,normal*sign,weight)
         place(.106)
@@ -543,12 +620,23 @@ class Performance:
             return
         # Sweep opposing surfaces together. Use the current finger pose rather
         # than treating wrist coincidence as contact. Recheck after solving IK.
-        offset = clearance(hand_surface(a,"right"),hand_surface(b,"left"),normal,-.106,.05)
+        offset = clearance(hand_surface(a,one),hand_surface(b,two),normal,-.106,.05)
         place(.106+offset)
 
     def frame_camera(self, t, at, target, fov):
+        from business import closeup
+        n = round(t*24)
+        if cut := self.inserts.get(n):
+            return closeup(self.studio.people[cut["subject"]],cut,n,self.notes.get("angle",0))
+        if self.press and self.shot.shot["camera"] == "wide_two":
+            return self.press.camera(n)
         f = t*24/max(1,self.length-1)
         roll = 0
+        if self.rescue:
+            return self.rescue.camera(round(t*24), self.shot.shot["camera"], at, target, fov)
+        if self.notes.get("establish") and self.shot.shot["camera"] == "wide_two":
+            target = Vector((.29-.41*f,.92,1.03))
+            return target+Vector((.64-.35*f,-5.65,.60-.24*f)), target, 49, 0.
         if not self.door and any(action["move"] in ("walk","recoil") for action in self.shot.shot["actions"]):
             face = self.studio.people[self.lead].head_point()
             at, target, fov = face+Vector((.14,-1.66,.035)), face-Vector((0,0,.07)), 36
@@ -646,20 +734,31 @@ class Performance:
                 lag = p.spring("hem",push,n/24,15)
                 for obj,(points,flex) in p.coat_parts.items():
                     move_points(obj,points+flex[:,None]*lag)
+            if any(d.person is p and d.portrait for d in self.drawings):
+                continue
             for sign in (-1,1):
                 for i in range(5):
                     x, z = sign*(.043+i*.0036), -.041 + i*.0008
                     path = p._lay(np.array([[x+.003*t,z+.006*t] for t in (-.5,0,.5)]), 1)
                     layer.append([p.head_point()+rot@Vector(co)*p.scale for co in path])
-        if self.cue in ("catch","pin"):
-            a,b = self.cast
-            wrist = a.point("rightHand")
-            goal = b.point("leftHand") if self.cue=="catch" else b.point("chest",b.clasp)
+        if self.rescue and self.rescue.sheet:
+            self.metrics.append(self.rescue.proof[-1])
+            beat = self.rescue.sheet["effects"]
+            if beat["accent"] <= n < beat["fade"] and self.rescue.goal is not None:
+                # Place a short curved stroke beyond the fitted fingers and clear of the grip.
+                at = self.rescue.goal
+                decay = 1-ramp(n,beat["accent"],beat["fade"])
+                trails.append([at+Vector((.071+.098*t,-.028,-.044-.067*t*t))*decay for t in np.linspace(0,1,9)])
+        elif self.cue in ("catch","pin") and not self.rescue:
+            (a,one),(b,two) = self.slots
+            wrist = a.point(one+"Hand")
+            goal = b.point(two+"Hand") if self.cue=="catch" else b.point("chest",b.clasp)
             metric = dict(frame=n+1, wrist_distance=round((goal-wrist).length,4))
             if self.pin:
                 metric.update(target="pin", **contact(hand_surface(a,"right"),prop_surface(self.pin)))
             else:
-                metric.update(target="hand", **contact(hand_surface(a,"right"),hand_surface(b,"left")))
+                metric.update(target="hand", actor=a.id, target_actor=b.id, side=one, target_side=two,
+                              **contact(hand_surface(a,one),hand_surface(b,two)))
             self.metrics.append(metric)
             if self.pin and .79 < u < .96:
                 size = math.sin(math.pi*(u-.79)/.17)
@@ -674,7 +773,22 @@ class Performance:
                         trails.append([at+Vector((side*(.035+.17*q*length),-.087,
                                                  -(.05+.023*j+.073*q*q*length)))
                                        for q in np.linspace(0,1,7)])
-        if self.shot.shot["camera"] == "low_side_track":
+        if self.press:
+            self.press.accents(n,trails)
+        if self.rescue:
+            self.rescue.inspect(n,studio.scene)
+            if self.rescue.splash is not None and self.notes["world"]["weather"] == "rain":
+                age = (n-.08*self.length)/9
+                if 0 < age < 1:
+                    for j in range(18):
+                        angle = j*2.4
+                        x,y = math.cos(angle), math.sin(angle)
+                        h = .14+.06*math.sin(j*4)
+                        trails.append([self.rescue.splash+Vector((x*.30*t,y*.14*t,h*4*t*(1-t)))
+                                       for t in np.linspace(max(0.,age-.18),age,5)])
+        for drawing in self.drawings:
+            drawing.frame(n+1,cam.location,self.rescue)
+        if self.shot.shot["camera"] == "low_side_track" and not self.rescue:
             for j in range(17):
                 rng = random.Random(117+j+n//3)
                 start = cam.location.x+rng.uniform(-2,2)
@@ -725,5 +839,12 @@ class Performance:
         bpy.ops.wm.save_as_mainfile(filepath=str(folder/"take.blend"), compress=True, copy=True)
         gpu.init()
         report = dict(gpu=gpu.platform.renderer_get(), engine=scene.render.engine,
-                      wings=len(self.panels), contact=self.metrics, projected=self.eyes, drawings=len(self.lines.frames))
+                      wings=len(self.panels), contact=self.metrics, projected=self.eyes, drawings=len(self.lines.frames),
+                      approach=self.approach, drawing_layers=sum(len(d.geometry.layers) + (len(d.portrait.layers) if d.portrait else 0)
+                                         for d in self.drawings))
+        if self.rescue:
+            report.update(self.rescue.report())
+        if self.press:
+            report["issues"] = [dict(frame=item["frame"],issue="stamp beyond fitted reach")
+                                for item in self.metrics if item.get("wrist_error_mm",0) > 2]
         (folder/"checks.json").write_text(json.dumps(report,indent=2))

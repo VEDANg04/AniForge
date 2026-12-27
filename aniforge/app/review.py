@@ -11,14 +11,18 @@ from uuid import uuid4
 from PySide6.QtCore import QLockFile
 
 from ..config import write_json
-from ..shared.formats import is_id
+from ..shared.formats import is_id, voice_seconds
+from ..voice.mouth import mouth_track
 from ..shared.job import available_mb, build_job, digest
+from ..shared.sfx import SOUND_VERSION
+from ..shared.timing import rendered_frames
 from .captions import draw_captions
 from .direction import RENDER_VERSION, changes, compile_cut, designs, identity, plan
 from .series import database
+from .drawing_library import stamp
 from .store import Store
 
-VIEWS = ("front", "side", "back", "reverse", "angle", "face", "turn", "profile")
+VIEWS = ("front", "side", "back", "reverse", "angle", "face", "turn", "profile", "high", "low", "fear", "resolve", "relief")
 
 
 def read(path):
@@ -116,21 +120,60 @@ class Review:
         self.revise(result)
         return result
 
+    @staticmethod
+    def prepared_plan(new):
+        plan = deepcopy(new)
+        for shot in plan["shots"]:
+            if "drawing_art" in shot:
+                shot["drawing_art"] = stamp(shot["drawing_art"])
+        return plan
+
     def revise(self, new):
         with self.writing():
-            self.data["plan"] = deepcopy(new)
+            self.data["plan"] = self.prepared_plan(new)
             for key in ("plan_ok", "board", "cut_ok", "proposal"):
                 self.data.pop(key, None)
+
+    def import_voice(self, path, shot):
+        """Stage a private, content-addressed recording for a prospective shot edit."""
+        path = Path(path)
+        seconds = voice_seconds(path,shot["id"])
+        if seconds > 8 or path.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError("Use a 16-bit WAV recording of at most eight seconds for each shot.")
+        content = path.read_bytes()
+        key = digest(content)
+        with self.writing():
+            folder = self.root / "source" / "audio"
+            folder.mkdir(parents=True,exist_ok=True)
+            target = folder / (key + ".wav")
+            if not target.exists():
+                part = target.with_suffix(".part")
+                part.write_bytes(content)
+                if voice_seconds(part,shot["id"]) != seconds:
+                    raise ValueError("The recording changed during import.")
+                part.replace(target)
+        return dict(digest=key,actor=shot["focus_on"],frame=0,seconds=seconds)
+
+    def prepare_voices(self, project):
+        source = self.root / "source"
+        for line in project["lines"]:
+            take = line["takes"][0]
+            reading = source / take["file"]
+            if not reading.resolve().is_relative_to(source.resolve()) or movie_digest(reading) != reading.stem:
+                raise ValueError(f"{line['id']}: the review recording changed. Attach the original WAV again.")
+            if voice_seconds(reading,line["id"]) != take["seconds"]:
+                raise ValueError(f"{line['id']}: the recording duration changed. Attach the WAV again.")
+            write_json(source / take["mouth"],mouth_track(reading,line["text"]))
 
     def inspect_actor(self, blender, draft, index):
         """Build an isolated fitting from the editor without altering any approval."""
         project, _ = compile_cut(draft, self.data["past"])
         actor = project["characters"][index]
-        if actor["source"]["type"] != "maker":
-            raise ValueError("Use the Character Workshop for constructed actors.")
-        order = dict(id=actor["id"], source=actor["source"], style=project["style"],
-                     director_wardrobe=designs([actor])[actor["id"]])
-        parent = self.root / "fittings" / digest([RENDER_VERSION,actor["id"],project["style"]])
+        maker = actor["source"]["type"] == "maker"
+        approach = draft.get("approach")
+        order = dict(id=actor["id"], source=actor["source"], style=project["style"], approach=approach,
+                     director_wardrobe=designs([actor])[actor["id"]] if maker else None, model_sheet=True)
+        parent = self.root / "fittings" / digest([RENDER_VERSION,actor["id"],project["style"],approach,"model-sheet"])
         target = parent / digest(order)
         with self.writing():
             parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +213,8 @@ class Review:
             state = latest(db,self.series)
             if self.data["base"] != state["revision"]:
                 raise ValueError("Stale world version.")
+            if "proposal" in self.data:
+                raise ValueError("Confirm or discard the preview before recording changes.")
             plan = self.data["plan"]
             compile_cut(plan, state["past"])
             if assets:
@@ -181,6 +226,10 @@ class Review:
                     raise ValueError("Show each asset in a shot before approving reuse.")
                 state["library"].update({identity(c["name"]): c for c in plan["cast"]})
                 state["library"].update({"place/" + key: value for key, value in plan["places"].items()})
+                for shot in plan["shots"]:
+                    if "drawing_art" in shot:
+                        recipe = stamp(shot["drawing_art"])
+                        state["library"]["drawing/" + recipe["variant"]] = recipe
             else:
                 if not plan["events"]:
                     raise ValueError("No permanent changes proposed.")
@@ -207,14 +256,16 @@ class Review:
             if not is_id(shot["id"]) or not is_id("k" + shot["key"][:10]):
                 raise ValueError("Invalid storyboard ID.")
             folder = self.root / "job" / "out" / "preview" / (shot["id"] + "-" + shot["key"][:10])
-            count = shot["frames"]
-            for frame in (1, count // 2 + 1, count):
-                hashes.append(digest((folder / f"{frame:04d}.png").read_bytes()))
+            for frame in rendered_frames(shot):
+                try:
+                    hashes.append(movie_digest(folder / f"{frame:04d}.png"))
+                except OSError as exc:
+                    raise ValueError("A storyboard drawing is missing. Rebuild the preview.") from exc
         return hashes
 
     def verify_board(self):
         proof = self.data.get("board")
-        if (not proof or proof["key"] != digest([RENDER_VERSION, self.data["plan"], self.data["past"]])
+        if (not proof or proof.get("sound_version") != SOUND_VERSION or proof["key"] != digest([RENDER_VERSION, SOUND_VERSION, self.data["plan"], self.data["past"]])
                 or movie_digest(self.media(proof)) != proof["movie"]):
             raise ValueError("Rebuild and review this storyboard and animatic.")
         job = read(self.media(proof).with_suffix(".json"))
@@ -235,21 +286,20 @@ class Review:
         with self.writing():
             self.check()
             original = self.data["plan"]
-            plan = original if proposal is None else proposal
+            plan = original if proposal is None else self.prepared_plan(proposal)
             if final:
                 if proposal is not None or "proposal" in self.data or self.data.get("cut_ok") != self.verify_board():
                     raise ValueError("Approve the storyboard and animatic before production.")
             if proposal is not None:
                 self.verify_board()
-                if {k:v for k,v in original.items() if k != "shots"} != {k:v for k,v in plan.items() if k != "shots"}:
-                    raise ValueError("Revise the production plan for cast, world or story changes.")
                 affected = changes(original,plan,self.data["past"])
-                if not affected:
+                if not affected and plan == original:
                     raise ValueError("Edit a shot before previewing.")
             project, notes = compile_cut(plan,self.data["past"])
-            key = digest([RENDER_VERSION,plan,self.data["past"]])
+            key = digest([RENDER_VERSION,SOUND_VERSION,plan,self.data["past"]])
             mode = "final" if final else "preview"
             folder = self.root / "job"
+            self.prepare_voices(project)
             write_json(self.root / "source" / "project.json", project)
             job = build_job(self.root / "source", folder, mode, directions=notes, board=not final,
                             memory=available_mb() if not final else None)
@@ -270,7 +320,7 @@ class Review:
                 raise ValueError("The approved cut changed during rendering.")
             out = folder / "out" / mode
             movie = out / "film.mp4"
-            proof = dict(key=key, renderer=RENDER_VERSION, manifest=digest(job), movie=movie_digest(movie), frames=job["frames"],
+            proof = dict(key=key, renderer=RENDER_VERSION, sound_version=SOUND_VERSION, manifest=digest(job), movie=movie_digest(movie), frames=job["frames"],
                          shots=[s["id"]+"-"+s["key"][:10] for s in job["shots"]])
             if not final:
                 proof["panels"] = self.panels(job)

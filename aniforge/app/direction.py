@@ -5,6 +5,9 @@ from copy import deepcopy
 
 from ..shared import formats
 from ..shared.job import RENDER_VERSION, digest
+from ..shared.timing import APPROACHES, check_inserts, check_sheet, retime_tracks, wrist_sheet
+from .action import check_press, cues, press_roles, sound_events, stage_business
+from .drawing_library import fitted_wrist, stamp
 from .characters import default_parts
 
 FITTING = dict(orbit_flatness=.68, spring=1., coat_ease_mm=22)
@@ -18,8 +21,8 @@ QUESTIONS = {
     "ending": ("What changes at the end?", ["A smile", "A retreat", "A wave"]),
 }
 DEFAULTS = dict(cast="Rei", place="Hill shrine", feeling="Wonder", design="Scarf", ending="A smile")
-PLACES = ("night market", "wind farm", "clock shop", "clock tower", "city gate", "forest", "bridge",
-          "theatre", "stage", "river", "port", "shrine", "station", "courtyard", "doorway", "mountain")
+PLACES = ("office", "night market", "wind farm", "clock shop", "clock tower", "city gate", "forest", "bridge",
+          "theatre", "stage", "river", "port", "shrine", "station", "courtyard", "doorway", "mountain", "street")
 MOODS = {"happy": "smile|relief|joy|happy|grin", "fear": "fear|nervous|afraid|slip|fall",
          "angry": "rage|angry|fury", "sad": "tears|sad|grief", "confused": "suspici|doubt|unsure",
          "shout": "wonder|surprise|recogniz|shock"}
@@ -100,6 +103,14 @@ def actor(name, design, language, index):
                  piece_colour="#e7ab57" if index else "#ed5046", height=1.025 if male else .98,
                  sweep=(seed % 11 - 5) / 10, opening=.85 + seed % 4 * .05, jaw=.86 + seed % 5 * .06,
                  wave=.25 + seed % 4 * .18, volume=1.06, tilt=.12 if male else -.12)
+    if re.search(r"\bwide[ -]cuffs?\b", design):
+        parts["cuffs"] = 1.65
+    if re.search(r"\btall\b",design):
+        parts["height"] = 1.1
+    elif re.search(r"\b(?:petite|small stature)\b",design):
+        parts["height"] = .90
+    if re.search(r"\b(?:broad|stocky)\b",design):
+        parts["shoulders"] = 1.16
     # Use the existing sculpt tool when the slot catalogue has no suitable part.
     for feature, anchor, points, colour in (
         ("horn", "head", [[6,0,8],[10,3,15],[8,6,21]], "#f6dbb4"),
@@ -110,11 +121,13 @@ def actor(name, design, language, index):
                          width=2.1, tip=.25, thickness=.85, colour=colour, mirror=feature=="horn")
             if not formats.check_sculpt([shape]):
                 parts.setdefault("sculpt", []).append(shape)
-    return dict(id=identity(name), name=name, language=language, description=design, source=dict(type="maker", parts=parts))
+    contour = match(design, {k: k + r"[ -](?:face|jaw)" for k in ("round", "angular", "square", "oval")},
+                    ("round", "angular", "square", "oval")[(seed // 31) % 4])
+    return dict(id=identity(name), name=name, language=language, description=design, contour=contour, source=dict(type="maker", parts=parts))
 
 
 def location(name):
-    kind = match(name, {"canal": "market|river|port|canal", "clock": "clock|workshop", "stage": "stage|theatre|curtain",
+    kind = match(name, {"street": "street", "canal": "market|river|port|canal", "clock": "clock|workshop|office", "stage": "stage|theatre|curtain",
                         "ridge": "farm|mountain|wind", "gate": "gate|doorway", "woods": "forest|woods"}, "bridge")
     layers = []
 
@@ -122,13 +135,17 @@ def location(name):
         layers.append(dict(kind=shape, colour=colour, x=x, depth=depth, base=z, height=h,
                            width=width, span=span, count=count))
 
-    dark = kind in ("canal", "clock", "stage")
+    dark = kind in ("canal", "clock", "stage", "street")
     row("moon" if dark else "sun", "#fff5c8", -3, 23, 2, 2.1, 2.1)
     row("peak", "#393d68" if dark else "#857799", 0, 21, 0, 5, 8, 38, 9)
     if kind == "canal":
         row("pagoda", "#243260", 0, 15, 0, 6, 3.5, 32, 6)
         row("house", "#3f325d", 0, 9, 0, 3, 2.6, 27, 10)
         row("cloud", "#654679", 0, 19, 3, 1.7, 6, 36, 10)
+    elif kind == "street":
+        row("tower", "#292846", 0, 17, 0, 9.2, 3.6, 39, 14)
+        row("house", "#39304d", 0, 9, 0, 5.6, 3.1, 34, 12)
+        row("cloud", "#76526d", 0, 21, 4.2, 1.2, 7, 40, 12)
     elif kind in ("clock", "stage"):
         row("wall", "#321f3a" if kind == "clock" else "#692448", 0, 7, 0, 7, 20)
         row("column", "#834550", 0, 5, 0, 6, .28, 14, 8)
@@ -144,7 +161,8 @@ def location(name):
         row("column", "#343450", 0, 4, 0, .88, .1, 20, 16)
     return dict(kind=kind, season="summer", weather="clear", damage=False, objects={},
                 set=dict(name=name, sky="#101437" if dark else "#4278aa", horizon="#94486c" if dark else "#ffbc81",
-                         surface="metal" if kind == "canal" else "wood" if dark else "stone", ground="#393451" if dark else "#777088",
+                         surface="metal" if kind == "canal" else "wood" if kind in ("clock", "stage") else "stone",
+                         ground="#393451" if dark else "#777088",
                          sun=-64 if dark else 42, shade=1.02, ink=.82, layers=layers))
 
 
@@ -191,13 +209,17 @@ def plan(data, library=None):
                                                   "nocturne": "night|dark"}, "jewel"))
     places = {}
     beats = [s.strip() for s in re.split(r"[.!?\n]+", prompt) if s.strip()]
-    if len(beats) == 1:
+    presses = [press_roles(re.sub(r'["“][^"”]*["”]', "", beat), cast) for beat in beats]
+    if not beats:
+        raise ValueError("Describe the action using words.")
+    if len(beats) == 1 and not presses[0]:
         beats.append(choices["feeling"])
-    if choices["ending"] not in beats:
+    if choices["ending"] not in beats and ("ending" in chosen or not presses[-1]):
         beats.append(choices["ending"])
     shots = []
     events = []
     here = choices["place"]
+    action_cues = cues(beats, cast)
     for i, beat in enumerate(beats):
         if "place" not in data["answers"]:
             here = next((w for w in PLACES if w in beat.lower()), here)
@@ -212,10 +234,17 @@ def plan(data, library=None):
         visible = present or [c["id"] for c in cast]
         focus = visible[0]
         move = match(beat, MOVES)
-        gesture = match(beat, {"catch": "catch|grasp|grab|clasp hands", "pin": "pin|fasten",
+        gesture = match(beat, {"catch": "catch|grasp|grab|clasp hands", "pin": r"pin(?:s|ned|ning)?\b|fasten",
                                "turn": "turn|recogniz|glance|look away", "cross": "cross|drift|float"}, "rest")
-        if gesture in ("catch", "pin") and len(cast) > 1:
+        contact = action_cues[i]["contact"]
+        if contact:
+            gesture = "catch"
+            focus = contact["actor"]
+            visible = [focus, contact["target"]]
+        elif gesture in ("catch", "pin") and len(cast) > 1:
             visible = present[:2] if len(present) > 1 else [focus, next(c["id"] for c in cast if c["id"] != focus)]
+        elif gesture == "catch":
+            gesture = "rest"
         mood = match(beat, MOODS, match(choices["feeling"], MOODS, "neutral") if not i else "neutral")
         if i == 0 and data["answers"].get("feeling"):
             mood = match(choices["feeling"], MOODS, mood)
@@ -252,16 +281,64 @@ def plan(data, library=None):
             frames = max(frames,24 + 8*len(quote[1].split()))
         shots.append(dict(id=f"s{i+1:02}", beat=beat, place=place, story_time=i+1, local={},
                           frames=frames, camera=camera, visible=visible, focus_on=focus, marks=marks,
-                          expressions={focus: mood}, actions=actions, look=style, dialogue=quote[1] if quote else "",
+                          expressions={focus: mood}, actions=actions, dialogue=quote[1] if quote else "",
                           performance=gesture, prop=prop, gaze=.65 if mood != "sad" else -.5, turn=60 if gesture == "turn" else 9,
                           correction=True, effects=[]))
+        if contact:
+            shots[-1]["contact"] = contact
+            if contact["kind"] == "wrist":
+                shots[-1]["timing"] = wrist_sheet(frames)
+    for i, shot in enumerate(shots):
+        if (contact := shot.get("contact")) and contact["kind"] == "wrist":
+            target = next(c for c in cast if c["id"] == contact["target"])
+            shot["drawing_art"] = fitted_wrist(target, library)
+            stage_rescue(shots, action_cues, i, contact)
+    for shot, press in zip(shots, presses):
+        if not any(key in shot for key in ("contact", "rescue", "establish")):
+            stage_business(shot, cast, press)
+        if sounds := sound_events(shot["beat"], shot["frames"]):
+            shot["sfx"] = {"cues": sounds}
     if re.search(r"\brain", prompt, re.I):
         for shot in shots:
             shot["local"]["weather"] = "rain"
     if data["limit"] is not None and sum(s["frames"] for s in shots) > data["limit"] * formats.FPS:
         raise ValueError(f"The beats exceed {data['limit']} seconds. Split before {shots[len(shots)//2]['beat']!r} or choose unlimited timing.")
     return dict(story=prompt, title=beats[0][:65], choices=choices, assumptions={k: v for k, v in DEFAULTS.items() if k not in chosen},
-                style=style, cast=cast, places=places, events=events, shots=shots, limit=data["limit"])
+                style=style, approach="drawn", cast=cast, places=places, events=events, shots=shots, limit=data["limit"])
+
+
+def stage_rescue(shots, cues, index, contact):
+    """Keep connected beats on the same side of the axis of action."""
+    grip = shots[index]
+    rescuer, faller = contact["actor"], contact["target"]
+    direction = 1 if contact["side"] == "right" else -1
+    marks = {rescuer: dict(x=-.36 * direction, y=-.035, yaw=60 * direction),
+             faller: dict(x=.32 * direction, y=.06, yaw=-60 * direction)}
+    grip.update(marks=deepcopy(marks), expressions={rescuer: "angry", faller: "fear"},
+                rescue=dict(phase="grip", **contact))
+    for offset in range(index - 1, max(-1, index - 4), -1):
+        shot, cue = shots[offset], cues[offset]
+        if shot["place"] != grip["place"] or "rescue" in shot or "contact" in shot:
+            break
+        if cue["slip"] == faller:
+            phase, camera, focus = "slip", "push_in_gentle", faller
+        elif cue["reach"] == rescuer:
+            phase, camera, focus = "reach", "low_side_track", rescuer
+        else:
+            break
+        shot.update(rescue=dict(phase=phase, **contact), camera=camera, focus_on=focus,
+                    visible=[rescuer, faller], marks=deepcopy(marks), actions=[], expressions={faller: "fear"})
+    for opening in shots[max(0,index-3):index]:
+        if (opening["place"] == grip["place"] and set(opening["visible"]) == set(marks)
+                and "rescue" not in opening and not opening["actions"] and opening["performance"] == "rest"):
+            opening.update(establish=True,camera="wide_two", marks=deepcopy(marks))
+            opening["marks"][rescuer]["x"] -= 1.22 * direction
+            opening["marks"][rescuer]["y"] += .68
+    if index + 1 < len(shots) and cues[index + 1]["recover"]:
+        shot = shots[index + 1]
+        if shot["place"] == grip["place"] and faller in shot["visible"] and "contact" not in shot:
+            shot.update(rescue=dict(phase="recovery", **contact), camera="push_in_slow", focus_on=faller,
+                        visible=[rescuer, faller], marks=deepcopy(marks), actions=[], expressions={})
 
 
 def resolve(place, past, events, shot):
@@ -322,6 +399,11 @@ def designs(cast):
         description = person.get("description", "").lower()
         spec = dict(coat="raincoat" in description, jewel="brooch" in description)
         if person["source"]["type"] == "maker":
+            if "contour" in person:
+                if person["contour"] not in ("round", "angular", "square", "oval"):
+                    raise ValueError("Choose a round, angular, square or oval contour.")
+                spec.update(contour=person["contour"], glasses="glasses" in description,
+                            bindi="bindi" in description, moustache=bool(re.search("mou?stache", description)))
             fitting = person.get("fitting", {})
             if not isinstance(fitting, dict) or fitting.keys() - FITTING.keys():
                 raise ValueError("Use orbit_flatness, spring and coat_ease_mm for fitting.")
@@ -353,8 +435,8 @@ def compile_cut(plan, past=()):
     for key, place in plan["places"].items():
         if not formats.is_id(key):
             raise ValueError("Use a short ID for each place.")
-        if place["kind"] not in ("bridge","gate","stage","ridge","woods","canal","clock"):
-            raise ValueError("Choose bridge, gate, stage, ridge, woods, canal or clock as a base set.")
+        if place["kind"] not in ("bridge","gate","stage","ridge","woods","canal","clock","street"):
+            raise ValueError("Choose a known base set, including street, bridge, gate, stage, ridge, woods, canal or clock.")
         problems = formats.check_setting(place["set"])
         if problems:
             raise ValueError(problems[0])
@@ -362,12 +444,14 @@ def compile_cut(plan, past=()):
         if not formats.is_number(event["time"]):
             raise ValueError("Give each world change a numeric story time.")
         resolve(plan["places"][event["place"]], [], [], dict(place=event["place"], story_time=0, local=event["change"]))
+    if "approach" in plan and plan["approach"] not in APPROACHES:
+        raise ValueError("Choose a film production approach.")
     directions = {}
     pins = [(s["story_time"], s["visible"][-1]) for s in plan["shots"] if s["performance"] == "pin"]
     for shot in plan["shots"]:
         state = resolve(plan["places"][shot["place"]], list(past), plan["events"], shot)
-        if shot.get("prop") not in (None,"lantern"):
-            raise ValueError("Available hand prop: lantern. Place simple set props under objects.")
+        if shot.get("prop") not in (None,"lantern","stamp"):
+            raise ValueError("Available hand props: lantern and stamp. Place simple set props under objects.")
         if (type(shot["frames"]) is not int or not formats.is_number(shot["turn"]) or abs(shot["turn"]) > 85
                 or not formats.is_number(shot["gaze"]) or abs(shot["gaze"]) > 1
                 or shot["performance"] not in ("turn", "catch", "pin", "cross", "rest")
@@ -375,15 +459,74 @@ def compile_cut(plan, past=()):
             raise ValueError("Check integer frames, turn (±85°), gaze (±1), correction and performance.")
         if shot["performance"] in ("pin", "catch") and len(shot["visible"]) != 2:
             raise ValueError("Stage this interaction with two visible actors.")
-        if (shot["performance"] in ("pin", "catch") and workshop.intersection(shot["visible"])
+        check_inserts(shot)
+        check_press(shot, workshop)
+        contact = shot.get("contact")
+        rescue = shot.get("rescue")
+        for pair in (contact, rescue):
+            if pair is not None and (not isinstance(pair, dict) or set(pair) !=
+                    ({"actor", "target", "side", "target_side", "kind"} | ({"phase"} if pair is rescue else set()))
+                    or pair["actor"] == pair["target"] or not all(pair[k] in shot["visible"] for k in ("actor", "target"))
+                    or any(pair[k] not in ("left", "right") for k in ("side", "target_side"))
+                    or pair["kind"] not in ("wrist", "hand")):
+                raise ValueError("Choose two visible contact roles and a side for each hand.")
+        if contact and shot["performance"] != "catch":
+            raise ValueError("Set the performance to catch for a hand or wrist contact.")
+        if rescue and (rescue["phase"] not in ("slip", "reach", "grip", "recovery") or rescue["kind"] != "wrist"
+                       or (rescue["phase"] == "grip" and (not contact or any(contact[k] != rescue[k] for k in contact)))):
+            raise ValueError("Choose a valid wrist rescue phase and matching grip.")
+        timing = shot.get("timing")
+        if timing is not None and (not contact or contact["kind"] != "wrist"):
+            raise ValueError("This timing sheet requires a wrist contact.")
+        drawing_art = None
+        if contact and contact["kind"] == "wrist":
+            timing = wrist_sheet(shot["frames"]) if timing is None else timing
+            check_sheet(timing, shot["frames"])
+            target = next(c for c in project["characters"] if c["id"] == contact["target"])
+            drawing_art = stamp(shot["drawing_art"] if "drawing_art" in shot else fitted_wrist(target, {}))
+        approach = shot.get("approach", plan.get("approach"))
+        if "approach" in shot and approach not in APPROACHES:
+            raise ValueError("Choose a shot production approach or clear it to follow the film.")
+        if ((rescue or shot["performance"] in ("pin", "catch")) and workshop.intersection(shot["visible"])
                 or shot.get("prop") and shot["focus_on"] in workshop):
             raise ValueError("Hand contact requires maker rigs. Choose another gesture for a Workshop role.")
         effects = list(shot["effects"])
         if state["weather"] == "rain" and "rain" not in effects:
             effects.append("rain")
-        row = {k: shot[k] for k in ("id", "story_time", "camera", "focus_on", "visible", "marks", "actions", "expressions", "look")}
-        project["shots"].append(dict(row, seconds=shot["frames"]/24, cinematic=True, effects=effects))
+        row = {k: shot[k] for k in ("id", "story_time", "camera", "focus_on", "visible", "marks", "actions", "expressions", "look", "sfx")
+               if k in shot}
+        compiled = dict(row, seconds=shot["frames"]/24, cinematic=True, effects=effects)
+        project["shots"].append(compiled)
+        if (voice := shot.get("voice")) is not None:
+            if (not isinstance(voice,dict) or set(voice)!={"digest","actor","frame","seconds"}
+                    or not isinstance(voice["digest"],str) or not re.fullmatch("[0-9a-f]{64}",voice["digest"])
+                    or voice["actor"] not in shot["visible"] or not shot["dialogue"].strip()
+                    or type(voice["frame"]) is not int or not 0<=voice["frame"]<shot["frames"]
+                    or not formats.is_number(voice["seconds"]) or not 0<voice["seconds"]<=8):
+                raise ValueError("Attach a local WAV to a visible speaker and give it dialogue and a start frame.")
+            line = "voice_" + digest(shot["id"])[:20]
+            take = dict(id="local", file=f"audio/{voice['digest']}.wav", mouth=f"mouth/{line}.json",
+                        seconds=voice["seconds"])
+            project["lines"].append(dict(id=line, who=voice["actor"], direction="neutral",
+                                         text=shot["dialogue"], meaning=shot["dialogue"], sound=None,
+                                         takes=[take], take=take["id"]))
+            compiled.update(line=line,line_start=voice["frame"]/formats.FPS)
         controls = {k: shot[k] for k in ("performance", "turn", "gaze", "correction", "dialogue")}
+        for key, value in (("contact", contact), ("rescue", rescue), ("timing", timing), ("approach", approach),
+                           ("drawing_art", drawing_art), ("inserts", shot.get("inserts")), ("press", shot.get("press"))):
+            if value is not None:
+                controls[key] = deepcopy(value)
+        if shot.get("establish") is True:
+            controls["establish"] = True
+        if "angle" in shot:
+            if not formats.is_number(shot["angle"]) or abs(shot["angle"]) > 60 or not (rescue or shot.get("press")):
+                raise ValueError("Choose an action camera angle between -60 and 60 degrees.")
+            controls["angle"] = shot["angle"]
+        locks = shot.get("locks", [])
+        if not isinstance(locks, list) or any(item not in ("camera", "marks", "pose") for item in locks):
+            raise ValueError("Supported shot locks are camera, marks and pose.")
+        if locks:
+            controls["locks"] = locks.copy()
         wardrobe = {k: dict(specs[k]) for k in shot["visible"]}
         for time, recipient in sorted(pins, reverse=True):
             if recipient in wardrobe:
@@ -411,7 +554,8 @@ def changes(old, new, past=()):
     def rows(cut, compiled):
         project, controls = compiled
         cast = {c["id"]: c for c in project["characters"]}
-        return {s["id"]: (a, b, s, controls[s["id"]], [cast[k] for k in s["visible"]])
+        resolved = {s["id"]: s.get("look", project["style"]) for s in project["shots"]}
+        return {s["id"]: (a, b, s, resolved[s["id"]], controls[s["id"]], [cast[k] for k in s["visible"]])
                 for a, b, s in timeline(cut["shots"])}
     left, right = rows(old, before), rows(new, after)
     return [k for k in dict.fromkeys([*left, *right]) if left.get(k) != right.get(k)]
@@ -479,6 +623,8 @@ def retime(plan, index, frames, keep_length):
             delta -= change
         if delta:
             raise ValueError("The other shots cannot absorb this change. Allow a different running time or split the cut.")
+    for before, after in zip(plan["shots"], draft["shots"]):
+        retime_tracks(after, before["frames"], after["frames"])
     return draft
 
 

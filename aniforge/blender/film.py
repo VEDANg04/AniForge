@@ -9,6 +9,7 @@ import numpy as np
 
 from look import no_notes, render_path
 from sounds import RATE, mix_down, mix_windows, read_voice
+from timing import rendered_frames
 
 CATALOGUE = Path(__file__).resolve().parent.parent / "shared" / "catalogue.json"
 
@@ -102,9 +103,12 @@ def make_film(job, folder, frames, target):
     for shot in job["shots"]:
         first, length = shot["first_frame"] + 1, shot["frames"]
         picture = strips.new_image(shot["id"], str(frames[shot["id"]] / "0001.png"), 1, first, fit_method="ORIGINAL")
-        for number in range(2, length + 1):
-            if shot.get("board"):
-                number = 1 if number <= length // 3 else length // 2 + 1 if number <= 2 * length // 3 else length
+        drawings = rendered_frames(shot)
+        if isinstance(drawings, tuple):
+            start, middle, end = drawings
+            drawings = (start if n <= length // 3 else middle if n <= 2 * length // 3 else end
+                        for n in range(1, length + 1))
+        for number in list(drawings)[1:]:
             picture.elements.append(f"{number:04d}.png")
         spoken = speech(shot, job["fps"]) + 1
         end = first + length
@@ -137,7 +141,7 @@ def make_film(job, folder, frames, target):
             if (movie.frame_duration != job["frames"] or abs(movie.fps - job["fps"]) > .001
                     or [movie.elements[0].orig_width,movie.elements[0].orig_height] != job["resolution"]):
                 raise ValueError("Encoded film differs from the planned timing or resolution. The previous film was kept.")
-            if any(shot["audio"] for shot in job["shots"]):
+            if sounds or any(shot["audio"] for shot in job["shots"]):
                 try:
                     audio = probe.sequence_editor.strips.new_sound("Check sound", str(part), 2, 1)
                 except RuntimeError as error:

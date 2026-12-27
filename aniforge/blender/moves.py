@@ -651,6 +651,15 @@ class Part:
         self._paths[key] = out
         return out
 
+    def footfalls(self, n):
+        """Return local heel contacts from the same half cycles that plant the feet."""
+        previous = -1
+        for i, (_,turns,_) in enumerate(self._path(n)):
+            half = int(2*turns)
+            if half != previous and (i or turns == 0):
+                yield i/96, half
+            previous = half
+
     def _walk(self, n, local):
         path = self._path(n)
         i = min(max(local, 0) * 96, len(path) - 1.0001) if len(path) > 1 else 0

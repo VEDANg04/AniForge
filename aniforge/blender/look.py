@@ -35,13 +35,21 @@ STYLES.update({
 STYLE = dict(CEL)
 
 
-def use_style(name, scene, art=None):
+def use_style(name, scene, art=None, approach=None):
     """Call it once the size of the picture is set, and before anything is drawn, because the materials read STYLE."""
     if name not in STYLES:
         raise ValueError(f"The style {name!r} is not known. This job was made by another version of AniForge.")
     STYLE.clear()
     STYLE.update({**CEL, **STYLES[name]})
     STYLE["name"] = name
+    STYLE["approach"] = approach
+    if approach == "drawn":
+        STYLE["line"] *= 1.55
+        STYLE["lit"] = max(.32, STYLE["lit"])
+    elif approach == "stylized":
+        STYLE["line"] *= .91
+    elif approach == "hybrid":
+        STYLE["line"] *= 1.21
     if art:
         if STYLE["dots"]:
             # Leave space for midtones on pale sets before applying the halftone screen.
@@ -279,6 +287,9 @@ def _toon():
     nodes, start, end = _group("AniForge Toon", [("Colour", "NodeSocketColor", (1, 1, 1, 1)), ("Shade", "NodeSocketColor", CLOTH_SHADE), ("Rim", "NodeSocketFloat", .5)])
     light = nodes.add("RGBToBW", nodes.add("ShaderToRGB", nodes.add("BsdfDiffuse", (1, 1, 1, 1)).outputs[0]).outputs[0]).outputs[0]
     lit = nodes.math("GREATER_THAN", light, STYLE["lit"])
+    if STYLE.get("approach") == "stylized":
+        lit = nodes.add("MapRange", light, STYLE["lit"]-.045, STYLE["lit"]+.12, 0., 1.,
+                        interpolation_type="SMOOTHSTEP").outputs[0]
     shade = nodes.mix(STYLE["shade"], start.outputs["Colour"], start.outputs["Shade"], "MULTIPLY")
     base = start.outputs["Colour"]
     if "bounce" in STYLE:
@@ -286,7 +297,8 @@ def _toon():
         occluded = nodes.math("LESS_THAN", light, STYLE["lit"] * .45)
         shade = nodes.mix(occluded, shade, STYLE["bounce"], "MULTIPLY")
         level = nodes.math("MINIMUM", 1., nodes.math("MULTIPLY", light, 1.15))
-        base = nodes.mix(level, nodes.mix(1., base, (.74, .75, .87, 1), "MULTIPLY"), base)
+        if STYLE.get("approach") != "drawn":
+            base = nodes.mix(level, nodes.mix(1., base, (.74, .75, .87, 1), "MULTIPLY"), base)
     colour = nodes.mix(lit, shade, base)
     edge = nodes.math("GREATER_THAN", nodes.add("LayerWeight", .5).outputs["Facing"], .80)
     up = nodes.math("GREATER_THAN", nodes.add("SeparateXYZ", nodes.add("NewGeometry").outputs["Normal"]).outputs[2], .15)
@@ -300,6 +312,8 @@ def _toon():
         light_side = nodes.math("GREATER_THAN", incidence, .15)
         strength = nodes.math("MULTIPLY", edge, nodes.math("MULTIPLY", light_side, start.outputs["Rim"]))
         rim = nodes.math("MAXIMUM", strength, nodes.math("MULTIPLY", rim, .32))
+    if STYLE.get("approach") == "drawn":
+        rim = nodes.math("MULTIPLY", rim, .34)
     _finish(nodes, end, nodes.mix(rim, colour, STYLE.get("rim", STYLE.get("edge", (.62, .74, 1, 1)))), lit)
     return nodes.tree
 

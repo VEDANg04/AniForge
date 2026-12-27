@@ -226,7 +226,17 @@ class ShotsPage(Page):
             self.effects[key].clicked.connect(lambda _: self.push_shot())
             grid.addWidget(self.effects[key], number // 2, number % 2)
         panel.box.addLayout(grid)
+        panel.add(button("Sound effects…", self.edit_effects))
         self.column.addWidget(panel)
+
+    def edit_effects(self):
+        if not self.shot:
+            return
+        from .sound_editor import SoundEditor
+        value = self.shot.get("sfx", {})
+        editor = SoundEditor(self, formats.shot_frames(self.shot), value)
+        if editor.exec() and editor.value() != value:
+            self.after(self.app.store.change_shot(self.selected, sfx=editor.value()))
 
     # --- the shot being edited ---
 

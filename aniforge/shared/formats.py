@@ -12,10 +12,12 @@ from pathlib import Path
 
 try:
     from . import motion, world
+    from .sfx import check_sfx
     from .cues import reading
     from .design import check_design
 except ImportError:  # inside Blender these files are not a package
     import motion
+    from sfx import check_sfx
     import world
     from cues import reading
     from design import check_design
@@ -168,7 +170,7 @@ def _check_action(action, where, seconds, characters, problems, known, room):
                 problems.append(f"{where}: {action['move']} would land after the shot has ended.")
 
 
-SHOT_FIELDS = ("visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins")
+SHOT_FIELDS = ("sfx", "visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins")
 
 
 def visible_ids(shot, characters):
@@ -239,6 +241,10 @@ def check_shots(shots, line_ids, characters, max_seconds=DEFAULT_MAX_SECONDS, th
         if not is_number(seconds) or not least <= seconds <= most:
             problems.append(f"{where}: length must be {least:g} to {most:g} seconds, not {seconds!r}.")
             seconds = most
+        try:
+            check_sfx(shot.get("sfx", {}), round(seconds * FPS))
+        except ValueError as error:
+            problems.append(f"{where}: {error}")
         total += seconds
         _known(shot.get("camera"), "cameras", f"{where} camera", problems)
         if not is_number(shot["strength"]) or not 0 <= shot["strength"] <= 1:

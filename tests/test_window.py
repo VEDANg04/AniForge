@@ -881,6 +881,107 @@ def test_local_director_keeps_idea_choices_without_services(qt, window, monkeypa
     dlg = DirectorDialog(window,reopened)
     dlg.reply(None,"")
     assert reopened.data["plan"]["limit"] == 20
-    assert all(s["look"] == "waterlight" for s in reopened.data["plan"]["shots"])
+    assert reopened.data["plan"]["style"] == "waterlight"
+    assert all("look" not in s for s in reopened.data["plan"]["shots"])
     assert not window.store.project["shots"]
     dlg.reject()
+
+
+def test_director_geometry_checks_use_the_units_of_the_correction():
+    from aniforge.app.review_dialog import correction_text
+    retry = dict(frame=12, attempt=1, issue="insufficient headroom")
+    camera = correction_text(dict(retry, action="raise camera", correction_mm=32.5))
+    assert "raise camera" in camera and "32.5 mm" in camera and "beyond reach" not in camera
+    angle = correction_text(dict(retry, action="rotate camera", degrees=-14, excess_mm=0))
+    assert "-14°" in angle and "beyond reach" not in angle
+    locked = correction_text(dict(retry, action="hold", excess_mm=300))
+    assert "hold" in locked and "300 mm beyond reach" in locked
+
+
+def test_director_shows_estimated_wrist_intersections_when_the_socket_passes():
+    from aniforge.app.review_dialog import review_issues
+    contact = dict(frame=24, closure=1, socket_error_mm=8.15, thumb_gap_mm=-3.06, fingers_gap_mm=4.17)
+    report = dict(issues=[], contact=[contact, dict(contact, closure=.2), dict(contact, thumb_gap_mm=None)])
+    assert review_issues(report) == [dict(frame=24, issue="thumb inside estimated wrist by 3.06 mm")]
+    assert not report["issues"]
+
+
+def test_shot_sound_editor_reopen_cancel_undo_and_cache(qt, window, monkeypatch):
+    from aniforge.app.sound_editor import SoundEditor
+
+    store = window.store
+    page = shots(window, "shot_08")
+    before = store.build("preview")
+    old_mark = store._mark(store.project)
+
+    def stage(editor):
+        choose(editor.mode, "manual")
+        choose(editor.sound, "thunder")
+        editor.pan.setValue(-37)
+        editor.frame.setValue(editor.frames-1)
+        editor.add()
+        editor.gain.setValue(82)
+        editor.replace()
+        return 1
+
+    monkeypatch.setattr(SoundEditor, "exec", stage)
+    page.edit_effects()
+    after = store.build("preview")
+    assert [s["key"] for s in after["shots"]] == [s["key"] for s in before["shots"]]
+    assert store._mark(store.project) != old_mark
+    settings = Store(store.folder).shot("shot_08")["sfx"]
+    assert settings == after["shots"][-1]["sfx"]
+    assert settings["cues"] == [dict(sound="thunder", frame=59, level=.82, pan=-.37)]
+
+    def cancel(editor):
+        editor.list.setCurrentRow(0)
+        editor.remove()
+        return 0
+
+    monkeypatch.setattr(SoundEditor, "exec", cancel)
+    page.edit_effects()
+    assert store.shot("shot_08")["sfx"] == settings
+    store.change_shot("shot_08", seconds=1.5)
+    assert store.shot("shot_08")["sfx"]["cues"][0]["frame"] == 35
+    store.undo()
+    assert store.shot("shot_08")["sfx"] == settings
+    store.undo()
+    assert store._mark(store.project) == old_mark
+
+
+def test_sound_audition_stereo_and_accept_without_changes(qt, monkeypatch):
+    from aniforge.app import sound_editor
+    import numpy as np
+
+    class Output:
+        def isNull(self):
+            return False
+
+        def isFormatSupported(self, fmt):
+            return fmt.channelCount() == 2 and fmt.sampleRate() == 48000
+
+    class Sink:
+        def __init__(self, device, fmt, parent):
+            self.stopped = False
+
+        def start(self, buffer):
+            self.audio = np.frombuffer(bytes(buffer.readAll()), dtype="<i2").reshape(-1, 2)
+
+        def stop(self):
+            self.stopped = True
+
+        def deleteLater(self):
+            pass
+
+    monkeypatch.setattr(sound_editor.QMediaDevices, "defaultAudioOutput", Output)
+    monkeypatch.setattr(sound_editor, "QAudioSink", Sink)
+    settings = {"cues":[{"sound":"clash","frame":7}]}
+    editor = sound_editor.SoundEditor(None, 24, settings)
+    editor.list.setCurrentRow(0)
+    editor.pan.setValue(100)
+    editor.listen()
+    sink = editor.output
+    assert not sink.audio[:,0].any() and sink.audio[:,1].any()
+    assert editor.value() == settings
+    editor.accept()
+    assert sink.stopped and not editor.buffer.isOpen()

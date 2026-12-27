@@ -310,7 +310,8 @@ class Studio:
         scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0, 0, 0, 1)
         scene.render.resolution_x, scene.render.resolution_y = job["resolution"]
         art = (job.get("setting") or {}).get("art")
-        use_style(job.get("style", "cel"), scene, art)
+        approach = next(iter(job.get("shots", [])), {}).get("direction_notes", {}).get("approach")
+        use_style(job.get("style", "cel"), scene, art, approach)
         STYLE["directed"] = bool(job.get("shots") and job["shots"][0].get("direction_notes"))
         self.hold = art["hold"] if art else 1 if STYLE["name"] == "jewel" else 2
         scene.render.resolution_percentage, scene.render.fps = 100, job["fps"]
@@ -339,7 +340,7 @@ class Studio:
             STYLE["shade"] *= self.setting["shade"]
             wet = (self.cinematic and self.setting["surface"] in ("stone", "metal", "wood")
                    and bool({"rain", "rain_slow"}.intersection(shot.get("effects", [])))
-                   and not shot.get("detail"))
+                   and not shot.get("detail") and approach != "drawn")
             if wet:
                 scene.eevee.use_raytracing = True
             self.breeze = location(self.scenery, self.setting, wet=wet)
@@ -386,18 +387,19 @@ class Studio:
         if hasattr(person, "clean_face"):
             person.frame_face(view)
 
-    def close_portrait(self, name, yaw=0, smile=0, blink=0, mouth=None, tilt=0):
+    def close_portrait(self, name, yaw=0, smile=0, blink=0, mouth=None, tilt=0, elevation=.045, expression=None):
         person = self.people[name]
         pose = person.moves.sample("idle", 0, person.manner)
         pose["look"] = yaw
         person.stand(pose, (0, 0, 0), 0)
-        person.show(dict(face="smile_soft_eyes" if smile else "calm", strength=smile or 1,
-                         mouth=mouth or {}, blink=blink, look=0, gap=0), 0)
+        person.show(dict(face=expression or ("smile_soft_eyes" if smile else "calm"), strength=smile or 1,
+                         mouth=mouth or {}, blink=blink, look=0,
+                         gap=.31 if expression == "wide_eyes" else 0), 0)
         person.lines(.00085 * STYLE["line"])
         self.sun.rotation_euler = (math.radians(45), 0, math.radians(-56))
         light_faces([person], self.sun)
         target = person.head_point() - Vector((0, 0, .058))
-        self.camera.matrix_world = look_from(target + Vector((0, -1.15, .045)), target, tilt)
+        self.camera.matrix_world = look_from(target + Vector((0, -1.15, elevation)), target, tilt)
         self.camera.data.angle = math.radians(28)
         if hasattr(person, "clean_face"):
             person.frame_face(self.camera.location)
@@ -917,6 +919,23 @@ class Shot:
         for actor in self.actors.values():
             actor.holder.touch(body, [other for other in self.actors.values() if other is not actor])
 
+    def footsteps(self):
+        """Keep the staged stride, including travel distance, actor proportions and hit stops."""
+        from bisect import bisect_left
+        contacts = []
+        for name, actor in self.actors.items():
+            for n, act in enumerate(actor.part.acts):
+                if "gait" not in act["entry"]:
+                    continue
+                for local, step in actor.part.footfalls(n):
+                    when = act["start"] + local
+                    if when >= actor.part._until(n):
+                        continue
+                    frame = bisect_left(self.times, when) - self.first
+                    if 0 <= frame < self.shot["frames"]:
+                        contacts.append((frame, name, act["move"], step))
+        return contacts
+
     def _landings(self):
         """[(film time, place)] of everybody who falls to the ground. If nobody does, of everybody who comes down after a jump."""
         falls, jumps = [], []
@@ -985,7 +1004,8 @@ class Shot:
         busy = self.fight or any(actor.part.doing(self.times[here]) for actor in self.actors.values())
         drawn = here if busy else here // self.studio.hold * self.studio.hold
         if self.performance and not self.fight and not (self.studio.setting or {}).get("art"):
-            drawn = self.first + exposure_frame(number, self.shot["frames"], self.performance.cue)
+            old = exposure_frame(number, self.shot["frames"], self.performance.cue)
+            drawn = self.first + self.performance.sample(number, old)
         t, held = number / FPS, (drawn - self.first) / FPS
         body = self.times[drawn]
         for gust, phase in self.studio.breeze:
@@ -1010,7 +1030,7 @@ class Shot:
                 face["open_hand"] = min(1, since * 5, 1 if entry["loop"] else max(0, (entry["seconds"] - since) * 5))
             self._direct(name, actor, pose, face, held)
             if self.performance:
-                self.performance.act(name, pose, face, held)
+                self.performance.act(name, pose, face, held, number)
             poses[name], faces[name] = pose, face
             strong = self.glow[0] is actor and "energy_glow" in self.effects.names and t >= self.glow[1]
             wind = .35
@@ -1065,6 +1085,8 @@ class Shot:
             camera.data.dof.aperture_fstop = 3.2 if self.shot["camera"] != "wide_two" else 7.1
             if "bounce" in STYLE and self.shot["camera"] not in ("wide_two", "low_side_track", "orbit"):
                 camera.data.dof.aperture_fstop = 2.0 if STYLE["name"] in ("waterlight", "jewel") else 2.8
+            if self.performance and self.performance.rescue:
+                camera.data.dof.aperture_fstop = 6.3 if self.performance.approach == "hybrid" else 9.0
             camera.data.dof.aperture_blades = 7
         else:
             camera.data.dof.use_dof = False

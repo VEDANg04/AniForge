@@ -5,11 +5,14 @@ import math
 import re
 import shutil
 import uuid
+from copy import deepcopy
 from pathlib import Path
 
 from ..config import write_json
 from ..shared import continuity, formats, motion, world
 from ..shared.formats import COLOUR, FPS, SAFE_FILE, is_id, is_number
+from ..shared.sfx import SOUND_VERSION, check_sfx
+from ..shared.timing import retime_tracks
 from ..shared.job import build_job, design_inputs, digest, made_for, measured_voices, takes
 from ..voice.takes import MAX_TAKES, casting_key, saved_voice, said
 
@@ -101,6 +104,9 @@ def _read(folder):
     place = _wrong(project, PROJECT)
     if place is not None:
         raise ValueError(f"Its project.json is damaged at: {', '.join(map(str, place))}.")
+    for shot in project["shots"]:
+        if "sfx" in shot:
+            check_sfx(shot["sfx"], formats.shot_frames(shot))
     return project
 
 
@@ -223,6 +229,11 @@ class Store:
     def change_shot(self, shot_id, **values):
         shots = [{**s, **values} if s["id"] == shot_id else s for s in self.project["shots"]]
         if "seconds" in values:
+            original = self.shot(shot_id)
+            if original and "sfx" in original and "sfx" not in values:
+                revised = next(s for s in shots if s["id"] == shot_id)
+                revised["sfx"] = deepcopy(original["sfx"])
+                retime_tracks(revised, formats.shot_frames(original), formats.shot_frames(revised))
             return self.apply_shots(shots)
         return self.apply({**self.project, "shots": shots})
 
@@ -323,7 +334,9 @@ class Store:
         if any(shot.get("goes_on") is not None for shot in project["shots"]):  # one action over several shots
             played = takes([formats.full_shot(shot) for shot in project["shots"]])
             made.append([played[shot["id"]] for shot in shots])
-        return digest([project["title"] if shot_id is None else "", style, project["seed"],
+        if shot_id is not None:
+            shots = [{k:v for k,v in shot.items() if k != "sfx"} for shot in shots]
+        return digest([[project["title"], SOUND_VERSION] if shot_id is None else "", style, project["seed"],
                        shots, lines, design, *design_inputs({**project, "shots": shots}), *([made] if any(made) else [])])[:16]
 
     def remember_made(self, project, job):

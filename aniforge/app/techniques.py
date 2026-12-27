@@ -20,6 +20,19 @@ def remap(shot, mapping):
     result["effects"] = [e for e in shot["effects"] if e != "title_card"]
     result["actions"] = [dict(who=role(a["who"]), move=a["move"], start=a["start"], target=role(a.get("target")))
                          for a in shot["actions"]]
+    # Keep only validated movement controls and generic starting poses. Prop designs
+    # and references to other shots belong to the originating project.
+    for action, saved in zip(shot["actions"], result["actions"]):
+        if "how" in action:
+            from ..shared.motion import check_how
+            if check_how(action["move"], action["how"]):
+                raise ValueError("Invalid movement controls.")
+            saved["how"] = dict(action["how"])
+    if "begins" in shot:
+        from ..shared.motion import POSTURES
+        if any(posture not in POSTURES for posture in shot["begins"].values()):
+            raise ValueError("Invalid starting posture.")
+        result["begins"] = {role(who): posture for who, posture in shot["begins"].items()}
     result["marks"] = {role(i): dict(x=m["x"], y=m["y"], yaw=m["yaw"], look=role(m.get("look")))
                        for i, m in shot.get("marks", {}).items()}
     result["expressions"] = {role(i): value for i, value in shot.get("expressions", {}).items()}

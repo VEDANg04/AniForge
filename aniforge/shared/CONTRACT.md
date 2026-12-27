@@ -120,3 +120,9 @@ Exit code 0 means everything asked for is on disk.
 ## Values the Windows side fills in
 
 `catalogue.json` has `null` where something must be measured: `clip` and `seconds` for the original 20 moves, and `contact` and `reach` for the 7 attacks. Eight additional procedural gestures have durations in the catalogue and need no external clip. In `parts`, set `verified` to `true` once an item has been loaded and its licence page is saved.
+
+## Shot sound
+
+An optional shot field `sfx` carries sound direction. The default is `{"mode":"anime","level":1,"cues":[]}`. Modes are `anime`, `natural`, `manual` and `off`. Each of up to 64 cues supplies a `sound` from `sfx.CUES` and a zero-based integer `frame` within this shot. Cue and shot `level` are linear factors from 0 to 2, default 1. Optional `pan` ranges from -1 (left) to 1 (right), default 0. The mixer uses stereo 48 kHz PCM. At 24 fps each picture covers 2,000 samples per channel.
+
+The film and review keys include sound settings and the sound version. Picture keys exclude them. Increment `SOUND_VERSION` for incompatible changes to the mix. New renders keep staged footsteps in the shot's `done.json` as [frame, actor, move, half-cycle] records. Older caches use an estimate from the movement path. A full preview or final export assembles sound after rendering the images.
