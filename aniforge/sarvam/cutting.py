@@ -17,6 +17,8 @@ BEFORE, AFTER = .62, .95  # seconds of a picture before anything happens, such a
 STEP = .08  # seconds after the start of a movement: a cut in the middle of a movement is hardly noticed
 FLASH = .34  # seconds that a blow is seen from very near after it has landed
 SOON, AGAIN = .16, .10  # seconds before a blow at which the film cuts, and how much of it is shown once more
+MOST_AGAIN = .9  # seconds of an action that may be shown twice
+LANDS = .09  # seconds after a blow at which the film cuts to a hand or a foot, which then shows the blow once more. Nobody understands a kick from a boot alone
 LONG = 4.4  # seconds that an audience likes to look at small people
 STRONG = ("happy", "proud", "angry", "hard", "fast")  # who acts like this is seen from below
 TURNED = {"front": "quarter", "quarter": "side", "side": "quarter", "behind": "quarter", "partner": "quarter"}
@@ -35,39 +37,45 @@ def moments(views, spans, seconds, speaks=None, over=None, struck=None):
 
     speaks: when a line begins. The recording belongs to the last picture, so nothing cuts into the voice. over: when everything has happened.
     struck: {number of an action: who is hit}."""
-    out, blows, last = [[0.0, 0.0, views[0]]], {number: hit for number, (_, hit, _) in spans.items() if hit is not None}, views[0].get("from_act") or 1
-    looks = around(views, max(spans, default=0))[0] > 0
+    blows, last = {number: hit for number, (_, hit, _) in spans.items() if hit is not None}, views[0].get("from_act") or 1
+    looks, on_frame = around(views, max(spans, default=0))[0] > 0, lambda time: round(time * FPS) / FPS  # a cut is between two frames
+    out, over_at = [(0.0, 0.0, views[0])], None  # over_at: the blow itself is a flash. Then everybody wants to see what it has done
     for place, view in enumerate(views[1:], 1):
-        number, again = view.get("from_act") or 1, 0.0
+        number, (cut, twice, before) = view.get("from_act") or 1, out[-1]
         start, hit, end = spans.get(number, (None, None, None))
+        soonest = max(cut, cut - twice + LEAST[before["size"]])  # the picture before has to be long enough, too
         if view.get("on_hit") and hit is None and blows:  # the duck or the fall that belongs to a blow
             hit = blows[min(blows, key=lambda n: (abs(n - number), n))]
         if view.get("on_hit") and hit is not None:
-            at, again = hit - SOON, AGAIN
-        elif start is None:
-            if over is None or number <= max(spans, default=0):
+            part = view["show"] in PARTS
+            begins, at = hit - SOON - (0 if part else AGAIN), max(hit + LANDS if part else hit - SOON, soonest)
+            again = at - begins  # if there is no time for a cut before the blow, the audience sees it first as a whole and then once more from here
+            if again > MOST_AGAIN:
                 continue
-            at = over - STEP
-        elif number == last and not (looks and place == 1):  # the same action again: in the middle of it
-            at = start + .45 * (end - start)
         else:
-            at = max(0.0, start - .06) if number == 1 else start + STEP
-        struck_now = out[-1][2].get("on_hit") and out[-1][2]["size"] not in ("far", "whole") and place > 1
-        if struck_now:  # the blow itself is a flash. Then everybody wants to see what it has done
-            at = min(at, out[-1][0] + SOON + FLASH)
-        before, last = out[-1], number
-        if at < before[0] + LEAST[before[2]["size"]] - .02:
-            if at < before[0] + .2:
+            again = 0.0
+            if start is None:
+                if over is None or number <= max(spans, default=0):
+                    continue
+                at = over - STEP
+            elif number == last and not (looks and place == 1):  # the same action again: in the middle of it
+                at = start + .45 * (end - start)
+            else:
+                at = max(0.0, start - .06) if number == 1 else start + STEP
+            if over_at is not None:
+                at = min(at, over_at)
+            elif at < cut + .2:
                 continue  # both want the same moment, and the first one was there before
-            at, again = before[0] + LEAST[before[2]["size"]], 0.0
+            at = max(at, soonest)
+        last = number
         if at > seconds - max(LEFT, LEAST[view["size"]] - again) or speaks is not None and at > speaks - .04:
             continue
-        out.append([round(at * FPS) / FPS, round(again * FPS) / FPS, view])  # a cut is between two frames
-    at, _, view = out[-1]
-    if view.get("on_hit") and view["size"] not in ("far", "whole") and at > 0 and seconds - at > SOON + FLASH + .7 and speaks is None:  # nothing was asked for after the flash
-        number = min(blows, key=lambda n: abs(blows[n] - at - SOON), default=None)
-        out.append([round((at + SOON + FLASH) * FPS) / FPS, 0.0, {**view, "on": (struck or {}).get(number) or view.get("on"), "show": "one", "size": "whole", "side": "quarter", "height": "ground", "lens": "wide", "tilt": "slight", "move": "hand_held", "on_hit": False}])
-    return [tuple(one) for one in out]
+        out.append((on_frame(at), on_frame(again), view))
+        over_at = max(at, hit + FLASH) if view.get("on_hit") and hit is not None and view["size"] not in ("far", "whole") else None
+    if over_at is not None and seconds - over_at > .7 and speaks is None:  # nothing was asked for after the flash
+        view, number = out[-1][2], min(blows, key=lambda n: abs(blows[n] + FLASH - over_at))
+        out.append((on_frame(over_at), 0.0, {**view, "on": (struck or {}).get(number) or view.get("on"), "show": "one", "size": "whole", "side": "quarter", "height": "ground", "lens": "wide", "tilt": "slight", "move": "hand_held", "on_hit": False}))
+    return out
 
 
 def _seen(view, who, target):
@@ -137,11 +145,15 @@ def nearer(cuts, acts, spans, seconds):
 
 
 def both(cuts, acts, spans, seconds):
-    """Until a blow has landed, a picture from head to foot shows the two who fight, or half of the other one would stand at its edge. Afterwards it may be about one of them."""
-    out = []
+    """Until a blow has landed, a picture from head to foot shows the two who fight, or half of the other one would stand at its edge. Afterwards it may be about one of them.
+
+    Whoever goes to somebody arrives there in the picture: otherwise nobody knows where the girl is running to."""
+    out, kind = [], lambda act: ACTIONS[act["do"]]["kind"]
     for (at, again, view), stop in zip(cuts, [at for at, _, _ in cuts[1:]] + [seconds]):
-        waits = [min(stop, spans[act["n"]][1]) - max(at, spans[act["n"]][0]) for act in acts if act.get("target") and act["n"] in spans and spans[act["n"]][1] is not None and ACTIONS[act["do"]]["kind"] == "attack"]
-        if view["size"] in ("far", "whole") and view["show"] in ("one", "partner") and max(waits, default=0) > .2:
+        two = [(act, *spans[act["n"]]) for act in acts if act.get("target") and act["n"] in spans]
+        fights = any(kind(act) == "attack" and hit is not None and min(stop, hit) - max(at, start) > .2 for act, start, hit, _ in two)
+        arrives = any(kind(act) == "travel" and act.get("to") == "partner" and at < end - .2 <= stop for act, _, _, end in two)
+        if view["size"] in ("far", "whole") and view["show"] in ("one", "partner") and (fights or arrives):
             view = {**view, "show": "all", "side": "quarter" if view["side"] == "partner" else view["side"]}
         out.append((at, again, view))
     return out

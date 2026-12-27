@@ -356,20 +356,21 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
             word, body = ACTIONS[act["do"]], bodies[act["who"]]
             if word.get("gives") and act["target"]:
                 bodies[act["target"]].thing, body.thing = body.thing, None
-            elif act["do"] == "throw" and any(one["do"] == "catch" for one in acts):
-                bodies[act["target"]].thing, body.thing = body.thing, None
+            elif act["do"] == "throw" and (catches := next((one["who"] for one in acts if one["do"] == "catch" and one["who"] != act["who"]), None)):
+                bodies[catches].thing, body.thing = body.thing, None
             elif word.get("loses"):
                 body.thing = None
         goes_on = actions and actions[-1]["how"].get("moving") and actions[-1]["move"] in motion.SPEED  # the cut comes while they still run
         seconds = max(long + (after if goes_on else max(after, TAIL * tempo)), 1.2, OPENING * tempo if number == 1 and opening else 0)
         speaks = _voice(actions, line["who"]) if line else None
-        if line:
-            seconds = max(seconds, speaks + speaking_seconds(line["text"]) + .1)
-        if seconds > formats.MAX_SHOT:
-            if seconds > formats.MAX_SHOT + .8:
+        spoken_until = min(formats.MAX_DIALOGUE, speaks + speaking_seconds(line["text"]) + .1) if line else 0
+        seconds, most = max(seconds, spoken_until), max(formats.MAX_SHOT, spoken_until)
+        if seconds > most:
+            if seconds > most + .8:
                 problems.append(f"{where} takes {seconds:.1f} seconds. No shot may be longer than {formats.MAX_SHOT:g}. Split it into two shots.")
-            seconds = formats.MAX_SHOT
-        actions = [a for a in actions if a["start"] < seconds - .25]
+            seconds = most
+        lands = lambda a: ACTIONS[a["move"]]["contact"] + .1 if ACTIONS[a["move"]]["kind"] == "attack" and a["target"] else .25
+        actions = [a for a in actions if a["start"] < seconds - lands(a)]  # a blow that would land after the end is left out
         spans = _spans(acts, actions)
         actions = [{key: value for key, value in a.items() if key != "n"} for a in actions]
         shots += _filmed(raw, {"actions": actions, "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long)
@@ -418,7 +419,7 @@ def _voice(actions, speaker):
 
 
 def fit(score, lines, characters, things, animals, limit):
-    """The same scene in the time that there is: first everybody is a little quicker, and only then the shots go that matter least.
+    """The same scene in the time that there is: first everybody is a little quicker, then the shots go that matter least, and at last every shot has only one picture.
 
     Returns (shots, problems, how many shots were left out)."""
     score, out = list(score), 0
@@ -433,10 +434,16 @@ def fit(score, lines, characters, things, animals, limit):
                 return shots, problems, out
         weight = lambda n: (score[n]["line"] is not None, any(ACTIONS[act["do"]]["kind"] not in ("acting", "whole") for act in score[n]["acts"]), len(score[n]["acts"]))
         spare = [n for n in range(1, len(score) - 1) if score[n]["line"] is None]
-        if not spare:
+        if spare:
+            score.pop(min(spare, key=weight))
+            out += 1
+        elif any(len(shot["views"]) > 1 for shot in score):  # a look before and after takes time
+            score = [{**shot, "views": shot["views"][:1]} for shot in score]
+        elif any(len(shot["acts"]) > 1 for shot in score):  # the shot in which most happens tells less
+            n = max(range(len(score)), key=lambda n: len(score[n]["acts"]))
+            score[n] = {**score[n], "acts": score[n]["acts"][:-1]}
+        else:
             return shots, problems, out
-        score.pop(min(spare, key=weight))
-        out += 1
 
 
 def speaking_seconds(text):

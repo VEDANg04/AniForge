@@ -18,6 +18,7 @@ from view import NEARER, PARTS, tidy
 
 FOV = {"extreme": 90.0, "wide": 64.0, "normal": 40.0, "long": 21.0}
 FILL = {"far": .50, "whole": .82, "half": .92, "face": .80, "detail": .66}  # the share of the picture that the subject may fill
+ROOM = {"far": .10, "whole": .11, "half": .14, "face": .13}  # the share of the picture by which somebody stands aside, so that there is room in front of the eyes
 CLOSER = 1.35  # how much larger a face, an eye or a hand gets when the camera goes nearer: there is no smaller size than these
 NEAR = {"far": 2.2, "whole": 1.0, "half": .62, "face": .46, "detail": .30}  # metres that the camera stays away from it at least
 LEVEL = {"ground": .16, "low": .42}  # height of the camera, for a grown-up
@@ -25,7 +26,6 @@ LOWEST = .13  # metres above the ground
 RISE = {"high": -33.0, "top": -74.0}  # degrees that it looks up
 UP_AT_A_FACE, UP_AT_A_PART = {"ground": 36.0, "low": 22.0}, {"ground": 20.0, "low": 12.0}  # a hand from straight below is only a hand in front of the sky
 TILT = {"none": 0.0, "slight": 7.0, "strong": 16.0}
-PART = {FACE: "face", HALF: "half", WHOLE: "whole"}
 SIZES = {"far": WHOLE, "whole": WHOLE, "half": HALF, "face": FACE, "detail": FACE}
 EDGE = {WHOLE: .9, HALF: .6, FACE: .3}  # how much it disturbs if a part of somebody else stands at the edge of the picture
 LIMBS = {"hand": ("lh", "rh"), "foot": ("lf", "rf")}
@@ -40,6 +40,17 @@ class NoPlace(Exception):
 
 def round_turn(angle):
     return (angle + 180) % 360 - 180
+
+
+def worn(person):
+    """The design of somebody who wears clothes. A fox has the same fields, but they mean nothing there."""
+    design = getattr(person, "design", None) or {}
+    return design if design.get("stance") in ("person", "upright") else {}
+
+
+def skirted(person):
+    """Whether no camera may look at somebody from below: in a dress, or an imported character, of whose clothes we know nothing."""
+    return type(person).__module__ == "imported" or worn(person).get("outfit") == "dress"
 
 
 def gaps(eye, spot, starts, ends):
@@ -79,10 +90,12 @@ class View:
         # It stands still and waits for something that comes at the audience, or strikes. Before and after that moment this may leave the picture.
         self.daring = bool(waited) and (view["side"] == "partner" or view["move"] == "still" and (view["lens"] == "extreme" or self.strikes))
         self.reach = self._reach()
+        self.gaze = np.mean([self.lead.frames[n]["face"] + self.lead.frames[n]["ahead"] for n in self.frames], 0) / 2
         self.lies = np.mean([tipped(self.lead.poses[n]) > 50 for n in self.frames]) > .6
         self.fov = FOV[view["lens"]]
         self.leaps = {id(one): self._leaps(one.poses) for one in self.seen} if SIZES[view["size"]] == WHOLE else {}
         self.touched = self._touched()
+        self.room = 1.0
         self.shown = {size: [self._what(n, size) for n in self.frames] for size in {view["size"], NEARER[view["size"]]}}
         self.sample = sorted({round(f * (self.count - 1)) for f in (0, .25, .5, .75, 1)} | {min(self.count - 1, round(self.moment * FPS))})
         self.place = self._best()
@@ -210,12 +223,15 @@ class View:
             way = self.other.frames[self.first]["head"] - self.lead.frames[self.first]["head"]
             bases = (math.degrees(math.atan2(way[0], -way[1])),)
         else:
-            facing = math.degrees(math.atan2(middle["ahead"][0], -middle["ahead"][1]))
+            ahead = middle["ahead"]
+            if self.blows and self.other:  # whoever strikes may spin round, but the blow goes to the other one
+                ahead = self.other.frames[self.first]["hips"] - self.lead.frames[self.first]["hips"]
+            facing = math.degrees(math.atan2(ahead[0], -ahead[1]))
             if self.lies:  # beside the body, never along it
                 side = "quarter" if side in ("quarter", "behind") else "front"
             bases = {"front": (facing,), "quarter": (facing - 35, facing + 35)}[side] if self.lies else {"front": (facing,), "quarter": (facing - 42, facing + 42), "side": (facing - 84, facing + 84), "behind": (facing - 152, facing + 152)}[side]
         if anywhere:
-            return [(turn, min(60, *(abs(round_turn(turn - base)) for base in bases), 60)) for turn in range(-88, 89, 11)]
+            return [(turn, min(60, *(abs(round_turn(turn - base)) for base in bases))) for turn in range(-88, 89, 11)]
         out = []
         for base in bases:
             for off in (0, -10, 10, -20, 20, -32, 32):
@@ -231,9 +247,9 @@ class View:
 
     def _heights(self):
         at = self.view["height"]
-        if at == "ground" and any(getattr(one.person, "design", {}).get("body") in ("girl", "boy") for one in self.seen):
+        if at == "ground" and any(worn(one.person).get("body") in ("girl", "boy") for one in self.seen):
             at = "low"
-        if at in ("ground", "low") and any(getattr(one.person, "design", {}).get("outfit") == "dress" for one in self.actors):
+        if at in ("ground", "low") and any(skirted(one.person) for one in self.actors):
             at = "level"
         if self.lies and SIZES[self.view["size"]] != WHOLE and self.view["show"] not in PARTS:  # a face that looks at the sky
             return [("high", .1), ("top", 0.0), (at, .4)]
@@ -248,7 +264,14 @@ class View:
         """(place, degrees that the camera looks up) for these points. height: a word. rise: the angle, if it is known already. k: the frame, if the points are those of one frame. closer: how much larger they are than usual."""
         fov, fill, least = self.fov, FILL[size] * closer, max(NEAR["detail" if closer > 1 else size] * (.5 + .5 * self.size), self.reach)
         turned, middle = math.radians(roll), (points.min(0) + points.max(0)) / 2
-        place = lambda up: stand(points, turn, up, fov, fill, least, self.aspect, .5, turned)
+
+        def place(up):
+            at = stand(points, turn, up, fov, fill, least, self.aspect, .5, turned)
+            if len(self.seen) > 1 or self.view["show"] in PARTS or self.through or size not in ROOM or self.lies:
+                return at
+            right, _, ahead = axes(turn, up)
+            wide = 2 * float((middle - at) @ ahead) * math.tan(math.radians(fov) / 2)
+            return at + right * wide * self.room * ROOM[size] * max(-1.0, min(1.0, 1.5 * float(self.gaze @ right)))
         if rise is not None:
             return place(rise), rise
         rise = RISE.get(height) or SIZES[size] == FACE and (UP_AT_A_PART if self.view["show"] in PARTS else UP_AT_A_FACE).get(height)  # a face is seen from above or below by an angle, and a body from a height
@@ -279,16 +302,29 @@ class View:
     # --- what can be seen from there ---
 
     def _hidden(self, eye, frame, spot, owner, soft=1.0):
-        """1 if a body stands between the camera and a spot, or the camera is inside a body."""
+        """1 if a body stands between the camera and a spot, or the camera is inside a body. soft: how thick the own body counts, which is always near the spot."""
         for one in self.actors:
             if one is self.through:
                 continue
             starts, ends, wide = one.frames[frame]["bones"]
             near, along = gaps(eye, spot, starts, ends)
             clear = (along > .97) if one is owner else (along > .985)  # the surface of the spot itself does not hide it
-            if np.any((near < wide * soft) & ~clear):
+            if np.any((near < wide * (soft if one is owner else 1.0)) & ~clear):
                 return 1.0
         return 0.0
+
+    def _in_front(self, eye, frame, spot, turn, rise, roll):
+        """The share of the picture that is covered by the bodies of others who stand nearer than the hand or the foot that it is about."""
+        right, up, ahead = axes(turn, rise, math.radians(roll))
+        wide, deep, covered = math.tan(math.radians(self.fov) / 2), .85 * float((spot - eye) @ ahead), 0
+        others = [one.frames[frame]["bones"] for one in self.actors if one is not self.lead and one is not self.through]
+        if not others or deep < .05:
+            return 0.0
+        spots = [(x, y) for x in (-.8, -.4, 0, .4, .8) for y in (-.75, -.25, .25, .75)]
+        for x, y in spots:
+            end = eye + (ahead + right * x * wide + up * y * wide / self.aspect) * deep
+            covered += any(np.any(gaps(eye, end, starts, ends)[0] < thick) for starts, ends, thick in others)
+        return covered / len(spots)
 
     def _wall(self, eye, spot):
         """Whether something of the place stands between the camera and a spot."""
@@ -300,13 +336,13 @@ class View:
         return float(found[0] is not None and found[0].z > .08)
 
     def _upright(self, turn, height):
-        """How far the camera is turned about its own axis for somebody who lies there, so that the top of the head is near the top of the picture."""
+        """How far the camera is turned about its own axis for somebody who lies there: half of the way, so that the body goes across the picture. Quite upright, it would seem to stand in front of a wall."""
         if not self.lies or height not in RISE or SIZES[self.view["size"]] == WHOLE:
             return 0.0
         now = self.lead.frames[self.first + self.count // 2]
         right, up, _ = axes(turn, RISE[height])
         along = now["head"] - now["hips"]
-        return -.86 * math.degrees(math.atan2(float(along @ right), float(along @ up)))
+        return -.5 * math.degrees(math.atan2(float(along @ right), float(along @ up)))
 
     def _place_behind(self, eye, turn, rise, roll, fov):
         """The share of the picture in which something of the place can be seen, and not only ground and sky."""
@@ -334,7 +370,7 @@ class View:
             down = tipped(pose) > 50 or hips[2] < .4 * one.size and eye[2] < now["head"][2] - .3 * one.size and self.view["size"] != "detail"
             if down and above < 24 and toward < 46:
                 return True
-            if getattr(one.person, "design", {}).get("outfit") == "dress" and eye[2] < .75 * hips[2]:
+            if skirted(one.person) and eye[2] < .75 * hips[2]:
                 return True
         return False
 
@@ -357,7 +393,7 @@ class View:
 
     def _judge(self, turn, height, roll):
         """How bad a place is. 0 would be perfect."""
-        view, size, bad, terms = self.view, self.view["size"], 0.0, {}
+        view, size, terms = self.view, self.view["size"], {}
 
         def add(name, much):
             terms[name] = terms.get(name, 0.0) + much
@@ -385,6 +421,7 @@ class View:
                 if view["show"] in PARTS:
                     spot, _ = self._part(n)
                     add("hidden", 3 * share * self._hidden(eye, n, spot, one, .7))
+                    add("front", 2.0 * share * max(0.0, self._in_front(eye, n, spot, turned, rise, roll) - .10))
                     if size == "half":
                         add("hidden", 1.2 * share * self._hidden(eye, n, now["head"], one, .8))
                     if view["show"] != "foot" and self.lead.holder.thing is not None and self.lead.holder.thing.hold == "body":  # strings are seen from the front
@@ -401,7 +438,7 @@ class View:
                         add("hidden", 1.2 * share * weight * self._hidden(eye, n, now["chest"], one, .8))
                 add("wall", 4 * share * self._wall(eye, now["head"] if view["show"] not in PARTS else self._part(n)[0]))
                 if view["side"] != "behind" and view["show"] not in PARTS:
-                    add("face", (1.4 if SIZES[size] != WHOLE else .5) * share * weight * max(0.0, min(1.0, (self._away(eye, now) - 62) / 50)))
+                    add("face", (1.4 if SIZES[size] != WHOLE else .5 if "knees" in now else 1.0) * share * weight * max(0.0, min(1.0, (self._away(eye, now) - 62) / 50)))
                 if SIZES[size] == WHOLE and "limbs" in now and len(now["limbs"]) == 4:  # arms and legs that stand out from the body can be read
                     right, up, _ = axes(turned, rise, math.radians(roll))
                     flat = lambda p: np.array((p @ right, p @ up))
@@ -441,6 +478,13 @@ class View:
             fine = [one for one in found if not faults(one[4])]
             _, turn, height, roll, self.terms = (fine or found)[0]
             if fine:
+                if self.terms.get("edge", 0) > .08:  # the room in front of somebody can be where the other one stands, of whom only a part would be seen
+                    self.room = 0.0
+                    bad, terms = self._judge(turn, height, roll)
+                    if bad + .1 < sum(self.terms.values()):
+                        self.terms = terms
+                    else:
+                        self.room = 1.0
                 return turn, height, roll
         raise NoPlace(faults(self.terms)[0])
 

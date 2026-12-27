@@ -2,6 +2,36 @@
 
 Updated 27 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## Film quality, stage 3: the camera, Mac side, 27 December
+
+Until now a shot had one of 12 cameras, mostly level and from the side, every shot was one picture, and none could show a hand, a foot or only the eyes. Now the director describes every picture in words: what is seen, how large, from where, from which height, through which lens, how tilted, and how the camera moves. **The model never writes where a camera stands.** This computer tries up to 28 places that fit the words, or all sides if none of them is good, measures what can be seen from each, and takes the best. That costs no request.
+
+| Item | Result |
+|---|---|
+| One action in several pictures | Works. A blow is shown by up to four pictures: the eyes before it, both fighters from head to foot, the blow itself from very near or through the eyes of the other one, and what it did. The film cuts shortly before a blow lands. A hand or a foot from very near shows the blow once more, after it was seen as a whole. Pictures without speech last 0.4 seconds or more |
+| What the app puts right by itself | The first picture shows the place. A fight, fall, jump or run is seen from head to foot for nearly half of its time. No cut looks away before half of an action was seen. Until a blow lands both fighters are in the picture. Whoever speaks is seen. Two pictures in a row are never alike. Calm scenes keep at most two pictures, and a long picture from far away goes nearer when somebody begins something. Whoever is alone in a picture has room in front of the eyes |
+| Any answer of the model | 600 random directions became 600 films that pass the checks. Before, 6 in 100 lost the whole direction, for example because one blow would have landed after the end of its shot. A smaller version is a test |
+| The **Shots** screen | Shows the camera as a sentence and as eight fields. A new choice wins, and a word that contradicts it changes with it. Undo works. If no place fits, a simple camera is used and the screen says why, for example because a wall is in the way |
+| "Ask Sarvam for a change" for an action with several pictures | Works, tried twice with the real model on the duel. "Film this picture from straight above" changed only that picture (0.13 credits). "She should block the sword instead of ducking, and then kick him away. Show it in three pictures" gave a new action with three pictures (0.29). The window lists only what is different |
+| Another length, or deleting a picture, in the middle of an action | Works. Only the cut moves, and a deleted picture leaves its part to the next one. Before, a duck could have come too late for the sword |
+| Five complete scenes, the same as in stage 2, typed into the app window | Works, 5 of 5. As long as before, but 69 pictures instead of 37, 2.3 seconds each instead of 4.2, the shortest 0.46, and 43 different cameras instead of 9. Every picture was looked at in eight steps. The last improvements of the cuts were applied to three of the films from the saved answers of the models, without new requests |
+| Whole films as a viewer sees them, measured without drawing (`tests/probe_film.py`) | Works for the five films, no problem in 69 pictures: what the words name is in the picture and nothing stands in front of it, every blow is seen, whoever speaks is seen, the camera does not jump, is not in the ground, in a wall or in a body, and stays on its side of the stage. The check found all five kinds of cameras that were broken on purpose |
+| The blind viewer | Events understood: station 73 %, robot 68 %, football 68 %, duel 57 and 68 % in two drawings, guitar 56 %. Stage 2 had 77, 62, 71, 68 and 72 %. **So for this judge the new camera makes the films no easier to understand, and rather a little harder.** It only sees still pictures, and with quick cuts it gets fewer of each movement. It still helped: a girl ran "towards nobody", because only she was in the picture, and nobody understood a sweep that was cut to a boot too early. Both are changed, and football went from 44 to 68 %. A part of that may be luck, because this judge is not steady |
+| Cost | This stage used 14 credits, for 14 runs from an idea to a script, two rounds of plans before that, 8 visits of the blind viewer and two changes of a shot. The guitar film with its script, look, place and guitar cost 0.44. 67 of the 100 credits for all stages are used |
+| Drawing time, nothing else running | 235 seconds for a duel of 747 frames, which is 0.31 seconds for a picture. Before stage 1 it was 0.28, after stage 2 0.33. The search for the camera is included |
+| Imported characters and those of the character maker | Work, tried with one scene of ten pictures in Blender, not in a whole film. The camera never looks up at an imported character, because nobody knows whether they wear a skirt |
+| Full quality | One shot of the duel drawn in 1920 x 1080. The whole films were only drawn as previews |
+
+**Found by looking at the films, and fixed:** a fox was filmed from its side as if it wore a dress, because its design has a field for clothes that means nothing for a fox. The winner jumped up and cheered, and the film showed the loser meanwhile. Half of a fighter stood at the edge of the picture. A foot that kicks was filmed where the body stood, so the picture was empty. A hand was filmed from behind the fox that sniffed at it. A camera that rises jerked when somebody landed. An old man who lay on his back seemed to stand in front of a wall. Two pictures of somebody who lies there were nearly the same. "Goes nearer" went farther away from a face. Whoever stood up in a picture through the eyes of the other one lost the head, **and our own check had the same blind spot as the camera**, so it now also asks a simple question: is the head in the picture?
+
+**Found in the script, not in the camera:** a model gave the words of the brother to the sister, and in the next try wrote "[growl]" instead of the words that the user had put in quotation marks. Words in quotation marks are now taken as they are, and "He says" decides who speaks if there is only one man. A guitar that lay on the ground first was built as a thing that stays there, and the boy played the air. What somebody does with an object now says how it is held.
+
+**Old films:** three shots of the stage 2 films, 262 pictures, drawn again, are the same as with the code of `main`, pixel by pixel. They keep the 12 old cameras.
+
+**Still weak:** the places. Behind a close face there is often only a plain wall or a hill, and the same scene once got a dark, empty football ground. A sword that is pointed at the audience cannot be seen, because it is only a dot. Whether the cuts are exciting depends on the answer of the model, which is different every time.
+
+**Untested:** Windows. Films in Hindi and Marathi with the new camera. No owner has seen these films yet.
+
 ## Film quality, stage 2: bodies that act, objects, and a camera that shows it, Mac side, 27 December
 
 **The first version of this stage was bad, and an owner rejected it.** On 26 December a language model wrote where hands and feet go at every moment of a film. It cannot see a body. Its numbers were valid and the movement made no sense: a man lay folded on his head, a goalkeeper squatted for no reason, a fox stood still for a whole film. **All tests passed, because they only measured geometry:** nobody in the ground, every blow touches, the sword stays in the hand. No test asked whether anybody understands the film, and only one picture in 18 had been looked at. That code is gone.
@@ -24,7 +54,7 @@ Now the model only directs with words. It gets the whole scene and picks from 11
 
 **Still weak:** the places. Walls are plain boxes, a paper lantern may hang where none belongs, and the end of the platform is empty. There is no plain shirt or jersey, so a football shirt becomes an open jacket. Long coats and robes cut through a knee when somebody kneels. Two swords can cross in front of two people who only stand there. These belong to the stages for places and for characters.
 
-**Untested:** Windows. Hindi and Marathi films with the new directing. No owner has seen these films yet.
+**Untested:** Windows. Hindi and Marathi films with the new directing. The Mac owner has seen the five films and approved them.
 
 ## Film quality, stage 1: smooth movement, Mac side, 26 December
 

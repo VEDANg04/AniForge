@@ -2,6 +2,7 @@
 
 import copy
 import json
+import random
 import subprocess
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pytest
 
 from aniforge.sarvam import choreographer, director, staging
 from aniforge.sarvam.client import SarvamError
-from aniforge.shared import formats, motion, world
+from aniforge.shared import formats, motion, view, world
 from aniforge.shared.design import blank
 from aniforge.shared.job import build_job, takes, together
 
@@ -223,6 +224,26 @@ def test_a_film_that_is_too_long_gets_quicker_before_it_loses_a_shot():
     assert "seconds" not in blow["how"]  # a blow keeps its force
     _, film = script(limit=whole * .55)
     assert len(film["scenes"]) < 6 and any("left out" in note for note in film["notes"]) and [one["line"] for one in film["scenes"] if one["line"]] == ["line_01", "line_02"]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_any_answer_of_the_director_becomes_a_film(seed):
+    """Whatever is written in the right form is put right here, or left out. Nobody loses the whole direction because of one blow that comes too late."""
+    r = random.Random(seed)
+    any_of, maybe = lambda key: r.choice(list(view.FIELDS[key])), lambda names: r.choice(("none", *names))
+    for _ in range(25):
+        shots = []
+        for n in range(r.randint(3, 8)):
+            acts = [act(r.randint(1, 2), r.choice(list(motion.ACTIONS)), r.choice(("then", "then", "with")), to=maybe(motion.TO), manner=maybe(motion.MANNERS), at=maybe(motion.HEIGHTS), side=maybe(motion.SIDES), metres=r.choice((0, 2, 9)), thing=r.randint(0, 2)) for _ in range(r.randint(1, 6))]
+            views = [seen(r.randint(1, 2), r.choice(choreographer.SHOWS), *map(any_of, ("size", "side", "height", "lens", "tilt", "move")), r.randint(1, len(acts) + 1), r.random() < .3) for _ in range(r.randint(1, 4))]
+            shots.append(shot(f"Shot {n}", *acts, visible=r.choice(([1, 2], [1], [2])), stand=r.choice(choreographer.STANDS), apart=r.choice(list(staging.APART)), first=r.randint(0, 2), start=(r.choice(choreographer.STARTS), r.choice(choreographer.STARTS)), views=views))
+        for number, n in enumerate(sorted(r.sample(range(len(shots)), 2)), 1):
+            shots[n]["line"] = number
+        _, film = script(limit=r.choice((25, 40, 60)), scene={**ANSWER, "shots": shots})
+        assert not any("simple moves" in note for note in film["notes"]) and formats.check_shots(film["shots"], ["line_01", "line_02"], ["asha", "bela"], None, film["things"]) == []
+        for one, speaker in ((next(one for one in film["shots"] if one["line"] == line), who) for line, who in (("line_01", "asha"), ("line_02", "bela"))):
+            assert one["view"]["show"] == "all" or one["view"]["show"] == "one" and one["focus_on"] == speaker
+            assert together(film["shots"], one["id"])[-1] == one["id"]  # nothing cuts into a voice
 
 
 def test_animals_do_what_they_can_and_start_as_the_scene_says():

@@ -70,7 +70,10 @@ def words(look, shot, frame, eye, seen):
         spots = seen(look.shown[NEARER[view["size"]] if near else view["size"]][frame])
     share = sum(-.03 <= p.x <= 1.03 and -.03 <= p.y <= 1.03 and p.z > 0 for p in spots) / len(spots)
     part = Vector(look._part(frame + look.first)[0]) if view["show"] in PARTS else Vector(now["head"] + now["face"] * .08 * now["big"])
-    return share, None if view["show"] in PARTS and not look.strikes else in_front(eye, part, look.names[id(look.lead)])
+    front = None if view["show"] in PARTS and not look.strikes else in_front(eye, part, look.names[id(look.lead)])
+    if front and view["show"] in PARTS and look.other and front.startswith(f"{look.names[id(look.other)]} "):
+        front = None  # a foot that hits a leg may be behind this leg
+    return share, front
 
 
 for shot in job["shots"]:

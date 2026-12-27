@@ -92,6 +92,8 @@ def test_until_a_blow_lands_both_are_in_the_picture_from_head_to_foot():
     assert cuts[0][2]["show"] == "all" and cuts[1][2]["show"] == "one" and cuts[2][2]["show"] == "one"  # half of a fighter at the edge says nothing, but afterwards it may be about one of them
     run = film(wish(show="one", size="whole", on="a"), acts=[dict(who="a", do="run", target=None, n=1)], spans={1: (0, None, 3)}, seconds=3)
     assert run[0][2]["show"] == "one"  # nobody fights here
+    towards = film(wish(show="one", size="whole", on="a"), acts=[dict(who="a", do="run", target="b", to="partner", n=1)], spans={1: (0, None, 2)}, seconds=2.4)
+    assert towards[0][2]["show"] == "all"  # and she arrives at somebody
 
 
 def test_the_film_does_not_look_away_while_somebody_does_something():
@@ -187,6 +189,19 @@ def test_a_new_length_only_moves_the_cut_while_the_action_goes_on(tmp_path):
     assert store.change_shot("three", seconds=4.0) and sum(one["seconds"] for one in store.project["shots"]) == pytest.approx(8.5)  # nothing goes on after it
 
 
+def test_a_picture_that_shows_a_blow_once_more_can_lose_the_one_before_it(tmp_path):
+    store, film_ = Store(home=tmp_path), project()
+    film_["shots"][1]["seconds"], film_["shots"][2]["goes_on"], film_["shots"][2]["seconds"] = .75, .875, 3.875  # the third picture begins before the second one
+    film_["shots"][2]["actions"][0]["start"], film_["shots"][2]["line_start"] = .875, 1.375
+    store.apply(film_)
+    before = played(store)
+    for gone in ("one", "two"):
+        assert store.delete_shot(gone) and formats.check_project(store.project) == []
+        after = played(store)
+        assert after == before if gone == "two" else [move for move, _ in after[0]] == [move for move, _ in before[0]]
+        store.undo()
+
+
 def test_a_deleted_picture_leaves_its_action_to_the_next_one(tmp_path):
     store = Store(home=tmp_path)
     store.apply(project())
@@ -198,3 +213,11 @@ def test_a_deleted_picture_leaves_its_action_to_the_next_one(tmp_path):
     assert store.project["lines"] == [] and [one["id"] for one in store.project["shots"]] == ["one", "two", "four"] and formats.check_project(store.project) == []
     store.undo()
     assert store.delete_shot("four") and played(store) == before
+
+
+def test_the_blind_viewer_sees_every_picture_of_an_action():
+    from aniforge.lab.viewer import chosen
+    assert len(chosen([list(range(53))])) == 9 and chosen([list(range(9))]) == list(range(9))
+    fight = [[(part, n) for n in range(long)] for part, long in enumerate((13, 35, 14, 18))]
+    found = chosen(fight)
+    assert len(found) == 12 and found == sorted(found) and all(sum(part == n for part, _ in found) >= 2 for n in range(4)) and found[0] == (0, 0) and found[-1] == (3, 17)

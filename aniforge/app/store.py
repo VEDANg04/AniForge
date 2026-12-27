@@ -264,10 +264,14 @@ class Store:
         gone, later = self.shot(shot_id), self.next_picture(shot_id)
         shots = [s for s in self.project["shots"] if s["id"] != shot_id]
         if later:
-            shift = gone["seconds"] - later["goes_on"]
-            whole = {**_later(later, shift), "seconds": round(later["seconds"] + shift, 4)}
-            whole["actions"] = [*gone.get("actions", []), *whole["actions"]]
-            whole = {**{key: value for key, value in whole.items() if key != "goes_on"}, **({"goes_on": gone["goes_on"]} if gone.get("goes_on") is not None else {})}
+            shift, before = gone["seconds"] - later["goes_on"], gone.get("goes_on")
+            if shift >= 0 or before is None:  # it begins where the other one began
+                shift = max(0, shift)
+                whole = {**_later(later, shift), "seconds": round(later["seconds"] + shift, 4)}
+                whole["actions"] = [*gone.get("actions", []), *whole["actions"]]
+                whole = {**{key: value for key, value in whole.items() if key != "goes_on"}, **({"goes_on": before} if before is not None else {})}
+            else:  # it shows the whole part once more already
+                whole = {**later, "actions": [*_later(gone, -shift)["actions"], *later.get("actions", [])], "goes_on": round(min(1, before - shift), 4)}
             shots = [whole if s is later else s for s in shots]
         return self.apply({**self.project, "shots": shots, "lines": [l for l in self.project["lines"] if l["id"] != gone.get("line")]})
 

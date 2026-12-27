@@ -309,6 +309,7 @@ class Actor:
                 out["limbs"][name] = hand + (hand - person.point(before)).normalized() * .08 * size
                 spheres += [(hand, out["limbs"][name], .055 * size)]
             out["limbs"] |= {"lf": person.point("leftFoot"), "rf": person.point("rightFoot")}
+            spheres += [(person.point(foot), person.point(foot, (0, -.15, -.04)), .06 * size) for foot in ("leftFoot", "rightFoot")]  # a boot hides much from a camera on the ground
             out["knees"] = (person.point("leftLowerLeg") + person.point("rightLowerLeg")) / 2
         else:
             spheres += [(chest, hips, max(.05, .32 * (chest - hips).length))]
