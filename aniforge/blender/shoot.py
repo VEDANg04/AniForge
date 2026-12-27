@@ -299,7 +299,7 @@ class Studio:
     """The scene that all shots share. It is built once."""
 
     def __init__(self, job, folder):
-        self.folder = folder
+        self.folder, self.warm = folder, False  # warm: it has drawn a picture before
         for thing in list(bpy.data.objects):
             bpy.data.objects.remove(thing)
         self.scene = scene = bpy.context.scene
@@ -517,7 +517,7 @@ class Shot:
         # The light comes over the camera's shoulder, and in a talking shot from the side the speaker looks at.
         studio.sun.rotation_euler = (math.radians(50), 0, math.radians(studio.setting["sun"] if studio.setting else (34 * lead.ahead.x if shot["line"] else -10)))
         self.glow = (self.actors[powered["who"]], powered["start"] + .35 - self.first / FPS) if powered else (lead, shot["line_start"] if shot["line"] else 0)
-        self.effects = Effects(shot, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)), self.glow[0].person, studio.camera, studio.setting["ground"] if studio.setting and "begins" in shot else None)
+        self.effects = Effects(shot, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)), self.glow[0].person, studio.camera, studio.setting["ground"] if studio.setting and "begins" in shot else None, self._landings() if "begins" in shot else ())
         chance = random.Random(shot["seed"])
         self.blinks = {name: [t for t in np.cumsum([chance.uniform(1.2, 3.8) for _ in range(12)])] for name in self.actors}
         for number in range(-min(self.first, 14), 0):  # hair and cloth are already in motion when this shot starts
@@ -907,6 +907,18 @@ class Shot:
                 actor.holder.curl(faces[name], body)
         for actor in self.actors.values():
             actor.holder.touch(body, [other for other in self.actors.values() if other is not actor])
+
+    def _landings(self):
+        """[(film time, place)] of everybody who falls to the ground. If nobody does, of everybody who comes down after a jump."""
+        falls, jumps = [], []
+        for actor in self.actors.values():
+            for act in actor.part.acts:
+                entry = act["entry"]
+                for moment in [entry["lands"]] if entry.get("lands") else [flight[2] for flight in entry.get("flights", ())]:
+                    n = next((n for n, body in enumerate(self.times) if body >= act["start"] + moment), None)
+                    if n is not None:
+                        (falls if entry.get("lands") else jumps).append(((n - self.first) / FPS, Vector(actor.points[n][2].mean(0))))
+        return sorted(falls or jumps, key=lambda one: one[0])
 
     def _gestures(self, body, pose):
         """Whether the speaker has nothing else to do at this moment than to speak."""

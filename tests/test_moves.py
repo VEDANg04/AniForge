@@ -241,3 +241,36 @@ def test_a_hand_that_the_director_places_stays_there_while_somebody_runs():
     entry = look_up("run", {"right_hand": "forward"})
     hands = [go(entry, "run", n / 20, 1)["rh"] for n in range(20)]
     assert len(set(hands)) == 1 and hands[0][1] > .9
+
+
+def _turns(entry, hand):
+    """The most degrees that a hand goes round its shoulder from one frame to the next."""
+    ways = [play(entry, n / 24)[hand] for n in range(int(entry["seconds"] * 24) + 1)]
+    return max(math.degrees(math.acos(max(-1, min(1, sum(p * q for p, q in zip(a, b)) / math.hypot(*a) / math.hypot(*b))))) for a, b in zip(ways, ways[1:]))
+
+
+def test_no_hand_goes_through_its_shoulder():
+    """Straight from low behind to high in front an arm would fold up and turn over within one frame."""
+    for name, word in motion.ACTIONS.items():
+        entry = look_up(name, {}, "guard" if word["kind"] in ("attack", "reaction") else "stand", "one" if word.get("armed") else None)
+        if entry.get("library") and "gait" not in entry:
+            for hand in {"lh", "rh"} - {entry.get("limb")}:  # a punch goes straight
+                assert _turns(entry, hand) < 75, (name, hand)  # it was up to 105
+
+
+def test_the_heels_of_a_runner_never_reach_the_hips():
+    for manner in MANNERS:
+        entry = look_up("run", {})
+        high = max(go(entry, "run", n / 40, 1, manner)[foot][2] for n in range(40) for foot in ("lf", "rf"))
+        assert .3 < high < .65, manner
+
+
+def test_getting_up_goes_over_a_knee_or_the_feet_from_every_posture():
+    """From the back an edit had once cut this off, and the body rose like a plank."""
+    for posture in motion.LOW:
+        for how in ({}, {"to": "partner"}):
+            entry = look_up("rise", how, posture)
+            assert entry["ends"] == "stand" and entry["seconds"] > .9
+            if posture in ("lie_back", "curl", "lie_front"):
+                bent = [one for _, one in entry["keys"][1:-1] if abs((one["pitch"] + 180) % 360 - 180) < 20 and one["hips"][2] < -.25]
+                assert entry["seconds"] > 2 and bent, (posture, how)

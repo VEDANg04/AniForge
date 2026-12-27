@@ -123,6 +123,9 @@ def outdated(place):
 def save(studio, target):
     """A picture gets its real name only when it is complete."""
     part = target.with_name("part.png")
+    if not studio.warm:  # the very first picture of a fresh Blender can differ in a few pixels from the same picture drawn later, so it is drawn twice
+        studio.picture(part)
+        studio.warm = True
     studio.picture(part)
     part.replace(target)
 

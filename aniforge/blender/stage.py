@@ -543,9 +543,10 @@ def shake(t, starts, strength, seed):
 
 class Effects:
     """All effects of one shot. `hits` are (film time, world point), in order. Without a hit, effects start at `spot` at once.
-    `glowing` is the character that gets the aura."""
+    `landings` are the same for everybody who comes down on the ground: there the dust rises. `glowing` is the character that gets the aura."""
 
-    def __init__(self, shot, where, hits, spot, glowing, camera, ground=None):
+    def __init__(self, shot, where, hits, spot, glowing, camera, ground=None, landings=()):
+        self.landings = landings or hits or [(0.0, spot)]
         self.names, self.hits, self.length, self.seed = set(shot["effects"]), hits or [(0.0, spot)], shot["frames"] / FPS, shot["seed"]
         self.struck, self.random = bool(hits), random.Random(self.seed)
         white = glow("white", (.86, .92, 1, 1))
@@ -698,7 +699,8 @@ class Effects:
             outer = .15 + 1.75 * grow
             move_points(self.ring, np.concatenate([centre + unit * outer, centre + unit * max(0, outer - .08 * (1 - max(0, min(1, age))))]) if alive else np.zeros((96, 3)))
         if hasattr(self, "dust"):
-            points = []
+            fell, spot = next((one for one in reversed(self.landings) if one[0] <= t + 1e-6), self.landings[0])
+            since, points = t - fell, []
             for a, far, size, late in self.puffs:
                 life = (since - late) / .75
                 s = size * min(1, life * 7) * (1 - life ** 3) if 0 < life < 1 else 0
