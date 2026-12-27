@@ -34,6 +34,7 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `stage.py` | The simple sets of older films, courtyard, 12 cameras, effects |
 | `look.py` | Cel shading, outlines, impact frames, compositing and ten anime styles |
 | `sounds.py` | Rain, swings, hits and falls, calculated without sound files, and the mix with the voices. Plain Python |
+| `foley.py` | Steps, clothes, objects and accents on the clock of the picture. Pictures that show an action once more make no second sound, except for cues that somebody chose. Plain Python |
 | `film.py` | Frames, sound and captions to `film.mp4` |
 | `probe_windows.py` | Regression checks for two real VRMs, voice length and literal output paths |
 

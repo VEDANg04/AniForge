@@ -641,6 +641,67 @@ class Person(Body):
             key.data.foreach_set("co", target.astype(np.float32).ravel())
             self.fingers.append(key)
 
+    def fit_wrist(self, side, radius, art):
+        """Fit original finger arcs around a cylinder in wrist-bone space."""
+        hand = self.hands[side]
+        basis = hand.data.shape_keys.reference_key
+        target = np.empty(len(basis.data)*3, dtype=np.float32)
+        basis.data.foreach_get("co", target)
+        target = target.reshape(-1,3)
+        wrist, elbow = (np.array(self.rest[side+part]) for part in ("Hand","LowerArm"))
+        big = self.shape["hand"]
+        out = (wrist-elbow)/np.linalg.norm(wrist-elbow)
+        palm = np.cross((0,1,0),out)
+        palm *= (1 if side == "left" else -1)/np.linalg.norm(palm)
+        across = np.array((0,-1.,0))
+        def point(far, spread, inward):
+            return wrist+big*(out*far+across*spread+palm*inward)
+
+        base = len(target)-4*60-40
+        r = radius/(self.scale*big)
+        middle, padded = art["palm_reach"], r+art["palm_padding"]
+        keys = []
+        for index, digit in enumerate(("Index","Middle","Ring","Little","Thumb")):
+            spread = (.0265-.0175*index) if index < 4 else .034
+            thick = (.0105-.0007*abs(index-1)) if index < 4 else .0116
+            outer = r + thick + .001
+            if index < 4:
+                arc = np.deg2rad(art["finger_arc"]-index*9)
+                angles = np.linspace(-.95,arc,5)
+                path = [point(.039,spread,-.006)]
+                path.extend(point(middle+outer*np.cos(t),spread*(1-.06*q),padded+outer*np.sin(t))
+                            for q,t in enumerate(angles))
+                tape = [.97,1.,.94,.86,.74,.50]
+            else:
+                path = [point(.013,.027,.008),point(.024,.044,.029),
+                        point(middle-.69*outer,.049,padded+.69*outer),
+                        point(middle-.21*outer,.031,padded+.91*outer)]
+                tape = [1.04,1.0,.90,.60]
+            length = len(path)*10
+            fitted = target.copy()
+            fitted[base:base+length] = tube(path,[v*thick*big for v in tape],10)[0]
+            key = hand.shape_key_add(name="Wrist wrap "+digit,from_mix=False)
+            key.data.foreach_set("co",fitted.ravel())
+            keys.append(key)
+            base += length
+        return keys
+
+    def fit_wrist_frame(self, side, keys, amount, frame):
+        for digit in self.joints[side]:
+            for key in digit:
+                key.value = 0
+                key.keyframe_insert("value", frame=frame)
+        for i, key in enumerate(keys):
+            delay = (.05*i) if i < 4 else .31
+            key.value = min(1.,max(0.,(amount-delay)/(1-delay)))
+            key.keyframe_insert("value",frame=frame)
+
+    def compress_cuff(self, side, amount, frame):
+        key = getattr(self, "cuff_keys", {}).get(side)
+        if key is not None:
+            key.value = amount
+            key.keyframe_insert("value",frame=frame)
+
     def _body(self):
         s, o, r, b = self.shape, self.outfit, self.rest, self.build
         self.head_centre = np.array(r["head"]) + (0, -.012, .118 * s["skull"])
@@ -794,6 +855,7 @@ class Person(Body):
         # A round face catches light in blotches. Softer directions keep the shadow edge clean.
         around = shape[0] / (np.linalg.norm(shape[0], axis=1)[:, None] + 1e-9)
         head.data.normals_split_custom_set_from_vertices((around * (1, 1, .55) / np.linalg.norm(around * (1, 1, .55), axis=1)[:, None]).tolist())
+        self.head_meshes = [head]
         self.dress(head, {"head": 1.0})
         if self.finish:
             # Fold the helix inside the ear silhouette, on both profile views.
@@ -806,11 +868,13 @@ class Person(Body):
             fold_points, polygons = join(folds)
             detail = mesh_object(f"{self.id} ear folds", fold_points+self.head_centre, polygons,
                                  flat("Ear ink", tint(skin,.44)), where=self.where)
+            self.head_meshes.append(detail)
             self.dress(detail, {"head": 1.}, outline=False)
         # The nose would throw a ragged shadow on the cheek. A smaller head without a nose, which no camera sees, casts the shadow.
         head.visible_shadow = False
         shade = mesh_object(f"{self.id} head shade", smooth_skull * .97 + self.head_centre, faces, plain, where=self.where)
         shade.visible_camera = False
+        self.head_meshes.append(shade)
         self.dress(shade, {"head": 1.0}, outline=False)
         self._face(points, k)
 
@@ -1409,6 +1473,7 @@ class Person(Body):
     # --- every new pose ---
 
     def express(self, face):
+        self.expression = face.copy()
         if self.joints:
             for side, digits in self.joints.items():
                 curls = face.get(side + "_curl", [[1-face.get("open_hand", 0)]*3]*5)

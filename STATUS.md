@@ -2,6 +2,20 @@
 
 Updated 28 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## Stages 3 to 5 together with the sound effects and the motion review, Mac side, 28 December
+
+`main` (`484512d`) is merged into the branch `stage3-camera`. Both sides keep their features.
+
+| Item | Result |
+|---|---|
+| Tests | 512 without Blender and 41 with it, all passed on the merged code |
+| Pictures of stage 5 | 82 pictures of three shots, drawn before and after the merge. Two shots are equal, the third differs by at most 5 of 255 in a few pixels, as much as two runs of the same code |
+| Pictures of the local director | 158 pictures of a catch and a pinned jewel, before and after the merge: at most 1 of 255 different |
+| Sound of the six stage 5 films | Mixed with the new sound effects without an error. **Nobody has listened to them yet**, and the finished films still have their old sound |
+| New rules where both meet | An action that is shown again makes no second step, cloth or impact sound. A cue that somebody chose is always heard. If a cut between two pictures of one action moves, or one of them is deleted, chosen cues keep their moment |
+
+**Untested:** Windows with the merged code. The picture version of `main` is newer, so older projects draw their pictures again.
+
 ## Film quality, stage 5: light, lens, effects and close-ups, Mac side, 28 December
 
 Until now the actors were lit as by day in every place, everything in a picture was equally sharp, and nothing flew but rain and grey dust. Now the place gives the actors its light, the camera has a lens, and a model says in words what is in the air of this film, where its light turns, and what bursts, glows or trails at its big moments. **It never writes a number of a particle or a lamp.**

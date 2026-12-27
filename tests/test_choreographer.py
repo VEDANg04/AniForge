@@ -86,7 +86,7 @@ def scenes(shots):
     """The shots as the director wrote them: all pictures of one action are put together again."""
     played, out = takes([formats.full_shot(one) for one in shots]), []
     for one in shots:
-        frames, first, acts = played[one["id"]]
+        frames, first, acts, _ = played[one["id"]]
         if one.get("goes_on") is None:
             out.append({**one, "actions": acts, "seconds": frames / 24, "pictures": []})
         out[-1]["pictures"].append(one)
@@ -377,6 +377,28 @@ def test_a_place_only_has_what_belongs_there():
     stubborn = Fake(location={**SETTING, "layers": [*SETTING["layers"], train]})
     assert [layer["kind"] for layer in director.redesign_location(stubborn, "A roof at sunset")["layers"]] == ["wall"]
     assert len(director.redesign_location(Fake(location={**SETTING, "layers": [*SETTING["layers"], train]}), "A railway station at night")["layers"]) == 2
+
+
+def test_directing_long_films_keeps_the_scene_schema_possible():
+    class Inspect:
+        def write(self, messages, name, schema, max_tokens):
+            shots = schema["properties"]["shots"]
+            assert 1 <= shots["minItems"] <= shots["maxItems"] <= choreographer.MOST_SHOTS
+            raise StopIteration
+    with pytest.raises(StopIteration):
+        choreographer.direct(Inspect(), "A long walk.", "A walk.", [dict(id="a", name="Ali")], [], 120)
+
+
+def test_short_full_replay_keeps_the_original_action_and_seed(tmp_path):
+    project = json.loads((Path(formats.__file__).parent / "sample_project/project.json").read_text(encoding="utf-8"))
+    who = project["characters"][0]["id"]
+    project.update(lines=[], shots=[
+        dict(id="s01", camera="fixed", seconds=.5, actions=[dict(who=who,move="guard",start=0)]),
+        dict(id="s02", camera="close_up", seconds=.5, goes_on=.5, actions=[])])
+    (tmp_path/"project.json").write_text(json.dumps(project),encoding="utf-8")
+    first, replay = build_job(tmp_path,tmp_path/"job")["shots"]
+    assert first["actions"] == replay["actions"] and first["seed"] == replay["seed"]
+    assert replay["take"] == {"frames":12,"first":0}
 
 
 def test_one_action_runs_through_several_shots():

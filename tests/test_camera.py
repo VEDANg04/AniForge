@@ -170,7 +170,7 @@ def played(store):
     """(everything that happens in the first action, when the line is spoken, its length in frames)"""
     shots = [formats.full_shot(one) for one in store.project["shots"]]
     found = takes(shots)
-    frames, _, acts = found[shots[0]["id"]]
+    frames, _, acts, _ = found[shots[0]["id"]]
     last = next(one for one in shots if one["line"])
     return [(a["move"], round(a["start"], 2)) for a in acts], round(found[last["id"]][1] / 24 + last["line_start"], 2), frames
 
@@ -187,6 +187,27 @@ def test_a_new_length_only_moves_the_cut_while_the_action_goes_on(tmp_path):
         assert all(action["start"] < one["seconds"] for one in store.project["shots"] for action in one["actions"])
         store.undo()
     assert store.change_shot("three", seconds=4.0) and sum(one["seconds"] for one in store.project["shots"]) == pytest.approx(8.5)  # nothing goes on after it
+
+
+def test_a_chosen_sound_keeps_its_moment_when_a_cut_moves_or_a_picture_is_deleted(tmp_path):
+    store, film_ = Store(home=tmp_path), project()
+    film_["shots"][0]["sfx"] = {"cues": [{"sound": "chime", "frame": 20}]}
+    film_["shots"][1]["sfx"] = {"cues": [{"sound": "step", "frame": 4}]}
+    store.apply(film_)
+
+    def heard():
+        out, first = [], 0
+        for one in store.project["shots"]:
+            out += [(cue["sound"], first + cue["frame"]) for cue in one.get("sfx", {}).get("cues", [])]
+            first += formats.shot_frames(one)
+        return sorted(out)
+
+    before = heard()
+    assert before == [("chime", 20), ("step", 28)]
+    for name, seconds in (("one", .5), ("one", 1.75), ("two", .5), ("two", 2.5)):
+        assert store.change_shot(name, seconds=seconds) and heard() == before and formats.check_project(store.project) == [], (name, seconds)
+        store.undo()
+    assert store.delete_shot("one") and heard() == [("chime", 20), ("step", 25)] and formats.check_project(store.project) == []  # the second picture began 3 frames before the cut
 
 
 def test_a_picture_that_shows_a_blow_once_more_can_lose_the_one_before_it(tmp_path):

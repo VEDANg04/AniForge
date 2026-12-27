@@ -10,6 +10,7 @@ from aniforge.app.review import Review, read
 from aniforge.app.store import Store
 from aniforge.config import write_json
 from aniforge.shared.job import build_job
+from aniforge.shared.timing import rendered_frames
 
 LABEL = "OFFLINE TEST FIXTURE"
 
@@ -101,8 +102,7 @@ class Offline:
             for shot in job["shots"]:
                 folder = dest / (shot["id"] + "-" + shot["key"][:10])
                 folder.mkdir(exist_ok=True)
-                count = shot["frames"]
-                for frame in (1, count // 2 + 1, count):
+                for frame in rendered_frames(shot):
                     (folder / f"{frame:04d}.png").write_bytes(b"offline panel")
         (dest/"film.mp4").write_bytes(str(job["frames"]).encode())
         on_event({"event":"film_done"})
@@ -455,3 +455,280 @@ def test_contact_and_face_checks_in_real_boards(tmp_path, action):
     else:
         assert contact[round(.58*(len(contact)-1))]["nearest_mm"] < 2
         assert contact[-1]["nearest_mm"] > 10
+
+@pytest.mark.parametrize("beat,actor,target,kind", [
+    ("Kai slips as Mira grabs his wrist", "Mira", "Kai", "wrist"),
+    ("Mira grabs Kai by his left wrist as he falls", "Mira", "Kai", "wrist"),
+    ("Kai is caught by Mira at the left wrist", "Mira", "Kai", "wrist"),
+    ("Mira slips as Kai catches her wrist", "Kai", "Mira", "wrist"),
+    ("Kai and Mira clasp hands", "Kai", "Mira", "hand"),
+])
+def test_contact_resolves_the_verb(beat, actor, target, kind):
+    from aniforge.app.action import cues
+    cast = [dict(id=n.lower(),name=n) for n in ("Kai","Mira")]
+    pair = cues([beat], cast)[0]["contact"]
+    assert pair == dict(actor=actor.lower(),target=target.lower(),side="right",target_side="left",kind=kind)
+    assert cues(['Kai says "Mira grabs his wrist"'], cast)[0]["contact"] is None
+
+
+def rescue_review(tmp_path, folder="first", series=None):
+    r = start(tmp_path,"Nia slips on the street. Isha reaches with her left hand. "
+              "Isha grabs Nia by her right wrist. Isha steadies Nia as they finally relax.",folder,series)
+    r.save_interview(dict(r.data["interview"], answers={"design":"tall wide cuffs raincoat; petite green scarf"}))
+    return r
+
+
+def test_wrist_provenance_and_consent(tmp_path,monkeypatch):
+    from aniforge.app.drawing_library import validate_wrist
+    from aniforge.app.techniques import save
+    monkeypatch.setattr("aniforge.app.review.draw_captions",lambda *a:None)
+    r = rescue_review(tmp_path)
+    p = r.prepare()
+    shot = p["shots"][2]
+    assert shot["contact"]["side"] == "left"
+    assert shot["drawing_art"]["variant"] == "wide-cuff"
+    shot["drawing_art"]["finger_arc"] = 110.
+    r.revise(p)
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    original = reopen(r).data["plan"]
+    validate_wrist(original["shots"][2]["drawing_art"],require_digest=True)
+    assert rescue_review(tmp_path,"unapproved",r.series).prepare()["shots"][2]["drawing_art"]["finger_arc"] != 110
+    r.record(assets=True)
+    approved = rescue_review(tmp_path,"approved",r.series).prepare()
+    assert approved["shots"][2]["drawing_art"] == original["shots"][2]["drawing_art"]
+    assert rescue_review(tmp_path,"separate").prepare()["shots"][2]["drawing_art"]["finger_arc"] != 110
+    project, _ = compile_cut(p)
+    generic = save(tmp_path,project,project["shots"][2]).read_text()
+    assert all(t not in generic for t in ("Nia","Isha",identity("Nia"),"drawing_art","finger_arc","wrist","voice"))
+    with pytest.raises(ValueError):
+        validate_wrist(dict(shot["drawing_art"],portrait="private"))
+    with pytest.raises(ValueError):
+        validate_wrist(shot["drawing_art"],require_digest=True)
+
+
+def test_approved_frames_and_optional_edits(tmp_path,monkeypatch):
+    from aniforge.app.direction import retime
+    from aniforge.shared.timing import exposure
+    monkeypatch.setattr("aniforge.app.review.draw_captions",lambda *a:None)
+    r = rescue_review(tmp_path)
+    p = r.prepare()
+    assert [s["rescue"]["phase"] for s in p["shots"]] == ["slip","reach","grip","recovery"]
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    proof = r.data["board"]
+    assert len(proof["panels"]) == proof["frames"]
+    png = r.root/"job/out/preview"/proof["shots"][0]/"0007.png"
+    png.write_bytes(b"changed frame")
+    with pytest.raises(ValueError,match="Storyboard changed"):
+        r.render(Offline(),True)
+    png.write_bytes(b"offline panel")
+    e = retime(p,2,58,False)
+    grip = e["shots"][2]
+    grip.update(locks=["marks","pose","camera"],angle=19,approach="hybrid")
+    grip["drawing_art"]["finger_arc"] = 106
+    sheet = grip["timing"]
+    assert len(sheet)==8 and sheet["hands"]["touch"] != p["shots"][2]["timing"]["hands"]["touch"]
+    assert exposure(1,"drawn",sheet)==0
+    e.update(style="manga",approach="stylized")
+    r.render(Offline(),proposal=e)
+    with pytest.raises(ValueError):
+        r.render(Offline(),True)
+    r.confirm(False)
+    assert r.verify_board()==r.data["cut_ok"] and r.data["plan"]==p
+    r.render(Offline(),proposal=e)
+    r.confirm(True)
+    assert "cut_ok" not in r.data and not r.plan_approved()
+    r.approve_plan()
+    r.approve_cut()
+    r = reopen(r)
+    r.render(Offline(),True)
+    final = read(r.root/"job/job.json")["shots"][2]["direction_notes"]
+    assert final["timing"]==sheet and final["angle"]==19 and final["locks"]==grip["locks"]
+    assert final["approach"]=="hybrid" and final["drawing_art"]["finger_arc"]==106
+
+
+def test_film_inheritance_reset_and_reorder(tmp_path):
+    draft = rescue_review(tmp_path).prepare()
+    def keys(plan):
+        project, notes = compile_cut(plan)
+        write_json(tmp_path/"source/project.json",project)
+        job = build_job(tmp_path/"source",tmp_path/"job",directions=notes,board=True)
+        return {s["id"]:s["key"] for s in job["shots"]}
+    draft["shots"][0].update(look="manga",approach="stylized")
+    old = keys(draft)
+    draft.update(style="nocturne",approach="hybrid")
+    new = keys(draft)
+    assert [key for key in old if old[key]==new[key]] == ["s01"]
+    del draft["shots"][0]["look"],draft["shots"][0]["approach"]
+    reset = keys(draft)
+    assert [key for key in new if new[key]!=reset[key]] == ["s01"]
+    draft["shots"].reverse()
+    assert keys(draft)==reset
+    draft.pop("approach")
+    draft["shots"][0]["look"]="cel"
+    project,notes=compile_cut(draft)
+    assert "approach" not in notes["s04"] and project["shots"][0]["look"]=="cel"
+
+
+def test_wav_retime_and_replacement(tmp_path,monkeypatch):
+    import wave
+    from aniforge.app.direction import retime
+    monkeypatch.setattr("aniforge.app.review.draw_captions",lambda *a:None)
+    r = rescue_review(tmp_path)
+    p = r.prepare()
+    shot = p["shots"][2]
+    wav = tmp_path/"line.wav"
+    with wave.open(str(wav),"wb") as stream:
+        stream.setparams((1,2,16000,0,"NONE",""))
+        stream.writeframes(bytes(2*16000*2))
+    shot.update(dialogue="Please hold on.",voice=r.import_voice(wav,shot))
+    shot["voice"]["frame"]=5
+    with pytest.raises(ValueError):
+        compile_cut(p)
+    p = retime(p,2,60,False)
+    r.revise(p)
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    next((r.root/"source/audio").glob("*.wav")).write_bytes(b"replaced")
+    with pytest.raises(ValueError,match="recording changed"):
+        r.render(Offline(),True)
+
+
+def test_actor_contours_follow_identity_and_legacy_keeps_its_model(tmp_path):
+    review = start(tmp_path, "Anya and Leo watch the sunset.")
+    data = deepcopy(review.data["interview"])
+    data["answers"]["design"] = "angular face bun bindi; square jaw short moustache glasses"
+    review.save_interview(data)
+    draft = review.prepare()
+    _, notes = compile_cut(draft)
+    a, b = draft["cast"]
+    wardrobe = notes["s01"]["wardrobe"]
+    assert wardrobe[a["id"]]["contour"] == "angular" and wardrobe[a["id"]]["bindi"]
+    assert wardrobe[b["id"]]["contour"] == "square"
+    assert wardrobe[b["id"]]["moustache"] and wardrobe[b["id"]]["glasses"]
+    del a["contour"]
+    assert "contour" not in compile_cut(draft)[1]["s01"]["wardrobe"][a["id"]]
+    b["contour"] = "unknown"
+    with pytest.raises(ValueError, match="contour"):
+        compile_cut(draft)
+
+
+def test_reactions_without_a_prop_and_quoted_instructions(tmp_path):
+    r = start(tmp_path, 'Lea opens the door as Tariq and Rosa both gasp. Lea says "Rosa stamps the paper".')
+    p = r.prepare()
+    _, notes = compile_cut(p)
+    cuts = notes["s01"]["inserts"]
+    assert [c["subject"] for c in cuts] == [identity("Tariq"), identity("Rosa")]
+    assert all(c["reaction"]=="shock" for c in cuts)
+    assert "press" not in notes["s02"] and "inserts" not in notes["s02"]
+    one = start(tmp_path,"Ira stamps a letter.",folder="alone").prepare()
+    assert len(one["shots"]) == 1
+    assert compile_cut(one)[1]["s01"]["press"]["interrupted"] is None
+
+
+def test_press_retime_preview_reopen_and_rebuild(tmp_path, monkeypatch):
+    from aniforge.app.direction import retime
+    monkeypatch.setattr("aniforge.app.review.draw_captions", lambda *a:None)
+    r = start(tmp_path, "Ira reaches for a stamp, Sam stops her as May and Alex gasp, then Sam stamps the ticket and smiles.")
+    p = r.prepare()
+    shot, = p["shots"]
+    assert shot["press"]["actor"] == identity("Sam")
+    assert shot["press"]["interrupted"] == identity("Ira")
+    assert [c["end"]-c["start"] for c in shot["inserts"][:3]] == [10,9,10]
+    assert [c["subject"] for c in shot["inserts"]] == list(map(identity,["Ira","May","Alex","Sam"]))
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    previous = r.data["cut_ok"]
+    update = retime(p,0,144,False)
+    edited = update["shots"][0]
+    assert edited["inserts"][-1]["end"] == 144 and shot["inserts"][-1]["end"] == 192
+    assert edited["press"]["events"]["strike"] < shot["press"]["events"]["strike"]
+    edited["inserts"][1]["reaction"] = "tears"
+    edited.update(angle=11, locks=["camera"])
+    r.render(Offline(), proposal=update)
+    r.confirm(False)
+    assert r.verify_board() == previous
+    r.render(Offline(), proposal=update)
+    r.confirm(True)
+    assert not r.plan_approved() and "cut_ok" not in r.data
+    r.approve_plan()
+    r.approve_cut()
+    r = reopen(r)
+    r.render(Offline(),True)
+    job = read(r.root/"job/job.json")
+    assert len(job["shots"]) == 1 and job["frames"] == 144
+    notes = job["shots"][0]["direction_notes"]
+    for field in ("angle", "locks", "press", "inserts"):
+        assert notes[field] == edited[field]
+
+
+def test_invalid_press_and_insert_edits_never_reach_blender(tmp_path):
+    p = start(tmp_path,"Mei reaches for the stamp, Tom blocks her as Fred gasps, then Tom stamps the paper.").prepare()
+    shot = p["shots"][0]
+    for patch in (dict(subject="absent"), dict(reaction="unknown"), dict(end=193),
+                  dict(start=True), dict(end=shot["inserts"][1]["start"]+1)):
+        broken = deepcopy(p)
+        broken["shots"][0]["inserts"][0].update(patch)
+        with pytest.raises(ValueError,match="insert"):
+            compile_cut(broken)
+    for patch in (dict(actor=identity("Mei")), dict(interrupted="absent"),
+                  dict(events={}), dict(events=dict(shot["press"]["events"],strike=1))):
+        broken = deepcopy(p)
+        broken["shots"][0]["press"].update(patch)
+        with pytest.raises(ValueError,match="stamp"):
+            compile_cut(broken)
+    p["cast"][0]["source"] = dict(type="build")
+    with pytest.raises(ValueError,match="maker"):
+        compile_cut(p)
+
+
+def test_reaction_order_and_stamp_in_a_later_shot(tmp_path):
+    p = start(tmp_path, "Omar gasps as Leena cries. Raja stamps the document as Omar smiles.").prepare()
+    _, notes = compile_cut(p)
+    assert [(cut["subject"],cut["reaction"]) for cut in notes["s01"]["inserts"]] == [
+        (identity("Omar"),"shock"),(identity("Leena"),"tears")]
+    assert p["shots"][1]["camera"] == "wide_two"
+    assert [cut["subject"] for cut in notes["s02"]["inserts"]] == [identity("Omar")]
+    assert notes["s02"]["press"]["actor"] == identity("Raja")
+    solo = start(tmp_path, "Alex stamps a letter with a smile.", folder="solo").prepare()
+    cut, = compile_cut(solo)[1]["s01"]["inserts"]
+    assert cut["reaction"]=="smile" and cut["subject"]==identity("Alex")
+
+
+def test_sound_proposal_reuses_images_requires_review_and_survives_export(tmp_path,monkeypatch):
+    from aniforge.app.direction import retime
+    monkeypatch.setattr("aniforge.app.review.draw_captions", lambda *a:None)
+    r = start(tmp_path, "Mira runs as her phone pings.")
+    p = r.prepare()
+    assert p["shots"][0]["sfx"]["cues"][0]["sound"] == "notification"
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    approved = r.verify_board()
+    before = r.data["board"]
+    new = deepcopy(p)
+    new["shots"][0]["sfx"] = dict(mode="manual",cues=[dict(frame=7,sound="chime")])
+    r.render(Offline(),proposal=new)
+    assert r.data["proposal"]["board"]["shots"] == before["shots"]
+    with pytest.raises(ValueError):
+        r.render(Offline(),True)
+    r.confirm(False)
+    assert r.verify_board() == approved
+    r.render(Offline(),proposal=new)
+    r.confirm(True)
+    assert not r.plan_approved() and "cut_ok" not in r.data
+    r.approve_plan()
+    r.approve_cut()
+    r = reopen(r)
+    r.render(Offline(),True)
+    assert read(r.root/"job/job.json")["shots"][0]["sfx"] == new["shots"][0]["sfx"]
+    r.data["board"].pop("sound_version")
+    with pytest.raises(ValueError):
+        r.verify_board()
+    old = new["shots"][0]["frames"]
+    assert retime(new,0,old*2-1,False)["shots"][0]["sfx"]["cues"][0]["frame"] == 14

@@ -1,0 +1,153 @@
+"""Editable Grease Pencil shapes registered to the posed character."""
+import math
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+from look import linear, tint
+
+
+class Drawings:
+    def __init__(self, person, approach, collection):
+        self.person = person
+        self.portrait = None
+        if hasattr(person, "head_meshes") and not person.fit and not person.parts.get("sculpt"):
+            from portrait_cels import Portrait
+            self.portrait = Portrait(person,collection)
+        self.approach = approach
+        self.geometry = bpy.data.grease_pencils.new(person.id + " illustration")
+        self.object = bpy.data.objects.new(self.geometry.name, self.geometry)
+        collection.objects.link(self.object)
+        self.geometry.stroke_depth_order = "3D"
+        self.line = self.layer("Contours")
+        self.shade = self.layer("Shadow shapes")
+        self.detail = self.layer("Light and fabric")
+        palette = getattr(person, "colour", {})
+        skin = palette.get("skin_colour", linear("#de9b7a"))
+        cloth = palette.get("outfit_colour", linear("#424555"))
+        self.material(0, "Warm ink", linear("#54313f"))
+        self.material(1, "Skin shadow", tint(skin,.79), fill=True, alpha=.72 if approach=="drawn" else .53)
+        self.material(2, "Wet light", linear("#d7def0"), alpha=.62)
+        self.material(3, "Cloth shadow", tint(cloth,.68), alpha=.86)
+        self.material(4, "Sidelight", linear("#e2bdae"), alpha=.48)
+
+    def layer(self, name):
+        layer = self.geometry.layers.new(name, set_active=True)
+        layer.use_lights = False
+        return layer
+
+    def material(self, index, name, rgb, fill=False, alpha=1.):
+        mat = bpy.data.materials.new(self.person.id + " " + name)
+        bpy.data.materials.create_gpencil_data(mat)
+        gp = mat.grease_pencil
+        gp.color = gp.fill_color = (*rgb[:3],alpha)
+        self.geometry.materials.append(mat)
+        assert len(self.geometry.materials) == index+1
+
+    @staticmethod
+    def draw(layer, frame, entries):
+        drawing = layer.frames.new(frame).drawing
+        if not entries:
+            return
+        # Avoid tagging the entire growing Grease Pencil datablock per point.
+        # These attributes are the Blender 5.3 stroke and point fields.
+        paths, materials, widths, fills = zip(*entries)
+        drawing.add_strokes([len(path) for path in paths])
+
+        def write(name, values, kind="FLOAT", domain="POINT", dtype=np.float32):
+            attribute = drawing.attributes.get(name) or drawing.attributes.new(name, kind, domain)
+            field = "vector" if name == "position" else "value"
+            attribute.data.foreach_set(field, np.asarray(values, dtype).ravel())
+
+        write("material_index", materials, "INT", "CURVE", np.int32)
+        write("cyclic", fills, "BOOLEAN", "CURVE", np.bool_)
+        write("fill_id", [i if fill else 0 for i, fill in enumerate(fills, 1)], "INT", "CURVE", np.int32)
+        write("hide_stroke", fills, "BOOLEAN", "CURVE", np.bool_)
+        positions = [tuple(v) for path in paths for v in path]
+        write("position", positions)
+        write("opacity", np.ones(len(positions), np.float32))
+        write("radius", [w if fill else w*(.23+.77*max(0.,math.sin(math.pi*j/max(1,len(path)-1)))**.6)
+                         for path,w,fill in zip(paths,widths,fills) for j in range(len(path))])
+        drawing.tag_positions_changed()
+
+    def frame(self, frame, camera, rescue):
+        p = self.person
+        line, shade, detail = [], [], []
+        head = p.head_point()
+        if self.portrait:
+            from timing import ramp
+            lag = 0.
+            if rescue and rescue.sheet:
+                hair = rescue.sheet["hair"]
+                lag = math.sin(math.pi*ramp(frame-1,hair["lag"],hair["rest"]))
+            self.portrait.frame(frame,bpy.context.scene.camera,lag)
+        if "head" not in p.turns:
+            return
+        rot = p.world.to_quaternion() @ p.turns["head"]
+        local = rot.inverted() @ (camera-head).normalized()
+        if not self.portrait and hasattr(p,"shape") and hasattr(p,"grid") and local.y < -.22:
+            # Replace the far-side cheek drawing as it turns behind the face.
+            signs = (-1,1) if abs(local.x)<.70 else (1 if local.x>0 else -1,)
+            k = p.shape["skull"]
+            def surface(coords, lift=2.):
+                points = p._lay(np.array(coords)*k,lift)
+                return [head+rot@Vector(co)*p.scale for co in points]
+            for sign in signs:
+                side = [(.048,-.028),(.054,-.031),(.056,-.035),(.055,-.040),(.049,-.042),(.045,-.039),
+                        (.046,-.035),(.050,-.037),(.053,-.036)]
+                if self.approach == "drawn":
+                    shade.append((surface([(sign*x,z) for x,z in side]),1,.001,True))
+                    for part in range(3):
+                        x=.045+part*.004
+                        line.append((surface([(sign*x,-.040),(sign*(x+.003),-.035)]),0,.0007,False))
+                if local.z > -.47:
+                    detail.append((surface([(sign*x,z) for x,z in ((.040,-.066),(.051,-.058),(.061,-.050))],1.),4,.001,False))
+        for side, sleeve in getattr(p,"sleeves",{}).items():
+            # The wrinkle fans follow the evaluated sleeve, including cuff compression.
+            fitted = sleeve.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            vertices = fitted.data.vertices
+            for ring, offset in ((6,-1),(8,1),(12,1)):
+                def at(i, j):
+                    return fitted.matrix_world @ vertices[20*i+j%20].co
+                index = min(range(20),key=lambda j:(camera-at(ring,j)).length)
+                pts = []
+                for k, d in ((-3,0),(-2,0),(-1,0),(0,offset),(1,offset),(2,offset)):
+                    pt = at(ring+d,index+k)
+                    pts.append(pt+(camera-pt).normalized()*.003)
+                detail.append((pts,3,.00165,False))
+                if ring == 6:
+                    detail.append(([v+Vector((0,0,.004)) for v in pts],4,.0014,False))
+        if rescue and rescue.sheet and p.id in (rescue.actor,rescue.target):
+            helper = p.id == rescue.actor
+            side = rescue.hand if helper else rescue.wrist
+            wrist, elbow = (p.point(side+part) for part in ("Hand","LowerArm"))
+            axis = (wrist-elbow).normalized()
+            radial = camera-wrist
+            radial = (radial-axis*radial.dot(axis)).normalized()
+            tangent = radial.cross(axis)
+            if helper and hasattr(p,"hands"):
+                # These lines are registered to the index and thumb rings of the fitted drawing.
+                hand = p.hands[side].evaluated_get(bpy.context.evaluated_depsgraph_get())
+                points = hand.data.vertices
+                first = len(p.hands[side].data.vertices) - 4*60-40
+                for idx in (0,4):
+                    start = first + idx*60
+                    edge = []
+                    for ring in (1,2,3):
+                        choices = [hand.matrix_world @ points[start+ring*10+j].co for j in range(10)]
+                        pt = max(choices,key=lambda pos: (pos-wrist).dot(radial))
+                        edge.append(pt+radial*.0014)
+                    detail.append((edge,2,.00155,False))
+            elif getattr(p,"cuff_keys",{}).get(side) is not None:
+                # Ink the loaded fold along the end of the sleeve.
+                radius = rescue.radius+.020
+                for j in range(2):
+                    base = wrist-axis*(.045+.015*j)
+                    base += radial*radius*(1-.25*rescue.pressure)
+                    edge = [base+tangent*t + axis*(.16*t*math.sin(j+1)) - radial*(t*t*11)
+                            for t in (-.022,-.011,0,.010,.018)]
+                    detail.append((edge,3,.002,False))
+        self.draw(self.shade,frame,shade)
+        self.draw(self.line,frame,line)
+        self.draw(self.detail,frame,detail)

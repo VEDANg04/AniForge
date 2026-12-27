@@ -273,6 +273,12 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
     room = seconds or max(20.0, 3.4 * len(lines) + 14)
     written = len(re.findall(r"^\s*(?:shot|scene)\s*\d+", idea, re.I | re.M))
     least, most = (written, written + 2) if 2 <= written <= MOST_SHOTS - 2 else (max(3, round(room / 4.6)), min(MOST_SHOTS, max(4, round(room / 2.6))))
+    # One shot carries at most one line. Keep long stories on the existing simple
+    # direction path if one scene cannot fit, without issuing an impossible request.
+    if len(lines) > MOST_SHOTS:
+        raise PlanError(["The scene has more lines than available shots."], None)
+    most = max(most, len(lines))
+    least = min(most, max(least, len(lines)))
     words = set(re.findall(r"\w+", " ".join([idea, story, *(c.get("description", "") for c in characters), *(line["meaning"] for line in lines)]).lower()))
     tries, rain, aura = [], re.search(r"\b(?:rain\w*|drizzl\w*|storm\w*|monsoon|downpour|wet)\b", idea, re.I) and not excludes_rain(idea), re.search(r"\b(?:aura|magic\w*|superpower\w*|power.?up|energy|glow\w*)\b", idea, re.I)
 

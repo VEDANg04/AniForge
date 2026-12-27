@@ -77,7 +77,7 @@ def filmed(project, shot, line):
 def describe(project, shots, line):
     """One shot, or all pictures of one action, in words, as (label, value) pairs. Used to show what a proposed change would do."""
     people, shot, pictures = {c["id"]: c["name"] for c in project["characters"]}, shots[0], [filmed(project, one, line) for one in shots]
-    frames, _, acts = takes(shots)[shot["id"]]
+    frames, _, acts, _ = takes(shots)[shot["id"]]
     seconds = shot["seconds"] if len(shots) == 1 else round(frames / formats.FPS, 2)
     actions = [f"{people.get(a['who'], a['who'])}: {title_of('moves', a['move'])} at {round(a['start'], 2):g} s" for a in acts]
     said_as = [("Words", line["text"]), ("Direction", title_of("directions", line["direction"])),
@@ -277,7 +277,17 @@ class ShotsPage(Page):
         self.own_effects.setSpacing(6)
         panel.add(self.own_heading)
         panel.box.addLayout(self.own_effects)
+        panel.add(button("Sound effects…", self.edit_effects))
         self.column.addWidget(panel)
+
+    def edit_effects(self):
+        if not self.shot:
+            return
+        from .sound_editor import SoundEditor
+        value = self.shot.get("sfx", {})
+        editor = SoundEditor(self, formats.shot_frames(self.shot), value)
+        if editor.exec() and editor.value() != value:
+            self.after(self.app.store.change_shot(self.selected, sfx=editor.value()))
 
     # --- the shot being edited ---
 

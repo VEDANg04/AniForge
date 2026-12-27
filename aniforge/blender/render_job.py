@@ -21,6 +21,8 @@ from design import check_design  # noqa: E402
 from formats import FPS, check_setting, check_parts, check_build, menu, speech_frames, voice_seconds  # noqa: E402
 from world import check_things  # noqa: E402
 from film import make_film, pictures  # noqa: E402
+from sfx import SOUND_VERSION, check_sfx  # noqa: E402
+from timing import rendered_frames  # noqa: E402
 from moves import VERSION  # noqa: E402
 from shoot import Shot, Studio, featured  # noqa: E402
 
@@ -53,6 +55,8 @@ def read_job(folder):
             problems.extend(check_design(character["source"].get("design")))
     if problems:
         raise ValueError("\n".join(problems))
+    if job.get("sound_version", SOUND_VERSION) != SOUND_VERSION:
+        raise ValueError("This soundtrack needs another renderer version. Rebuild the job in AniForge.")
     if job["fps"] != FPS:
         raise ValueError("Rebuild the job in AniForge at 24 fps.")
     first = 0
@@ -64,6 +68,7 @@ def read_job(folder):
                 raise ValueError(f"{shot['id']}: the file {file} is missing from the job folder.")
         if shot["first_frame"] != first or type(shot["frames"]) is not int or shot["frames"] <= 0:
             raise ValueError(f"{shot['id']}: inconsistent shot timing. Rebuild the job in AniForge.")
+        check_sfx(shot.get("sfx",{}),shot["frames"])
         first += shot["frames"]
         if shot["audio"] and job["mode"] != "still":
             seconds = voice_seconds(folder / shot["audio"]["file"], shot["id"])
@@ -80,10 +85,12 @@ def render_frames(studio, shot, catalogue, place):
     """Every finished frame is kept, so a stopped render goes on where it was."""
     place.mkdir(parents=True, exist_ok=True)
     scene, count = Shot(studio, shot, catalogue), shot["frames"]
+    footsteps = scene.footsteps()
     performance = None
     if "direction_notes" in shot:
         from performance import Performance
         performance = Performance(scene)
+    wanted = rendered_frames(shot)
     try:
         for number in range(count):
             if performance:
@@ -91,7 +98,7 @@ def render_frames(studio, shot, catalogue, place):
             scene.frame(number)  # also for finished frames, because hair and cloth depend on the frames before
             if performance:
                 performance.frame(number)
-            if shot.get("board") and number not in (0, count // 2, count - 1):
+            if number + 1 not in wanted:
                 continue
             target = place / f"{number + 1:04d}.png"
             if not target.exists():
@@ -102,7 +109,7 @@ def render_frames(studio, shot, catalogue, place):
             performance.save(place)
     finally:
         scene.remove()
-    (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION}) + "\n", encoding="utf-8")
+    (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION, "footsteps": footsteps}) + "\n", encoding="utf-8")
     return scene.note
 
 
@@ -164,9 +171,7 @@ def render_job(folder):
         if job["mode"] == "preview" and outdated(target):
             ready = False
         if ready and not still:
-            count = shot["frames"]
-            numbers = (1, count//2 + 1, count) if shot.get("board") else range(1, count + 1)
-            ready = all((target / f"{i:04d}.png").is_file() for i in numbers)
+            ready = all((target / f"{i:04d}.png").is_file() for i in rendered_frames(shot))
             if "direction_notes" in shot:
                 ready = ready and (target / "take.blend").is_file() and (target / "checks.json").is_file()
         note = None  # what the app tells the user about this shot
@@ -193,6 +198,11 @@ def render_job(folder):
             note = (render_still if still else render_frames)(studio, shot, catalogue, target)
         tell(event="shot_done", shot=shot["id"], reused=ready, **({"note": note} if note else {}))
     if not still and all((one / "done.json").exists() for one in place.values()):
+        # Earlier caches have only frame counts. The mixer can reconstruct a default stride.
+        for shot in job["shots"]:
+            metadata = json.loads((place[shot["id"]] / "done.json").read_text(encoding="utf-8"))
+            if "footsteps" in metadata:
+                shot["footsteps"] = metadata["footsteps"]
         make_film(job, folder, place, out / "film.mp4")
         tell(event="film_done", file=f"out/{job['mode']}/film.mp4")
 
@@ -224,26 +234,54 @@ def build_views(order, folder):
         raise ValueError("Invalid character construction plan.")
     folder.mkdir(parents=True, exist_ok=True)
     fitting = character.get("director_wardrobe") if maker else None
-    shots = [dict(cinematic=True, actions=[], direction_notes=dict(wardrobe={character["id"]:fitting}))] if fitting else []
+    model_sheet = character.get("model_sheet",False)
+    notes = dict(wardrobe={character["id"]:fitting}, approach=character.get("approach"))
+    shots = [dict(cinematic=True, actions=[], direction_notes=notes)] if fitting else []
     studio = Studio({"mode": "still", "resolution": [600, 600], "fps": 24, "turntable": True, "shots":shots,
                      "characters": [character], "style": character.get("style", "cel")}, folder)
     views = [("front", 0), ("side", 90), ("back", 180), ("angle", 32)]
+    actor = studio.people[character["id"]]
     if fitting:
         from performance import wardrobe
-        wardrobe(studio.people[character["id"]], fitting)
+        wardrobe(actor, fitting)
+    if fitting or model_sheet:
         views.append(("reverse", -90))
+    drawings = None
+    if fitting and model_sheet and notes["approach"] in ("drawn", "hybrid"):
+        from drawings import Drawings
+        from performance import key_transform
+        drawings = Drawings(actor, notes["approach"], studio.scene.collection)
+
+    def expose(name):
+        if drawings:
+            scene = studio.scene
+            frame = len(scene.timeline_markers) + 1
+            scene.timeline_markers.new(name, frame=frame)
+            drawings.frame(frame, studio.camera.location, None)
+            for obj in (studio.camera, studio.sun, actor.armature, *actor.armature.pose.bones):
+                key_transform(obj, frame)
+            studio.camera.data.keyframe_insert("lens", frame=frame)
+            scene.frame_end = frame
+            scene.frame_set(frame)
+        save(studio, folder / f"{name}.png")
+
     for name, angle in views:
         studio.portrait(character["id"], angle)
-        save(studio, folder / f"{name}.png")
-    if fitting:
-        for name, angle in (("face",0),("turn",45),("profile",80)):
-            studio.close_portrait(character["id"],angle)
-            save(studio,folder / f"{name}.png")
+        expose(name)
+    if fitting or model_sheet:
+        close = [("face",0,.045,None),("turn",45,.045,None),("profile",80,.045,None)]
+        if model_sheet:
+            close.extend([("high",32,.44,None),("low",-35,-.38,None),("fear",27,.045,"wide_eyes"),
+                          ("resolve",-27,.045,"hard_brows_tight_mouth"),("relief",18,.045,"smile_soft_eyes")])
+        for name, angle, elevation, expression in close:
+            studio.close_portrait(character["id"],angle,elevation=elevation,expression=expression)
+            expose(name)
         studio.camera.data.dof.use_dof = False
     import bpy
     studio.portrait(character["id"], 0)
     studio.scene.render.filepath = "//renders/"
-    actor = studio.people[character["id"]]
+    if drawings:
+        studio.scene.frame_set(1)
     if maker:
         actor.expression_keys()
     rig = actor.armature
@@ -273,4 +311,5 @@ def main(arguments):
         sys.exit(1)
 
 
-main(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+if __name__ == "__main__":
+    main(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])

@@ -17,11 +17,12 @@ import wave
 from pathlib import Path
 
 from . import continuity
+from .sfx import SOUND_VERSION
 from .cues import reading
 from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
 MODES = {"still": (640, 360), "preview": (640, 360), "final": (1920, 1080)}
-RENDER_VERSION = 7
+RENDER_VERSION = 14
 
 
 class JobError(ValueError):
@@ -46,7 +47,7 @@ def made_for(project, shot):
 def takes(shots):
     """What is played in one go. A shot that `goes_on` shows the same action as the one before it, from the moment of the cut or a little earlier.
 
-    Returns {shot ID: (frames of the whole action, the frame at which this shot starts, every action in it)}. All shots of one action get
+    Returns {shot ID: (frames of the whole action, the frame at which this shot starts, every action in it, original shot ID)}. All shots of one action get
     the same list, so everybody is in the same place on both sides of a cut.
     """
     runs = []
@@ -59,7 +60,13 @@ def takes(shots):
         run["parts"].append((shot["id"], first))
         run["actions"] += [{**a, "start": round(a["start"] + first / FPS, 4)} for a in shot["actions"]]
         run["frames"] = max(run["frames"], first + long)
-    return {name: (run["frames"], first, sorted(run["actions"], key=lambda a: a["start"])) for run in runs for name, first in run["parts"]}
+    played = {}
+    for run in runs:
+        actions = sorted(run["actions"], key=lambda a: a["start"])
+        origin = run["parts"][0][0] if len(run["parts"]) > 1 else None
+        for name, first in run["parts"]:
+            played[name] = (run["frames"], first, actions, origin)
+    return played
 
 
 def together(shots, shot_id):
@@ -207,27 +214,29 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
     style = project.get("style", DEFAULT_STYLE)
     cast = {c["id"]: c for c in characters}
     job_shots, first_frame = [], 0
-    played, start_seed = takes(list(map(full_shot, project["shots"]))), None
+    played = takes(list(map(full_shot, project["shots"])))
     for shot in map(full_shot, project["shots"]):
         line = lines.get(shot["line"])
         take = chosen_take(line) if line else None
         if line and not take and mode != "still":
             raise JobError(f"{line['id']} has no voice yet.")
         visible = [continuity.actor_for_shot(project, shot, cast[i]) for i in visible_ids(shot, characters)]
+        whole, first, actions, origin = played[shot["id"]]
         entry = {**shot, "frames": shot_frames(shot), "focus": focus(shot, line, visible),
                  "direction": line["direction"] if line else None,
                  # Each shot has its own seed, so changing one never moves the rain in another.
-                 "seed": int(digest([project["seed"], shot["id"]])[:8], 16)}
-        whole, first, actions = played[shot["id"]]
-        if first:  # it goes on with the shot before, so the same people breathe and step in the same way
-            entry["seed"] = start_seed
-        else:
-            start_seed = entry["seed"]
-        if whole > entry["frames"]:
+                 "seed": int(digest([project["seed"], origin or shot["id"]])[:8], 16)}
+        # Sound is assembled after image rendering. A remix preserves the frame key.
+        effects_mix = entry.pop("sfx", None)
+        # A full replay can start at zero and occupy the entire take.
+        if origin is not None:
             entry |= {"actions": actions, "take": {"frames": whole, "first": first}}
         if directions is not None:
             entry["direction_notes"] = directions[shot["id"]]
             entry["board"] = board
+            if board and "approach" in entry["direction_notes"]:
+                entry["motion"] = True
+                detail[shot["id"]] = "light"
         patches = {c["id"]: c["eye_patch"] for c in visible if "eye_patch" in c}
         if patches:
             entry["eye_patches"] = patches
@@ -265,12 +274,14 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
                     entry = candidate
                     break
         entry["key"] = frame_key(entry)
+        if effects_mix is not None:
+            entry["sfx"] = effects_mix
         caption = reading(line).words if line else entry.get("direction_notes", {}).get("dialogue")
         entry.update(first_frame=first_frame, audio=sound, caption=caption or None)
         first_frame += entry["frames"]
         job_shots.append(entry)
 
-    job = {"format": "aniforge.job", "version": 1, "title": project["title"], "mode": mode, "style": style, "fps": FPS,
+    job = {"format": "aniforge.job", "sound_version": SOUND_VERSION, "version": 1, "title": project["title"], "mode": mode, "style": style, "fps": FPS,
            "resolution": list(MODES[mode]), "frames": first_frame, "characters": characters,
            "shots": job_shots, "render": wanted, "output": "out"}
     for part in ("setting", "things"):

@@ -5,6 +5,7 @@ import math
 import re
 import shutil
 import uuid
+from copy import deepcopy
 from pathlib import Path
 
 from ..config import write_json
@@ -12,6 +13,8 @@ from ..shared import continuity, formats, light, motion, world
 from ..shared.effect import MOST_SHOWN, check_shown
 from ..shared.formats import COLOUR, FPS, SAFE_FILE, is_id, is_number
 from ..shared.view import check_view
+from ..shared.sfx import SOUND_VERSION, check_sfx
+from ..shared.timing import retime_tracks
 from ..shared.job import build_job, design_inputs, digest, made_for, measured_voices, takes, together
 from ..voice.takes import MAX_TAKES, casting_key, saved_voice, said
 
@@ -107,6 +110,9 @@ def _read(folder):
     place = _wrong(project, PROJECT)
     if place is not None:
         raise ValueError(f"Its project.json is damaged at: {', '.join(map(str, place))}.")
+    for shot in project["shots"]:
+        if "sfx" in shot:
+            check_sfx(shot["sfx"], formats.shot_frames(shot))
     return project
 
 
@@ -161,12 +167,25 @@ def _flies_too(shot, rows):
     return {**shot, "shows": more[:MOST_SHOWN]} if has or more else shot
 
 
+def _cued(shot, rows):
+    """The shot with these sound cues, as (frame, cue) pairs. What lies outside it is left out."""
+    if not rows and "sfx" not in shot:
+        return shot
+    cues = [{**cue, "frame": frame} for frame, cue in rows if 0 <= frame < formats.shot_frames(shot)]
+    return {**shot, "sfx": {**shot.get("sfx", {}), "cues": cues[:64]}}
+
+
+def _cues(shot, later=0):
+    return [(cue["frame"] + later, cue) for cue in shot.get("sfx", {}).get("cues", [])]
+
+
 def _move_cut(one, two, seconds):
     """The first of two shots that show one action gets another length. Only the cut moves: what happens stays at its moment, and belongs to the picture in which it starts."""
     least = formats.MIN_SHOT if two.get("line") else formats.SHORTEST
     more = min(seconds, one["seconds"] + max(0, two["seconds"] - least), one["seconds"] + two["line_start"] if two.get("line") and "line_start" in two else seconds)
     more = round(more * FPS) / FPS - one["seconds"]  # a cut is between two frames
     shift = one["seconds"] - two["goes_on"]
+    cues = [*_cues(one), *_cues(two, formats.shot_frames(one))]
     acts = [*one.get("actions", []), *_later(two, shift)["actions"]]
     one = {**one, "seconds": round(one["seconds"] + more, 4), "actions": [a for a in acts if a["start"] < one["seconds"] + more]}
     mine = [a for a in acts if a not in one["actions"]]
@@ -176,7 +195,8 @@ def _move_cut(one, two, seconds):
         two["line_start"] = round(two["line_start"] + shift, 4)
     if two.get("shows"):
         two["shows"] = [{**row, "start": round(row["start"] + shift, 4)} for row in two["shows"]]
-    return one, two
+    cut = formats.shot_frames(one)  # a cue keeps its moment in the film as well
+    return _cued(one, [row for row in cues if row[0] < cut]), _cued(two, [(frame - cut, cue) for frame, cue in cues if frame >= cut])
 
 
 class Store:
@@ -273,7 +293,13 @@ class Store:
         if later and "seconds" in values:
             n = shots.index(later)
             shots[n - 1:n + 1] = _move_cut({**shots[n - 1], "seconds": self.shot(shot_id)["seconds"]}, later, values["seconds"])
+            return self.apply_shots(shots)
         if "seconds" in values:
+            original = self.shot(shot_id)
+            if original and "sfx" in original and "sfx" not in values:
+                revised = next(s for s in shots if s["id"] == shot_id)
+                revised["sfx"] = deepcopy(original["sfx"])
+                retime_tracks(revised, formats.shot_frames(original), formats.shot_frames(revised))
             return self.apply_shots(shots)
         return self.apply({**self.project, "shots": shots})
 
@@ -292,6 +318,8 @@ class Store:
         shots = [s for s in self.project["shots"] if s["id"] != shot_id]
         if later:
             shift, before = gone["seconds"] - later["goes_on"], gone.get("goes_on")
+            moved = round(shift * FPS)
+            cues = [*_cues(gone, max(0, -moved)), *_cues(later, max(0, moved) if shift >= 0 or before is None else 0)]
             if shift >= 0 or before is None:  # it begins where the other one began
                 shift = max(0, shift)
                 whole = {**_later(later, shift), "seconds": round(later["seconds"] + shift, 4)}
@@ -300,7 +328,7 @@ class Store:
                 whole = {**{key: value for key, value in whole.items() if key != "goes_on"}, **({"goes_on": before} if before is not None else {})}
             else:  # it shows the whole part once more already
                 whole = {**later, "actions": [*_later(gone, -shift)["actions"], *later.get("actions", [])], "goes_on": round(min(1, before - shift), 4)}
-            shots = [whole if s is later else s for s in shots]
+            shots = [_cued(whole, cues) if s is later else s for s in shots]
         return self.apply({**self.project, "shots": shots, "lines": [l for l in self.project["lines"] if l["id"] != gone.get("line")]})
 
     def change_character(self, character_id, **values):
@@ -400,7 +428,9 @@ class Store:
         if any(shot.get("goes_on") is not None for shot in project["shots"]):  # one action over several shots
             played = takes([formats.full_shot(shot) for shot in project["shots"]])
             made.append([played[shot["id"]] for shot in shots])
-        return digest([project["title"] if shot_id is None else "", style, project["seed"],
+        if shot_id is not None:
+            shots = [{k:v for k,v in shot.items() if k != "sfx"} for shot in shots]
+        return digest([[project["title"], SOUND_VERSION] if shot_id is None else "", style, project["seed"],
                        shots, lines, design, *design_inputs({**project, "shots": shots}), *([made] if any(made) else [])])[:16]
 
     def remember_made(self, project, job):

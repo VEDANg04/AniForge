@@ -4,25 +4,20 @@ Plain Python and numpy, no Blender in here. The times come from `fight` in moves
 """
 
 import wave
+from itertools import groupby
 
 import numpy as np
 
 import acting  # noqa: F401  it adds the actions that a director can ask for
 from moves import FPS, entry_of, fight
+from foley import BLADE, shown_before, stereo
+from sfx import check_sfx
+from soundbank import RATE, effect, noise as _band
 
-RATE = 48000
 CEILING = .89  # -1 dB, because AAC can overshoot a little
 VOICE = .85
 RAIN, UNDER_SPEECH = .035, .5  # loudness of the rain, and how much of it stays while somebody speaks
 POWER = {"punch_jab": .45, "punch_cross": .55, "kick_low": .5, "punch_heavy": .75, "kick_high": .75, "kick_spin": .85, "final_blow": 1.0}
-
-
-def _band(random, count, low, high, tilt=0.0):
-    """Noise between two frequencies, with soft edges and a loudness of 1. A negative tilt makes it darker."""
-    f = np.fft.rfftfreq(count, 1 / RATE)
-    shape = 1 / np.sqrt((1 + (low / np.maximum(f, 1e-3)) ** 6) * (1 + (f / high) ** 6)) * np.maximum(f / 1000, .02) ** tilt
-    sound = np.fft.irfft(np.fft.rfft(random.standard_normal(count)) * shape, count)
-    return sound / np.sqrt((sound ** 2).mean())
 
 
 def _clock(seconds):
@@ -77,22 +72,37 @@ def fight_track(job, reactions, count):
     """All swings, hits and falls, with a short echo from the walls of the courtyard.
 
     One action can be shown by several pictures (`take`). A picture that shows a blow once more makes no second sound."""
-    track, heard = np.zeros(count), (None, 0)  # the action, by its seed, and how far it has been heard
-    for shot in job["shots"]:
-        random, begin, length = np.random.default_rng(shot["seed"]), shot["first_frame"] / FPS, shot["frames"] / FPS
-        late = (shot.get("take") or {"first": 0})["first"]
-        new = max(0, heard[1] - late) / FPS if late and heard[0] == shot["seed"] else 0
-        heard = shot["seed"], late + shot["frames"] if not new else max(heard[1], late + shot["frames"])
+    track = np.zeros(count)
+    for shot, again in zip(job["shots"], shown_before(job["shots"])):
+        random, begin, length, new = np.random.default_rng(shot["seed"]), shot["first_frame"] / FPS, shot["frames"] / FPS, again / FPS
+        settings = shot.get("sfx",{})
+        if settings.get("mode") in ("manual","off"):
+            continue
+        gain = settings.get("level",1)*(.72 if settings.get("mode")=="natural" else 1)
         blows, falls = fight(shot, reactions)
         for blow in blows:
             power = POWER.get(blow["action"]["move"]) or {"hit_light": .5, "stumble": .5, "hit_heavy": .8, "swept": .8}.get(entry_of(blow["action"])["reaction"], 1.0)
             if new <= blow["time"] < length:
-                _put(track, swing(random, power), begin + blow["time"] - .19)
+                move = blow["action"]["move"]
+                blade = move in BLADE
+                at = begin + blow["time"]
+                air = effect("slash",random)*.6 if blade else swing(random,power)
+                _put(track, air*gain, at - (.14 if blade else .19))
                 if blow["hit"]:
-                    _put(track, strike(random, power, blow["answer"] == "block"), begin + blow["time"])
+                    blocked = blow["answer"] == "block"
+                    kind = ("clash" if blade and blocked else "slash" if blade else "guard" if blocked else
+                            "finisher" if move=="final_blow" else "kick" if "kick" in move else "punch")
+                    body = strike(random,power,blocked)
+                    crack = effect(kind,random)
+                    combined = np.zeros(max(len(body),len(crack)))
+                    combined[:len(body)] += body*.68
+                    combined[:len(crack)] += crack
+                    target = (.18 if blocked else .26)+.52*power
+                    _put(track, _peak(combined,target)*gain, at)
         for time in falls:
             if new <= time < length:
-                _put(track, fall(random, bool({"rain", "rain_slow"} & set(shot["effects"]))), begin + time)
+                _put(track, fall(random, bool({"rain", "rain_slow"} & set(shot["effects"])))*gain, begin + time)
+                _put(track, effect("tumble",random)*.48*gain, begin + time)
     if track.any():
         t = _clock(.8)
         echo = _band(np.random.default_rng(1), len(t), 200, 3500) * np.exp(-t / .13) * (t > .012)
@@ -107,7 +117,16 @@ def rain_track(job, spoken, count):
     for shot in job["shots"]:
         part = slice(round(shot["first_frame"] / FPS * RATE), round((shot["first_frame"] + shot["frames"]) / FPS * RATE))
         if {"rain", "rain_slow"} & set(shot["effects"]):
-            level[part] = 1
+            settings = shot.get("sfx",{})
+            if settings.get("mode") not in ("off","manual"):
+                level[part] = settings.get("level",1)
+                timing = shot.get("direction_notes",{}).get("timing")
+                if timing and settings.get("mode","anime")=="anime":
+                    # Narrow the rain around the catch so the hand and sleeve read separately.
+                    hand = timing["hands"]
+                    frame = np.arange(len(level[part])) * FPS / RATE
+                    level[part] *= np.interp(frame, [hand["reach"],hand["touch"],hand["close"],hand["release"]],
+                                             [1,.24,.24,1])
         if "rain_slow" in shot["effects"]:
             slow[part] = np.linspace(0, 1, len(slow[part]))
     if not level.any():
@@ -123,7 +142,7 @@ def rain_track(job, spoken, count):
     for side in range(2):
         random = np.random.default_rng([job["shots"][0]["seed"], side])
         bright, dark = _band(random, count, 350, 9000, -.5), _band(random, count, 120, 700, -.5)
-        for start, pitch, loud in zip(random.integers(0, count, count * 40 // RATE), random.uniform(1800, 6500, count), random.lognormal(0, .5, count)):
+        for start, pitch, loud in zip(random.integers(0, count, count * 40 // RATE), random.uniform(1800, 6500, count * 40 // RATE), random.lognormal(0, .5, count * 40 // RATE)):
             t = _clock(.012)  # single drops close by
             _put(bright, 1.6 * loud * np.sin(2 * np.pi * pitch * t) * np.exp(-t / .0025), start / RATE)
         sides.append(RAIN * level * (bright * (1 - slow) + .6 * dark * slow))
@@ -190,7 +209,46 @@ def mix_windows(job):
         begin = end
 
 
+def _mix_group(shot):
+    settings = shot.get("sfx", {})
+    check_sfx(settings, shot["frames"])
+    if settings.get("mode") == "off" or not settings.get("level", 1):
+        return "off"
+    if settings.get("mode") == "manual":
+        return shot["first_frame"]
+    return "automatic"
+
+
 def mix_down(job, voices, spoken, reactions):
     """voices: one track as long as the film. spoken: (first, last) sample of each line. Returns left and right, from -1 to 1."""
-    middle = voices * VOICE + fight_track(job, reactions, len(voices))
-    return _limit(middle[:, None] + rain_track(job, spoken, len(voices)))
+    count = len(voices)
+    # Keep words clear with a short pre-duck and slower recovery. Never fade speech.
+    gain = np.ones(count)
+    for a,b in spoken:
+        lo,hi = max(0,a-RATE//13),min(count,b+RATE//5)
+        gain[lo:a] = np.minimum(gain[lo:a],np.linspace(1,.36,a-lo))
+        gain[a:b] = .36
+        gain[b:hi] = np.minimum(gain[b:hi],np.linspace(.36,1,hi-b))
+    effects = np.zeros((count, 2))
+    # Isolate manual and silent shots on both sides. Even a very short mute
+    # must stop a long echo from reappearing two cuts later.
+    for mode, group in groupby(job["shots"], _mix_group):
+        if mode == "off":
+            continue
+        shots = list(group)
+        origin = shots[0]["first_frame"]
+        first = origin * RATE // FPS
+        last = (shots[-1]["first_frame"] + shots[-1]["frames"]) * RATE // FPS
+        block = dict(job, shots=[dict(s, first_frame=s["first_frame"]-origin) for s in shots])
+        track = stereo(block, reactions, last-first)
+        if mode == "automatic":
+            track += fight_track(block, reactions, last-first)[:, None]
+        track *= gain[first:last,None]
+        if mode == "automatic":
+            lines = [(a-first, b-first) for a,b in spoken if first <= a < last]
+            track += rain_track(block, lines, last-first)
+        # Cut decays before muted shots, with a five millisecond anti-click ramp.
+        edge = min(last-first, RATE//200)
+        track[-edge:] *= np.linspace(1, 0, edge)[:, None]
+        effects[first:last] = track
+    return _limit(voices[:,None]*VOICE+effects)
