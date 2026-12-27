@@ -86,7 +86,7 @@ def needed(shot, name, look_up, at=None):
             continue
         if at is not None:
             word, after = motion.ACTIONS.get(action["move"], {}), mine[n + 1]["start"] + .1 if n + 1 < len(mine) else 99
-            until = after if word.get("stays") or word.get("ends") else min(after, action["start"] + motion.seconds(action["move"], action.get("how")) - .5)
+            until = after if not word or word.get("stays") or word.get("ends") else min(after, action["start"] + motion.seconds(action["move"], action.get("how")) - .5)
             if not action["start"] - .3 <= at <= until:
                 continue
         kind = look_up(action["move"])
@@ -329,6 +329,20 @@ class Framing:
             return None
         beside = Vector((0, -1, 0))
         return b + (b - a).normalized() * .95 + beside * .52 + Vector((0, 0, .10)), a - Vector((0, 0, .16)) + beside * .08, math.degrees(2 * math.atan(.86 / (gap + .95)))
+
+    def landing(self, t, when, centre):
+        """Reveal the landing site while keeping the cast and broken rim in view."""
+        f = ease((t - when + .25) / 1.8)
+        turn, rise = 13 - 20*f, -17 - 18*f
+        rim = np.array([(centre.x + x, centre.y + y, 0.) for x in (-1.8, 1.8) for y in (-1.6, 1.6)])
+        i = min(self.count - 1, max(0, round(t * FPS)))
+        # The whole fall sets the composition. Do not chase each bounce.
+        first = max(0, round(when * FPS) - 6)
+        stop = min(self.count, max(first + 1, round(when * FPS) + 12))
+        points = np.concatenate((rim, self.start[first:stop].reshape(-1, 3), self.start[i]))
+        at = stand(points, turn, rise, 44, .79, 4.2, self.aspect)
+        _, _, ahead = axes(turn, rise)
+        return Vector(at), Vector(at + ahead * np.linalg.norm(points.mean(0) - at)), 44, 0.
 
     def __call__(self, t):
         """(place of the camera, the point it looks at, field of view in degrees)"""

@@ -46,6 +46,7 @@ class Portrait:
             "fringe":tint(hair,.71), "gold":linear("#ffc452"), "vermilion":linear("#b31635"),
             "water":linear("#83d5e8"),
             "cheek":(skin[0]*1.01,skin[1]*.61,skin[2]*.71,1),
+            "black flash":(0.,0.,0.,1.), "white flash":(1.,1.,1.,1.),
         }
         for mesh in (*person.head_meshes,person.face,person.hair_object):
             mesh.hide_render = True
@@ -101,18 +102,29 @@ class Portrait:
         if state == "wide_mouth_hard_brows":
             resolve = face["strength"]
         shock = face.get("shock", 0)
+        tension = face.get("tension", 0)
+        pressure = face.get("compress", 0)
         tears = face.get("tears", 0)
         entries = {name:[] for name in self.layers}
         layer = entries["Back hair"]
 
         def stroke(tone, points, width=0):
+            if face.get("flash"):
+                white = tone in ("skin", "rim", "white", "glint", "sheen", "sky")
+                if tone == "hair":
+                    white = sum(self.palette["hair"][:3]) > .75
+                tone = "white flash" if white == (face["flash"]>0) else "black flash"
             # Keep the part and lighting on the same side as the gaze crosses centre.
             hair = layer is entries["Back hair"] or layer is entries["Fringe"]
             if hair:
                 points = [(x+yaw*max(0.,1-abs(x)/95)*max(0.,1-y/135)*49,y)
                           for x,y in points]
             mirror = 1 if hair else sign
-            path = [centre+unit*(right*(x*mirror)+up*y) for x,y in points]
+            # A short squash through the cheek and jaw. Keep the skull and hairline anchored.
+            path = []
+            for x, y in points:
+                squeeze = pressure*max(0.,min(1.,(30-y)/80)) if not hair else 0.
+                path.append(centre+unit*(right*x*mirror*(1+.062*squeeze)+up*(y+8*squeeze)))
             layer.append((path,self.material(tone,not width),unit*(width or .1),not width))
 
         def patch(tone, points, width=1.25):
@@ -155,7 +167,7 @@ class Portrait:
         edge = (53 if male else 49)*jaw*cheek
         # A different outline carries the nose, upper lip and chin in profile.
         profile = max(0., min(1., (turn-.68)/.28))
-        base = -109+pitch*.75-drop-10*shock
+        base = -109+pitch*.75-drop-10*shock-5*face.get("gap",0)
         chin_width = tip_width*(1-turn*.6) if shape else tip_width
         outline = [(-79,38),(-83,-6),(-76,-49),(-edge+chin*.33,-79+pitch*.4),
                    (chin-18,base+6),(chin-6,base),(chin+6,base),(chin+16,base+5),
@@ -265,8 +277,9 @@ class Portrait:
                     for j in (18,20):
                         px,py=upper[j]
                         stroke("lash",[(px-side*4,py+3),(px+side*7,py+7),(px+side*3,py+.4)])
-                brow = y+21+7.2*fear-3.6*resolve+7*shock+(4*side*doubt+6*relief if shape else 0)
-                slope = 6.7*resolve-6.8*fear+(-3.1 if shape else 1.8)*relief-6*worry+4*side*doubt
+                brow = y+21+7.2*fear-5.4*resolve+7*shock+(4*side*doubt+6*relief if shape else 0)
+                brow += 5*side*sign*face.get("brow_bias",0) - 4*tension
+                slope = 8.4*resolve-6.8*fear+(-3.1 if shape else 1.8)*relief-6*worry+4*side*doubt+6*tension
                 brow_line = smooth([(x-side*width,brow-slope),(x-side*.27*width,brow+3),
                                     (x+side*width*.52,brow+4+slope),(x+side*width*1.09,brow+slope)])
                 if style.get("moustache") and shock > .3:
@@ -275,7 +288,7 @@ class Portrait:
                         stroke("blush",[(tx,y-height-4),(tx+side*3,y-height-9-2*j)],1.)
                 if shape:
                     weight = 6 if shape == "square" else 3.5
-                    stroke("dark",brow_line + [(u,v+weight*(1-i/len(brow_line)))
+                    stroke("ink",brow_line + [(u,v+weight*(1-i/len(brow_line)))
                                                for i,(u,v) in reversed(list(enumerate(brow_line)))])
                 else:
                     stroke("dark",brow_line,2.02 if male else 1.47)
@@ -300,11 +313,16 @@ class Portrait:
                     stroke("cheek",[(xx-1.5,yy),(xx+1.6,yy+4.8)],.82)
                 if not far:
                     stroke("rim",oval(x-side*width*.44,y-height-4,1.7,.69,10))
+                    if tension > .25:
+                        for i in range(3):
+                            px,py=x+side*(width*.5+4*i),y-height-4
+                            stroke("outline",[(px,py),(px-side*6*tension,py-8*tension)],.78)
             if style.get("bindi") and turn < .86:
                 stroke("vermilion",oval(49*turn,14+pitch,4*(1-turn*.5),5))
                 stroke("gold",oval(49*turn,23+pitch,1.45,1.7))
             nx=turn*76
             if profile < .92:
+                stroke("cheek",[(nx-1,-30+pitch),(nx+4,-41+pitch),(nx-4,-44+pitch)])
                 stroke("blush",smooth([(nx-1.4,-38+pitch),(nx+1.7,-42+pitch),(nx-2,-43+pitch)]),.97)
                 stroke("rim",oval(nx-.9,-36+pitch,1.04,1.8,9))
             mx=turn*61
@@ -314,7 +332,7 @@ class Portrait:
             if shape:
                 mw += (8*relief+10*shock+4*gap+4*resolve)*(1-.65*turn)
             # Keep each reaction readable even when several actors gasp in succession.
-            grimace = shock if shape == "square" else 0
+            grimace = max(tension, shock if shape == "square" else 0)
             purse = shock if shape == "oval" else 0
             mw *= 1+.41*grimace-.47*purse
             def mouth(q):
@@ -364,6 +382,12 @@ class Portrait:
         if parts["hair"]=="curls":
             crown=[(x+6*math.sin(i*2.3),y+6*math.cos(i*1.4)) for i,(x,y) in enumerate(crown)]
         patch("hair",smooth(smooth(crown)),1.42)
+        if back:
+            for j in (-2,-1,0,1,2):
+                x=j*28
+                tip=(x*.92+wind,-92+5*abs(j))
+                stroke("fringe",smooth([(x-17,-21),(x-12,-69),tip,(x+16,-42),(x+6,-64)]))
+                stroke("ink",smooth([(x-17,-21),(x-12,-69),tip]),.86)
         stroke("dark",smooth([(-91,2),(-96,57),(-54,106),(-15,119),(-55,91),(-74,57),(-80,-7)]))
         if not back:
             # Draw locks from the part down, with tapered ends and offset cast shadows.
@@ -387,6 +411,8 @@ class Portrait:
                 lock((4,111),(8,45),(79,9),(29,32))
                 lock((10,97),(91,62),(77,-68),(108,44),True)
                 lock((-29,89),(-94,40),(-72,-63),(-80,37))
+                lock((-5,105),(-56,78),(-52,26),(-37,63))
+                lock((9,110),(56,104),(64,33),(59,80),True)
                 for j in range(4):
                     stroke("gold",oval(-67+j*6,91+j*4,3.2,4))
             elif shape and parts["hair"] == "curls":
@@ -419,6 +445,11 @@ class Portrait:
             stroke("sheen",[(x-w*.56,y),(x-w*.42+dx,y+6),(x+w*.56+dx,y+6.5),
                             (x+w*.38,y+2),(x+w*.67,y-.5),(x-w*.12,y-1),(x-w*.06,y+2)])
         stroke("rim",smooth(smooth([(17,top-5),(54,top-13),(87,92),(98,55)])),1.36)
+        for side in (-1,1):
+            for j in range(3):
+                strand = [(side*(24+15*j),top-6-j*8),(side*(88+7*j),112-12*j),
+                          (side*(99+5*j)+wind*.3,55-15*j),(side*(89+4*j)+wind,8-j*13)]
+                stroke("rim" if side>0 and j==1 else "ink",smooth(smooth(strand)),.66)
         stroke("ink",smooth([(-54,106),(-32,top+3),(-12,top+6),(3,top-2)]),.95)
         for name,layer in self.layers.items():
             Drawings.draw(layer,number,entries[name])

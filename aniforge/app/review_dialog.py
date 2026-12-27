@@ -50,6 +50,11 @@ def correction_text(item):
 def review_issues(report):
     """Surface measured intersections even when the wrist socket is within reach."""
     issues = list(report.get("issues", []))
+    for hit in report.get("strikes", ()):
+        if not hit["in_frame"]:
+            issues.append(dict(frame=hit["frame"], issue="strike or defender's head outside the frame"))
+        if max(abs(hit["axial_gap_mm"]), abs(hit["vertical_gap_mm"])) > 10:
+            issues.append(dict(frame=hit["frame"], issue="strike offset exceeds 10 mm"))
     for sample in report.get("contact", []):
         if sample.get("closure", 0) < .94:
             continue
@@ -479,6 +484,7 @@ class DirectorDialog(QDialog):
         right.addWidget(row(*playback))
         show(proof)
         entries = list(timeline(plan["shots"]))
+        reports = []
         for folder,(start,end,s) in zip(proof["shots"],entries):
             if "/" in folder or "\\" in folder or ":" in folder or ".." in folder:
                 raise ValueError("Unsafe storyboard folder.")
@@ -486,7 +492,10 @@ class DirectorDialog(QDialog):
             line = s["dialogue"] or s["beat"]
             action = "stamp" if s.get("press") else s.get("rescue", {}).get("phase", s["performance"])
             checks_file = pic.parent / "checks.json"
-            if checks_file.exists() and (issues := review_issues(read(checks_file))):
+            reports.append(read(checks_file) if checks_file.exists() else {})
+            if reports[-1].get("strikes"):
+                action = "midair" if s.get("aerial") else "exchange"
+            if issues := review_issues(reports[-1]):
                 line = f"Review frame {issues[0]['frame']} · {issues[0]['issue']} — {line}"
             panels.addItem(QListWidgetItem(QIcon(str(pic)), f"{s['id']}   {start}–{end-1}   {s['camera']}\n{action} · {line}"))
         panels.setWordWrap(True)
@@ -512,6 +521,8 @@ class DirectorDialog(QDialog):
             jump.clear()
             names = {c["id"]: c["name"] for c in plan["cast"]}
             points = [(n, event.title()) for event,n in s.get("press",{}).get("events",{}).items()]
+            points.extend((hit["frame"]-1, f"{names[hit['attacker']]} · {hit['target']}")
+                          for hit in reports[index].get("strikes", ()))
             points.extend((cut["start"], f"{names[cut['subject']]} · {cut['reaction']}") for cut in s.get("inserts",[]))
             jump.setVisible(bool(points) and not pending)
             jump.addItem("Shot start", start)
@@ -523,6 +534,7 @@ class DirectorDialog(QDialog):
             self.edit.setPlainText(json.dumps({k:v for k,v in s.items() if k not in ("frames","camera","approach")},ensure_ascii=False,indent=2))
             seek(start)
         def checks():
+            self.player.pause()
             index = panels.currentRow()
             path = review.root/"job"/"out"/"preview"/proof["shots"][index]/"checks.json"
             if not path.is_file():
@@ -530,6 +542,10 @@ class DirectorDialog(QDialog):
             report = read(path)
             text = ["Projected iris widths in board pixels before occlusion. Hand distances are in millimetres."]
             names = {c["id"]:c["name"] for c in plan["cast"]}
+            for hit in report.get("strikes", ()):
+                text.append(f"Frame {hit['frame']} · {names[hit['attacker']]} → {names[hit['defender']]} "
+                            f"({hit['target']}) · axial {hit['axial_gap_mm']} mm · vertical {hit['vertical_gap_mm']} mm "
+                            f"· {'in frame' if hit['in_frame'] else 'cropped'}")
             for entry in report.get("projected",[]):
                 text.append(f"Frame {entry['frame']} · {names[entry['actor']]} · iris {entry['iris_px']}")
             for item in review_issues(report):
@@ -555,6 +571,31 @@ class DirectorDialog(QDialog):
             notes.setReadOnly(True)
             notes.setPlainText("\n".join(text))
             QVBoxLayout(dialog).addWidget(notes)
+            def inspect_frame():
+                from .build import image_png
+                from .consult import scores
+                from ..sarvam.consult import check_still
+                from ..shared.timing import rendered_frames
+                job = read(review.media(proof).with_suffix(".json"))
+                start = entries[index][0]
+                number = self.scrub.value()-start+1
+                if number not in rendered_frames(job["shots"][index]):
+                    raise ValueError("Pause on a rendered frame of the selected shot.")
+                picture = (path.parent/f"{number:04d}.png").resolve()
+                if not picture.is_relative_to(review.root.resolve()):
+                    raise ValueError("Review a board drawing in this project.")
+                pixels = image_png(QImage(str(picture), "PNG"))
+                title = f"Clef · {entries[index][2]['id']} · frame {number}"
+                confirm = QMessageBox(dialog)
+                confirm.setWindowTitle(title)
+                confirm.setText("Send this image to Sarvam for a visual check? Uses credits. No script or audio is sent.")
+                confirm.setIconPixmap(QPixmap.fromImage(QImage.fromData(pixels)).scaledToWidth(320))
+                confirm.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+                confirm.setDefaultButton(QMessageBox.StandardButton.Cancel)
+                if confirm.exec() == QMessageBox.StandardButton.Yes:
+                    self.app.run(title, lambda tell: check_still(self.app.sarvam(), [pixels]),
+                                 lambda result: scores(self, title, result))
+            dialog.layout().addWidget(self.action("Review paused frame with Clef…", inspect_frame))
             dialog.resize(650,460)
             dialog.exec()
         def edited():
@@ -597,6 +638,8 @@ class DirectorDialog(QDialog):
             index = panels.currentRow()
             original = plan["shots"][index]
             edited_shot = dict(json.loads(self.edit.toPlainText()), frames=frames.value(), camera=camera.currentText())
+            if original["camera"] != edited_shot["camera"] and edited_shot.get("view") == original.get("view"):
+                edited_shot.pop("view", None)  # a named camera replaces the suggested solver view
             if shot_approach.currentData() is not None:
                 edited_shot["approach"] = shot_approach.currentData()
             retime_tracks(edited_shot, original["frames"], frames.value())

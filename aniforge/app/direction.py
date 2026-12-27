@@ -3,10 +3,10 @@ import math
 import re
 from copy import deepcopy
 
-from ..shared import formats
+from ..shared import formats, motion
 from ..shared.job import RENDER_VERSION, digest
 from ..shared.timing import APPROACHES, check_inserts, check_sheet, retime_tracks, wrist_sheet
-from .action import check_press, cues, press_roles, sound_events, stage_business
+from .action import check_press, cues, fight_beat, press_roles, sound_events, stage_business
 from .drawing_library import fitted_wrist, stamp
 from .characters import default_parts
 
@@ -24,7 +24,7 @@ DEFAULTS = dict(cast="Rei", place="Hill shrine", feeling="Wonder", design="Scarf
 PLACES = ("office", "night market", "wind farm", "clock shop", "clock tower", "city gate", "forest", "bridge",
           "theatre", "stage", "river", "port", "shrine", "station", "courtyard", "doorway", "mountain", "street")
 MOODS = {"happy": "smile|relief|joy|happy|grin", "fear": "fear|nervous|afraid|slip|fall",
-         "angry": "rage|angry|fury", "sad": "tears|sad|grief", "confused": "suspici|doubt|unsure",
+         "angry": "rage|angry|anger|glares?|fury", "sad": "tears|sad|grief", "confused": "suspici|doubt|unsure",
          "shout": "wonder|surprise|recogniz|shock"}
 MOVES = {"run": "sprint|race|run", "walk": "walk|step", "bow": "bow", "recoil": "retreat|recoil|slip",
          "wave": "wave", "offer": "offer|lift|raise|reach", "think": "suspic|doubt|ponder",
@@ -166,6 +166,56 @@ def location(name):
                          sun=-64 if dark else 42, shade=1.02, ink=.82, layers=layers))
 
 
+def action_stage(place):
+    """Light an outdoor action set with the same place vocabulary as the online director."""
+    kind, setting = place["kind"], place["set"]
+    if kind not in ("ridge", "woods", "street", "bridge", "gate"):
+        return
+    street = kind == "street"
+    space = {"street":"street", "bridge":"bridge", "woods":"open"}.get(kind, "yard")
+    del setting["layers"]
+    setting.update(ground="#83768a", sky="#292d61", horizon="#ffb67b", sun=-42,
+                   art=dict(outline="#231933",rim="#ffd9a1",saturation=1.,threshold=.35,bloom=.09,hold=1))
+    trees = dict(name="Cedar", form="conifer", height=6., shape="tall", leaf="needle", leaf_colour="#1a3546",
+                 leaf_second="#36586a", stem_colour="#523842", flower="none", flower_colour="#ffffff",
+                 fullness=.74, where="far", amount="many" if kind=="woods" else "some", because="Wooded horizon")
+    lanterns = dict(what="street_lamp" if street else "stone_lantern", count=4, size=1., colour="#584556",
+                    second="#ffbe67", where="sides", because="Light along the edge of the path")
+    setting["place"] = dict(space=space, size="normal", age="modern" if street else "old",
+        time="dusk" if street else "sunset", light="#ffe2bd", shadow="#726493", haze=.19,
+        clouds="banks", cloud_colour="#ffcfbd", disc="sun", stars=False, second="#554958", relief="flat",
+        marks="none", snow=0., wet=False, edge="railing" if space in ("yard","bridge") else "none",
+        edge_colour="#773542", wall="stone", wall_colour="#906979", wall_low="#65485a", trim="#684654",
+        ceiling="none", plants=[] if street else [trees], buildings=[], things=[] if kind=="woods" else [lanterns],
+        own=[], far=[dict(what="city" if street else "mountains",colour="#705579",height="high",snow=not street)],
+        free=[-4.5,4.5,-1.8,1.8], seed=setting["name"][:160])
+
+
+def direct_reaction(shot, cast):
+    """Keep the leads on opposite sides of the axis between exchanges."""
+    if shot["prop"] or shot["performance"] not in ("rest","turn"):
+        return
+    if any(a["move"] != "guard" for a in shot["actions"]):
+        return
+    keys = [p["id"] for p in cast if p["id"] in shot["visible"]]
+    alone = len(keys) == 1
+    if not alone and len(keys) != 2:
+        return
+    if shot.get("inserts") and alone:
+        return
+    side = 1 if shot["focus_on"] == cast[0]["id"] else -1
+    shot.update(begins=dict.fromkeys(keys, "guard"), camera="push_in_slow" if alone else "wide_two",
+                view=dict(show="one" if alone else "all", size="face" if alone else "whole",
+                          side="quarter" if alone else "side", lens="long" if alone else "wide",
+                          move="push_in" if alone else "drift"),
+                light={"from":"front","focus":"soft" if alone else "deep"})
+    if alone:
+        shot["marks"][keys[0]].update(x=-side*.79, yaw=side*38)
+        shot.update(gaze=side*.77,turn=side*(24 if shot["performance"]=="turn" else 8))
+    else:
+        shot["marks"] = {key:dict(x=.79*k,y=0,yaw=-90*k) for key,k in zip(keys,(-1,1))}
+
+
 def plan(data, library=None):
     if question(data):
         raise ValueError("Answer the next question or delegate.")
@@ -204,18 +254,22 @@ def plan(data, library=None):
         if person["source"]["type"] == "maker":
             person.setdefault("fitting", FITTING.copy())
         cast.append(dict(person, language=lang))
-    style = data["style"] or match(prompt, {k: k for k in formats.CATALOGUE["styles"]},
-                                   match(prompt, {"impact": "run|race|fight", "waterlight": "rain|water",
-                                                  "nocturne": "night|dark"}, "jewel"))
     places = {}
-    beats = [s.strip() for s in re.split(r"[.!?\n]+", prompt) if s.strip()]
+    duration = re.match(r"^\s*\[(\d{1,5})s\]\s*", prompt, re.I)
+    beats = [s.strip() for s in re.split(r"[.!?\n]+", prompt[duration.end() if duration else 0:]) if s.strip()]
     presses = [press_roles(re.sub(r'["“][^"”]*["”]', "", beat), cast) for beat in beats]
     if not beats:
         raise ValueError("Describe the action using words.")
-    if len(beats) == 1 and not presses[0]:
+    fights = [fight_beat(beat, cast) for beat in beats]
+    style = data["style"] or match(prompt, {k: k for k in formats.CATALOGUE["styles"]})
+    if not style:
+        style = "impact" if any(fights) else match(prompt, {"impact": "run|race|fight", "waterlight": "rain|water",
+                                                            "nocturne": "night|dark"}, "jewel")
+    if len(beats) == 1 and not presses[0] and not fights[0]:
         beats.append(choices["feeling"])
-    if choices["ending"] not in beats and ("ending" in chosen or not presses[-1]):
-        beats.append(choices["ending"])
+    ending = re.sub(r"^\s*\[\d{1,5}s\]\s*", "", choices["ending"], flags=re.I) if duration else choices["ending"]
+    if ending not in beats and ("ending" in chosen or not (presses[-1] or fights[-1])):
+        beats.append(ending)
     shots = []
     events = []
     here = choices["place"]
@@ -226,7 +280,7 @@ def plan(data, library=None):
         place = identity(here)
         if place not in places:
             places[place] = deepcopy(library.get("place/" + place) or location(here))
-        if re.search(r"\b(?:broken|ruined|damaged|destroyed|repaired|rebuilt)\s+(?:railing|gate|bridge|wall)\b", beat, re.I):
+        if re.search(r"\b(?:broken|ruined|damaged|destroyed|repaired|rebuilt)\s+(?:railing|gate|bridge|wall|floor|ground)\b", beat, re.I):
             damaged = not re.search(r"\b(?:repaired|rebuilt)\b", beat, re.I)
             events.append(dict(place=place, time=i+1, change=dict(damage=damaged)))
         present = [c["id"] for c in cast if re.search(r"\b" + re.escape(c["name"]) + r"\b", beat, re.I)]
@@ -293,11 +347,40 @@ def plan(data, library=None):
             target = next(c for c in cast if c["id"] == contact["target"])
             shot["drawing_art"] = fitted_wrist(target, library)
             stage_rescue(shots, action_cues, i, contact)
-    for shot, press in zip(shots, presses):
+    if any(fights):
+        for key in {s["place"] for s, fight in zip(shots, fights) if fight}:
+            if not library.get("place/" + key):
+                action_stage(places[key])
+    for shot, press, attack in zip(shots, presses, fights):
         if not any(key in shot for key in ("contact", "rescue", "establish")):
-            stage_business(shot, cast, press)
+            if attack and not press:
+                shot.update(attack, frames=max(shot["frames"], attack["frames"]))
+            else:
+                stage_business(shot, cast, press)
+                if not press and any(fights):
+                    direct_reaction(shot, cast)
+                    if re.search(r"\b(?:gets? up|rises?|stands? back up)\b", shot["beat"], re.I) and len(shot["visible"]) == 1:
+                        who = shot["focus_on"]
+                        shot.update(actions=[dict(who=who,move="rise",how={},start=.08)], frames=82,
+                                    begins={who:"lie_back"}, camera="wide_two", performance="rest",
+                                    view=dict(show="one",size="whole",side="quarter",height="high",move="follow"))
         if sounds := sound_events(shot["beat"], shot["frames"]):
             shot["sfx"] = {"cues": sounds}
+    if duration:
+        length = int(duration[1])*formats.FPS
+        extra = length - sum(s["frames"] for s in shots)
+        if extra < 0 or length > len(shots)*192:
+            raise ValueError("The requested duration must fit the action and at most eight seconds per shot.")
+        # Retain body-time strike cues. Stretch the proportional acting tracks only once.
+        original = [s["frames"] for s in shots]
+        while extra:
+            for shot in shots:
+                if extra and shot["frames"] < 192:
+                    shot["frames"] += 1
+                    extra -= 1
+        for shot, old in zip(shots, original):
+            if not any(a.get("target") for a in shot["actions"]):
+                retime_tracks(shot, old, shot["frames"])
     if re.search(r"\brain", prompt, re.I):
         for shot in shots:
             shot["local"]["weather"] = "rain"
@@ -361,7 +444,7 @@ def resolve(place, past, events, shot):
             raise ValueError("Give each prop a short ID and [x, y, z] within 30 metres.")
     setting = state["set"]
     if state["damage"]:
-        for layer in setting["layers"]:
+        for layer in setting.get("layers", []):
             if layer["kind"] in ("arch", "beam", "wall"):
                 layer.update(kind="rock", height=.55, width=1.2, count=5, span=4)
     if state["season"] != "summer":
@@ -493,8 +576,11 @@ def compile_cut(plan, past=()):
         effects = list(shot["effects"])
         if state["weather"] == "rain" and "rain" not in effects:
             effects.append("rain")
-        row = {k: shot[k] for k in ("id", "story_time", "camera", "focus_on", "visible", "marks", "actions", "expressions", "look", "sfx")
+        row = {k: deepcopy(shot[k]) for k in ("id", "story_time", "camera", "focus_on", "visible", "marks", "actions",
+               "expressions", "look", "sfx", "view", "begins", "light", "shows", "goes_on")
                if k in shot}
+        if "view" in row:
+            row.setdefault("begins", dict.fromkeys(shot["visible"], "stand"))
         compiled = dict(row, seconds=shot["frames"]/24, cinematic=True, effects=effects)
         project["shots"].append(compiled)
         if (voice := shot.get("voice")) is not None:
@@ -512,6 +598,17 @@ def compile_cut(plan, past=()):
                                          takes=[take], take=take["id"]))
             compiled.update(line=line,line_start=voice["frame"]/formats.FPS)
         controls = {k: shot[k] for k in ("performance", "turn", "gaze", "correction", "dialogue")}
+        if shot.get("aerial"):
+            attacks = [a for a in shot["actions"] if motion.ACTIONS.get(a["move"], {}).get("kind") == "attack"]
+            if (shot["aerial"] is not True or len(shot["visible"]) != 2 or workshop.intersection(shot["visible"])
+                    or len(attacks) != 1 or not attacks[0].get("target") or "begins" not in row
+                    or shot.get("goes_on") is not None):
+                raise ValueError("An aerial shot needs one attack between two maker actors.")
+            strike = attacks[0]
+            apex = strike["start"] + motion.ACTIONS[strike["move"]]["contact"]
+            if apex < .43 or apex+.43+4/formats.FPS > compiled["seconds"]:
+                raise ValueError("Leave enough frames for takeoff and landing around the aerial strike.")
+            controls["aerial"] = True
         for key, value in (("contact", contact), ("rescue", rescue), ("timing", timing), ("approach", approach),
                            ("drawing_art", drawing_art), ("inserts", shot.get("inserts")), ("press", shot.get("press"))):
             if value is not None:
@@ -532,6 +629,18 @@ def compile_cut(plan, past=()):
             if recipient in wardrobe:
                 wardrobe[recipient]["jewel"] = shot["story_time"] > time
         directions[shot["id"]] = dict(controls, prop=shot.get("prop"), world=state, wardrobe=wardrobe, version=RENDER_VERSION)
+    # Ground impacts belong to a location and a story instant, regardless of edit order.
+    sources = [s for s in plan["shots"] if "ground_break" in s["effects"]]
+    for shot in plan["shots"]:
+        if not sources or shot["local"].get("damage") is False:
+            continue
+        restored = max((e["time"] for e in [*past, *plan["events"]] if e["place"] == shot["place"]
+                        and e["time"] <= shot["story_time"] and e["change"].get("damage") is False),
+                       default=-math.inf)
+        earlier = [s for s in sources if s["place"] == shot["place"]
+                   and restored <= s["story_time"] < shot["story_time"]]
+        if earlier:
+            directions[shot["id"]]["rubble_from"] = [s["id"] for s in sorted(earlier, key=lambda s: s["story_time"])]
     total = sum(s["frames"] for s in plan["shots"])
     if plan["limit"] is not None and total > formats.FPS * plan["limit"]:
         raise ValueError(f"{total} frames exceed the limit. Split before {plan['shots'][len(plan['shots'])//2]['id']} or revise timing.")
@@ -555,8 +664,10 @@ def changes(old, new, past=()):
         project, controls = compiled
         cast = {c["id"]: c for c in project["characters"]}
         resolved = {s["id"]: s.get("look", project["style"]) for s in project["shots"]}
-        return {s["id"]: (a, b, s, resolved[s["id"]], controls[s["id"]], [cast[k] for k in s["visible"]])
+        rows = {s["id"]: (a, b, s, resolved[s["id"]], controls[s["id"]], [cast[k] for k in s["visible"]])
                 for a, b, s in timeline(cut["shots"])}
+        return {key: (row, [rows[source] for source in controls[key].get("rubble_from", ())])
+                for key, row in rows.items()}
     left, right = rows(old, before), rows(new, after)
     return [k for k in dict.fromkeys([*left, *right]) if left.get(k) != right.get(k)]
 
@@ -594,6 +705,9 @@ def continuity_notes(plan, past):
         state = notes[s["id"]]["world"]
         items = ", ".join(f"{key} {xyz}" for key,xyz in state["objects"].items())
         direction = " · flashback" if previous and previous["story_time"] > s["story_time"] else ""
+        sources = notes[s["id"]].get("rubble_from", ())
+        if sources:
+            direction += " · landing damage from " + ", ".join(sources)
         if previous:
             for actor in set(s["marks"]) & set(previous["marks"]):
                 old, new = previous["marks"][actor], s["marks"][actor]
@@ -602,7 +716,7 @@ def continuity_notes(plan, past):
                     direction += f" · check {name}'s position"
         lines.append(f"{s['id']}  [{start}, {end})  {s['camera']}  ·  time {s['story_time']}  "
                      f"{state['set']['name']}  {state['season']}  {state['weather']}  "
-                     f"{'damaged' if state['damage'] else 'intact'} {items}{direction}")
+                     f"{'damaged' if state['damage'] or sources else 'intact'} {items}{direction}")
         previous = s
     return lines
 

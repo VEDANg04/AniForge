@@ -22,7 +22,7 @@ from .cues import reading
 from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
 MODES = {"still": (640, 360), "preview": (640, 360), "final": (1920, 1080)}
-RENDER_VERSION = 14
+RENDER_VERSION = 15
 
 
 class JobError(ValueError):
@@ -280,6 +280,13 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         entry.update(first_frame=first_frame, audio=sound, caption=caption or None)
         first_frame += entry["frames"]
         job_shots.append(entry)
+
+    # A moved landing invalidates its aftermath even when a flashback comes later in the edit.
+    source_keys = {s["id"]: s["key"] for s in job_shots}
+    for entry in job_shots:
+        sources = entry.get("direction_notes", {}).get("rubble_from", ())
+        if sources:
+            entry["key"] = digest([entry["key"], *(source_keys[name] for name in sources)])
 
     job = {"format": "aniforge.job", "sound_version": SOUND_VERSION, "version": 1, "title": project["title"], "mode": mode, "style": style, "fps": FPS,
            "resolution": list(MODES[mode]), "frames": first_frame, "characters": characters,

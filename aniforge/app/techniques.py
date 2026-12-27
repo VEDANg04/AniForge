@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QInputDial
 from ..shared import formats
 from ..shared.job import digest
 from ..config import write_json
+from .consult import search_library
 from .ui import combo, label
 
 
@@ -88,7 +89,7 @@ def apply(project, target, data, actors):
     return updated
 
 
-def library(page, saving):
+def library(page, saving, *, search=False):
     store, home = page.app.store, page.app.home
     project = store.project
     try:
@@ -111,7 +112,32 @@ def library(page, saving):
             choices[f"{moves} · {controls['camera']} · {controls['seconds']} s · {path.stem[:6]}"] = data
         if not choices:
             return page.app.say("Save a technique on Shots first.")
-        name, ok = QInputDialog.getItem(page, "Studio library", "Technique", list(choices), 0, False)
+        names = list(choices)
+        if search:
+            shot = page.selected
+            # Only send public catalogue labels. Exclude role IDs, file hashes, and all project text.
+            entries = []
+            moves = formats.menu()
+            for item in choices.values():
+                controls = item["controls"]
+                actions = ", ".join(moves[a["move"]]["label"] for a in controls["actions"]) or "Still"
+                camera = formats.CATALOGUE["cameras"][controls["camera"]]["label"]
+                effects = ", ".join(formats.CATALOGUE["effects"][e]["label"] for e in controls["effects"])
+                entries.append(f"{actions} · {camera}" + (f" · {effects}" if effects else ""))
+
+            def ranked(order):
+                if page.app.store.project is project and page.selected == shot:
+                    _choose(page, project, choices, [names[i] for i in order])
+
+            return search_library(page, page.app, entries, ranked)
+        _choose(page, project, choices, names)
+    except (OSError, ValueError, TypeError, KeyError, StopIteration) as error:
+        page.app.fail(str(error))
+
+
+def _choose(page, project, choices, names):
+    try:
+        name, ok = QInputDialog.getItem(page, "Studio library", "Technique", names, 0, False)
         if not ok:
             return
         data = choices[name]
@@ -135,7 +161,7 @@ def library(page, saving):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         if dialog.exec():
-            store.apply(apply(project, page.selected, data, [b.currentData() for b in boxes]))
+            page.app.store.apply(apply(project, page.selected, data, [b.currentData() for b in boxes]))
             page.app.refresh()
     except (OSError, ValueError, TypeError, KeyError, StopIteration) as error:
         page.app.fail(str(error))

@@ -250,6 +250,13 @@ def cues(shot, reactions, setting=None):
         landings = [round(t*FPS) for t in falls] or [c.frame for c in result if c.sound=="land"]
         for frame in landings or hits or [0]:
             add(frame,"dust",.91,source="picture")
+    if "ground_break" in fx:
+        for time in falls:
+            frame = math.ceil(round(time*FPS, 4))
+            add(frame, "rumble", .85, source="contact")
+            add(frame, "gravel", 1.25, source="contact")
+            add(frame+5, "gravel", .72, source="contact")
+            add(frame+13, "gravel", .47, source="contact")
     if "energy_glow" in fx and not any(a["move"]=="power_up" for a in actions):
         add(line if shot.get("line") else 0,"charge",.83,source="picture")
     if not actions and not (press or rescue or notes.get("inserts") or notes.get("establish")):

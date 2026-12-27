@@ -6,6 +6,7 @@ by designed creatures against people and against each other."""
 
 import itertools
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -104,6 +105,18 @@ for (one, two), characters in zip(pairs, fighters):
             low = min(person.point(bone).z for bone in person.places)
             check(low > (-.08 if CREATURES else -.03), f"{move}, frame {n}: a joint is {-low * 100:.0f} cm below the ground")
         scene.remove()
+if sys.argv[-1] == "made":
+    # A legacy stance after the kick must still work with full-body framing.
+    actions = [("a", "kick_spin", .32, "b"), ("a", "idle", 2.05, None)]
+    scene = Shot(studio, shot(actions, "low_side_track", ["contact_cut", "ground_break"], frames=72), catalogue)
+    scene.frame(22)
+    check(abs(math.degrees(studio.camera.data.angle) - 50) < .001, "No contact close-up on the kick")
+    check([when * 24 for when, _, _ in scene.effects.fractures] == [45], "Wrong landing frame")
+    for n in (44, 45, 71, 0):
+        scene.frame(n)
+        for _, _, debris in scene.effects.fractures:
+            check(debris.hide_render == (n < 45), f"Wrong debris visibility at frame {n}")
+    scene.remove()
 for camera, direction in itertools.zip_longest(catalogue["cameras"], catalogue["directions"], fillvalue="neutral"):
     for focus in (("a",), ("b",), ("a", "b")):
         scene = Shot(studio, shot([("a", "power_up", .2, None)], camera, catalogue["effects"], direction, focus), catalogue)

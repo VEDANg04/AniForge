@@ -12,7 +12,7 @@ import math
 from functools import lru_cache
 
 FPS = 24
-VERSION = 7  # one more whenever the moves look different, so drafts are drawn again
+VERSION = 8  # one more whenever the moves look different, so drafts are drawn again
 REST = {
     "turn": 0, "pitch": 0, "fwd": 0, "up": 0, "side": 0,  # the whole body
     "hips": (0, 0, 0), "hip_yaw": 0, "lean": 2, "twist": 0, "bend": 0, "nod": 0, "look": 0, "tilt": 0,
@@ -477,6 +477,57 @@ def read(tracks, rest, t, move):
     return out
 
 
+def flight_height(age):
+    """Both fighters rise on the same parabola relative to contact, in body seconds."""
+    return max(0., 4.905 * (.43**2 - age**2))
+
+
+def fight_pose(pose, age, attacking, blocked, airborne, limb):
+    """Shift the pelvis before foot planting and IK. At contact keep the solved reach."""
+    def pulse(centre, width):
+        return max(0., 1 - ((age-centre)/width)**2)**2
+
+    load = pulse(-.18, .18) if attacking else 0.
+    recoil = pulse(.12, .12) * (.45 if blocked else 1.) if not attacking else 0.
+    landing = pulse(.51, .15) + pulse(-.50, .12) if airborne else 0.
+    if load or recoil or landing:
+        x, y, z = pose["hips"]
+        pose["hips"] = x, y-.048*load-.032*recoil, z-.058*load-.035*recoil-.10*landing
+        pose["lean"] += 6*load-8*recoil+11*landing
+        pose["nod"] -= 10*recoil
+    if not attacking and not blocked and limb in ("lf", "rf"):
+        # A kick catches the defender with the guard open. Keep the forearms
+        # out of the boot's path through the hold, then flow into the fall.
+        open_guard = pulse(.015, .21)
+        for hand, goal in (("lh", (.53,.22,.22)), ("rh", (.39,.36,.14))):
+            pose[hand] = tuple(a+(b-a)*open_guard for a,b in zip(pose[hand],goal))
+    if airborne:
+        tuck = flight_height(age)
+        for foot, side in (("lf", 1), ("rf", -1)):
+            if attacking and foot == limb:
+                continue
+            x, y, z = pose[foot]
+            pose[foot] = x, y+side*.15*tuck, z+(.30 if side>0 else .18)*tuck
+
+
+def fight_face(face, age, attacking, blocked, side):
+    """Contact, delayed exhale and recovery. Keep the speaking mouth independent."""
+    if not -.28 < age < .72:
+        return
+    strain = max(0., 1 - abs(age)/(.28 if age < 0 else .72))**2
+    if attacking:
+        face.update(face="fight", strength=.72+.28*strain, brow_bias=side*.45*strain,
+                    follow=-side*strain, tension=.69*strain)
+        face["gap"] = .08+.51*strain
+    else:
+        flinch = strain*(.39 if blocked else 1.)
+        breath = max(0., 1-abs(age-.15)/.24)
+        face.update(face="fight" if blocked else "hurt", strength=.55+.45*flinch if blocked else flinch,
+                    blink=max(face["blink"], flinch**2), brow_bias=-side*flinch, tension=flinch,
+                    follow=side*1.7*flinch, compress=flinch, vertical_gaze=-.52*flinch,
+                    gap=.27*flinch+(.06 if blocked else .52)*breath)
+
+
 def freeze(t, stops):
     """Turns film time into body time: at each hit both bodies stand still for a moment."""
     for moment, seconds in stops:
@@ -901,6 +952,15 @@ def escapes(entry, local, target):
     return now["up"] + now["hips"][2] < -.27 or tipped(now) > 50
 
 
+def fall_events(parts, stops, length):
+    """Actor and film time for each uninterrupted landing, including contact holds."""
+    for who, part in parts.items():
+        for act, after in zip(part.acts, [*part.acts[1:], None]):
+            ground = act["start"] + act["entry"].get("lands", math.inf)
+            if ground < length and (not after or after["start"] > ground):
+                yield who, ground + sum(seconds for start, seconds in stops if start < ground)
+
+
 def fight(shot, reactions):
     """When every blow of a shot arrives and what it does. The picture and the sound both follow this.
 
@@ -916,9 +976,6 @@ def fight(shot, reactions):
         for name in filter(None, (action["who"], action.get("target"))):
             parts.setdefault(name, Part(begins.get(name, "guard"), 1, length))
         parts[action["who"]].add(action["move"], action["start"], action.get("how"))
-
-    def film(moment):
-        return moment + sum(seconds for start, seconds in stops if start < moment)
 
     order = sorted((a["start"] + entry_of(a)["contact"], n, a) for n, a in enumerate(actions) if "contact" in entry_of(a) and not entry_of(a).get("touch") and a.get("target"))
     for moment, _, action in order:
@@ -937,13 +994,7 @@ def fight(shot, reactions):
             if blow["answer"] != "block" and not planned:
                 blow["reaction"] = move["reaction"] if move.get("library") else reactions.get(action["move"]) or move["reaction"]
                 defender.add(blow["reaction"], moment)
-    falls = []
-    for part in parts.values():
-        for act, after in zip(part.acts, [*part.acts[1:], None]):
-            ground = act["start"] + act["entry"].get("lands", math.inf)
-            if ground < length and (not after or after["start"] > ground):
-                falls.append(film(ground) - late)
-    return blows, sorted(falls)
+    return blows, sorted(time - late for _, time in fall_events(parts, stops, length))
 
 
 def speak(pose_now, body, strength, talking):

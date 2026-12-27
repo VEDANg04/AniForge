@@ -35,6 +35,8 @@ def details(where, world):
     rng = random.Random(54)
     for key, xyz in world["objects"].items():
         draw(key, [box(xyz, (.26, .22, .25))], "#bf6746", where)
+    if "place" in world["set"]:
+        return
     if kind == "street":
         from street import street
         street(where)
@@ -409,6 +411,9 @@ class Performance:
             studio.scene.eevee.taa_render_samples = 3
         details(studio.scenery, self.notes["world"])
         self.panels, self.bakes, self.metrics = [], {}, []
+        self.strikes = []
+        for _, _, rubble in shot.effects.fractures:
+            self.bakes[rubble] = []
         from drawings import Drawings
         self.drawings = [Drawings(p, self.approach, studio.scene.collection) for p in self.cast
                          if self.approach in ("drawn","hybrid")]
@@ -499,7 +504,7 @@ class Performance:
         if self.rescue:
             self.rescue.act(name, pose, face, t*24, frame, silent)
             return
-        if name == self.lead:
+        if name == self.lead and not self.shot.fight:
             turn = self.notes["turn"]
             recoil = math.sin(math.pi*ease(f/.18)) if self.cue == "turn" else 0
             pose["look"] += turn*(a-.06*recoil)
@@ -634,6 +639,8 @@ class Performance:
         roll = 0
         if self.rescue:
             return self.rescue.camera(round(t*24), self.shot.shot["camera"], at, target, fov)
+        if "view" in self.shot.shot:
+            return at, target, fov, getattr(self.shot.look, "roll", 0.)
         if self.notes.get("establish") and self.shot.shot["camera"] == "wide_two":
             target = Vector((.29-.41*f,.92,1.03))
             return target+Vector((.64-.35*f,-5.65,.60-.24*f)), target, 49, 0.
@@ -668,7 +675,7 @@ class Performance:
         elif self.lantern and self.shot.shot["camera"] == "orbit":
             target.z += .127
             fov *= 1.08
-        elif self.shot.shot["camera"] == "low_side_track":
+        elif self.shot.shot["camera"] == "low_side_track" and not self.shot.frame_fight:
             target = sum((p.world.translation for p in self.cast), Vector())/len(self.cast)+Vector((0,0,.84))
             at = target+Vector((.65,-4.6,-.39))
             fov, roll = 44, -.09
@@ -695,7 +702,7 @@ class Performance:
             self.fill.data.energy = 12+26*ease(u)
             self.fill.data.keyframe_insert("energy", frame=n+1)
             key_transform(studio.sun,n+1)
-        light_faces(self.cast, studio.sun, n+1)
+        light_faces(self.cast, studio.sun, n+1, key=self.shot.key)
         layer, trails = [], []
         if self.lantern:
             person = studio.people[self.lead]
@@ -787,8 +794,25 @@ class Performance:
                         trails.append([self.rescue.splash+Vector((x*.30*t,y*.14*t,h*4*t*(1-t)))
                                        for t in np.linspace(max(0.,age-.18),age,5)])
         for drawing in self.drawings:
-            drawing.frame(n+1,cam.location,self.rescue)
-        if self.shot.shot["camera"] == "low_side_track" and not self.rescue:
+            sweep = []
+            for _, seen, actor, limb, armed in self.shot.arcs:
+                if actor.person is drawing.person and not armed and -4 <= n-round(seen*24) < 0:
+                    end = self.shot.first+n
+                    sweep = [Vector(sample["limbs"][limb]) for sample in getattr(actor,"frames",())[max(0,end-3):end+1]
+                             if limb in sample["limbs"]]
+            drawing.frame(n+1,cam.location,self.rescue,sweep)
+        for at, actor, other, aim, limb, blunt, _, _, armed in self.shot.aimed:
+            if at != n + self.shot.first or armed:
+                continue
+            from bpy_extras.object_utils import world_to_camera_view
+            tip = actor.tip(limb)+actor.heading(self.shot.times[at])*blunt
+            point, depth = other.target(aim)
+            projected = [world_to_camera_view(studio.scene,cam,v) for v in (tip, other.person.head_point())]
+            self.strikes.append(dict(frame=n+1, target=aim, attacker=actor.person.id, defender=other.person.id,
+                                     in_frame=all(v.z>0 and 0<v.x<1 and 0<v.y<1 for v in projected),
+                                     axial_gap_mm=round(((point-tip).dot(actor.heading(self.shot.times[at]))-depth)*1000,1),
+                                     vertical_gap_mm=round((point.z-tip.z)*1000,1)))
+        if self.shot.shot["camera"] == "low_side_track" and not self.rescue and not self.shot.frame_fight:
             for j in range(17):
                 rng = random.Random(117+j+n//3)
                 start = cam.location.x+rng.uniform(-2,2)
@@ -807,6 +831,10 @@ class Performance:
         key_transform(cam,n+1)
         cam.data.keyframe_insert("lens",frame=n+1)
         cam.data.dof.keyframe_insert("focus_distance",frame=n+1)
+        for _, _, rubble in self.shot.effects.fractures:
+            rubble.hide_viewport = rubble.hide_render
+            rubble.keyframe_insert("hide_render", frame=n+1)
+            rubble.keyframe_insert("hide_viewport", frame=n+1)
         for obj, samples in self.bakes.items():
             samples.append(points_of(obj.data).astype("f"))
 
@@ -844,6 +872,10 @@ class Performance:
                                          for d in self.drawings))
         if self.rescue:
             report.update(self.rescue.report())
+        if self.strikes:
+            report["strikes"] = self.strikes
+        if self.shot.shot.get("settled_ground"):
+            report["settled_impacts"] = len(self.shot.shot["settled_ground"])
         if self.press:
             report["issues"] = [dict(frame=item["frame"],issue="stamp beyond fitted reach")
                                 for item in self.metrics if item.get("wrist_error_mm",0) > 2]

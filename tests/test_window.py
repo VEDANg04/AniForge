@@ -720,6 +720,138 @@ def test_still_review_checks_pixels_permission_and_current_shot(qt, window, monk
     assert len(sent) == 1
 
 
+def test_interview_rehearsal_and_story_checks_are_advisory(qt, window, monkeypatch):
+    from aniforge.app import story, consult
+    from aniforge.shared import continuity
+    from aniforge.app import series
+    store = window.store
+    event = dict(actor="tara", time=90, kind="belief", topic="letter", value="lost")
+    project = continuity.propose(store.project, [event, dict(event, time=99, value="found")])
+    for proposal in list(project["proposals"]):
+        project = continuity.review(project, proposal, True)
+    store.apply(project)
+    series.approve(window.home, store)
+    original = store.project
+    calls = []
+    monkeypatch.setattr(window._sarvam, "converse", lambda messages: calls.append(messages) or "How fast?", raising=False)
+    dialog = consult.Conversation(window, window, idea="A chase")
+    dialog.show()
+    assert not calls
+    dialog.send.click()
+    wait(qt, window)
+    assert dialog.input.toPlainText() == "" and "How fast?" in dialog.log.toPlainText()
+    dialog.input.setPlainText("Slowly")
+    dialog.send.click()
+    wait(qt, window)
+    assert [m["role"] for m in calls[1]] == ["system", "user", "assistant", "user"]
+    dialog.reject()
+    page = shots(window, "shot_03")
+    scene = story.Story(page)
+    scene.show()
+    assert scene.known.count() == 1
+    monkeypatch.setattr(consult, "confirm_text", lambda *a, **kw: "letter")
+    monkeypatch.setattr(window._sarvam, "search", lambda query, docs: [1, 0], raising=False)
+    scene.search()
+    wait(qt, window)
+    assert scene.known.count() == 2 and "found" in scene.known.item(0).text()
+    role = consult.Conversation(scene, window, actor=json.dumps(scene.context()))
+    role.show()
+    role.input.setPlainText("Where is it?")
+    role.send.click()
+    wait(qt, window)
+    role.reject()
+    assert [m["role"] for m in calls[2]] == ["system", "user"]
+    assert "found" in str(calls[2]) and "lost" not in str(calls[2]) and "test_tone" not in str(calls[2])
+    results = []
+    monkeypatch.setattr(window._sarvam, "decide", lambda state, questions: {"secret": .05}, raising=False)
+    monkeypatch.setattr(story, "scores", lambda parent, title, result: results.append(result))
+    monkeypatch.setattr(story, "confirm_text", lambda *args: False)
+    scene.check()
+    assert not results and not window.worker.busy
+    monkeypatch.setattr(story, "confirm_text", lambda *args: True)
+    scene.check()
+    wait(qt, window)
+    assert results == [{"secret": .05}] and store.project is original and not window.failures
+
+
+def test_clef_compares_only_two_current_stills_in_order(qt, window, monkeypatch):
+    from PySide6.QtGui import QImage
+    from aniforge.app import shots as editor
+    store = window.store
+    page = shots(window, "shot_05")
+    job = store.build("still", ["shot_03", "shot_05"])
+    for color, shot in zip((0xff112233, 0xff667788), job["shots"]):
+        target = store.job_folder / "out/still" / f"{shot['id']}-{shot['key'][:10]}.png"
+        target.parent.mkdir(exist_ok=True, parents=True)
+        image = QImage(32, 32, QImage.Format.Format_RGB32)
+        image.fill(color)
+        image.setText("author", "hidden")
+        assert image.save(str(target))
+    store.remember_made(store.project, job)
+    window.refresh()
+    choose(page.reviewer, "compare")
+    answers = iter([QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Yes])
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: next(answers))
+    pictures = []
+    def check(state, questions, **kw):
+        pictures.extend(kw["pictures"])
+        return {"continuity": .4}
+    monkeypatch.setattr(window._sarvam, "decide", check, raising=False)
+    monkeypatch.setattr(editor, "scores", lambda *a: None)
+    page.review.click()
+    assert not window.worker.busy and not pictures
+    page.review.click()
+    wait(qt, window)
+    frames = [QImage.fromData(pic) for pic in pictures]
+    assert [f.pixel(0, 0) for f in frames] == [0xff112233, 0xff667788]
+    assert all(not f.textKeys() for f in frames)
+    assert not window.failures and not page.wish.text()
+
+
+def test_kimi_uses_confirmed_bytes_and_only_with_studio_enabled(qt, window, monkeypatch, tmp_path):
+    from aniforge.app import export
+    video = b"\x00\x00\x00\x18ftypisom" + bytes(16)
+    path = tmp_path / "film.mp4"
+    path.write_bytes(video)
+    window.show_page("Export")
+    page = window.pages["Export"]
+    monkeypatch.setattr(export.QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
+    sent = []
+    monkeypatch.setattr(window._sarvam, "review_video", lambda clip: sent.append(clip) or "Review", raising=False)
+    monkeypatch.setattr(export, "report", lambda *a: None)
+    def confirm(box):
+        assert "audio and metadata" in box.text() and str(path) in box.text()
+        path.write_bytes(b"new version")
+        return QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: QMessageBox.StandardButton.Cancel)
+    page.motion_review.click()
+    assert not sent and not window.worker.busy
+    monkeypatch.setattr(QMessageBox, "exec", confirm)
+    page.motion_review.click()
+    wait(qt, window)
+    assert sent == [video] and not window.failures
+    window.show_page("Settings")
+    window.pages["Settings"].studio.click()
+    window.show_page("Export")
+    assert page.motion_review.isHidden()
+    window.show_page("Idea")
+    assert window.pages["Idea"].interview.isHidden()
+    editor = shots(window, "shot_03")
+    assert editor.reviewer.isHidden() and editor.search_moves.isHidden()
+
+
+def test_technique_ranking_sends_only_generic_labels(qt, window, monkeypatch):
+    from aniforge.app import techniques
+    project = window.store.project
+    page = shots(window, "shot_03")
+    techniques.save(window.home, project, page.shot)
+    shown = []
+    monkeypatch.setattr(techniques, "search_library", lambda parent, app, entries, done: shown.extend(entries))
+    page.search_moves.click()
+    assert len(shown) == 1 and "tara" not in shown[0].lower() and "teacher" not in shown[0].lower()
+    assert not window.failures and window.store.project is project
+
+
 def test_silent_script_keeps_manual_look_and_resets_on_new_project(qt, window, monkeypatch):
     page = window.pages["Idea"]
     window.show_page("Idea")

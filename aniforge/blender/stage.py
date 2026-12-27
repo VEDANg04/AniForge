@@ -1,4 +1,4 @@
-"""The courtyard, the light, the twelve cameras and the ten effects."""
+"""The courtyard, light, cameras and shot effects."""
 
 import math
 import random
@@ -9,6 +9,7 @@ from mathutils import Matrix, Vector
 
 from look import STYLE, Nodes, linear, tint, behind, glow, mesh_object, move_points, painted, set_impact, toon
 from moves import FPS
+from fracture import Fracture
 
 STONE, STONE_LOW, WOOD = (.118, .135, .200, 1), (.095, .108, .168, 1), (.135, .058, .036, 1)
 
@@ -565,7 +566,7 @@ class Effects:
     """All effects of one shot. `hits` are (film time, world point), in order. Without a hit, effects start at `spot` at once.
     `landings` are the same for everybody who comes down on the ground: there the dust rises. `glowing` is the character that gets the aura."""
 
-    def __init__(self, shot, where, hits, spot, glowing, camera, ground=None, landings=(), dark=False, dry=None):
+    def __init__(self, shot, where, hits, spot, glowing, camera, ground=None, landings=(), dark=False, dry=None, breaks=()):
         self.landings, self.simple = landings or hits or [(0.0, spot)], "view" not in shot
         self.dry = dry  # (left, right, near, far) of what is under a roof
         self.names, self.hits, self.length, self.seed = set(shot["effects"]), hits or [(0.0, spot)], shot["frames"] / FPS, shot["seed"]
@@ -618,6 +619,19 @@ class Effects:
             where.objects.link(self.lamp)
         for thing in where.objects:
             thing.visible_shadow = thing.name.startswith("dust")
+        self.fractures = []
+        settled = shot.get("settled_ground", ())
+        if breaks or settled:
+            stone = linear(ground) if ground else STONE
+            shades = [glow("Stone facet", tint(stone, k)) for k in (.12, .44, .97, 1.56)] + [white]
+            fresh = [(self.seed+i, centre.x, centre.y, time) for i, (time, centre) in enumerate(breaks)]
+            for seed, x, y, time in [*fresh, *((seed,x,y,None) for seed,x,y in settled)]:
+                shape = Fracture(seed)
+                obj = mesh_object("Broken ground", shape.points(2 if time is None else 0), shape.faces, shades, smooth=False, where=where)
+                obj.location = (x, y, 0)
+                obj.data.polygons.foreach_set("material_index", np.asarray(shape.shades, np.int32))
+                if time is not None:
+                    self.fractures.append((time, shape, obj))
 
     def _sheltered(self, points):
         left, right, near, far = self.dry
@@ -640,7 +654,12 @@ class Effects:
         half = math.tan(math.radians(fov) / 2)
         start, spot = next((hit for hit in reversed(self.hits) if hit[0] <= t + 1e-6), self.hits[0])
         since = t - start  # seconds since the latest hit, negative before the first one
-        impact = "impact_frame" in self.names and self.struck and -1e-6 <= since < 1.5 / FPS
+        impact = ("impact_frame" in self.names and self.struck and -1e-6 <= since < 1.5 / FPS
+                  and ("contact_cut" not in self.names or start == self.hits[-1][0]))
+        for when, shape, obj in self.fractures:
+            obj.hide_render = impact or t < when
+            if not obj.hide_render:
+                move_points(obj, shape.points(t - when))
 
         def on_glass(points, far=.5):
             """Points on the camera's picture: x and y from -1 to 1."""
@@ -709,9 +728,9 @@ class Effects:
                     angle = (i + rng.random()) * math.tau / 32
                     axis = right * math.cos(angle) + up * math.sin(angle) * .71
                     normal = back.cross(axis).normalized()
-                    start = spot + back * .12 + axis * (.015 + age * rng.uniform(.31, .92))
-                    radius = rng.uniform(.004, .023) * (1 - age)
-                    tip = start + axis * rng.uniform(.085, .54) * (1 - age)
+                    start = spot + back * .06 + axis * (.062 + age * rng.uniform(.31, .92))
+                    radius = rng.uniform(.002, .009) * (1 - age)
+                    tip = start + axis * rng.uniform(.04, .28) * (1 - age)
                     points.extend((start - normal * radius, start + normal * radius, tip))
                 move_points(self.burst, points)
         if hasattr(self, "dome"):

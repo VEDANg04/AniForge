@@ -31,6 +31,8 @@ class Drawings:
         self.material(2, "Wet light", linear("#d7def0"), alpha=.62)
         self.material(3, "Cloth shadow", tint(cloth,.68), alpha=.86)
         self.material(4, "Sidelight", linear("#e2bdae"), alpha=.48)
+        self.material(5, "Moving cloth", cloth, fill=True, alpha=.65)
+        self.material(6, "Crease", tint(cloth,.48), fill=True, alpha=.9)
 
     def layer(self, name):
         layer = self.geometry.layers.new(name, set_active=True)
@@ -71,9 +73,19 @@ class Drawings:
                          for path,w,fill in zip(paths,widths,fills) for j in range(len(path))])
         drawing.tag_positions_changed()
 
-    def frame(self, frame, camera, rescue):
+    def frame(self, frame, camera, rescue, sweep=()):
         p = self.person
         line, shade, detail = [], [], []
+        if len(sweep) >= 2:
+            # A smear spans the actual arc, behind the glove or boot. Taper back to a point.
+            along = sweep[-1]-sweep[-2]
+            normal = along.cross(camera-sweep[-1]).normalized()
+            if along.length > .045*p.scale:
+                for bias, size in ((0.,.052),(-.063,.009),(.076,.004)):
+                    edge = [pt+normal*(bias+size*sign*i/(len(sweep)-1))*p.scale
+                            for sign in (-1,1) for i,pt in (list(enumerate(sweep))[::sign])]
+                    shade.append((edge,5,.001,True))
+                detail.append(([pt+normal*.045*p.scale for pt in sweep],2,.002,False))
         head = p.head_point()
         if self.portrait:
             from timing import ramp
@@ -116,6 +128,8 @@ class Drawings:
                     pt = at(ring+d,index+k)
                     pts.append(pt+(camera-pt).normalized()*.003)
                 detail.append((pts,3,.00165,False))
+                cheek = at(ring-offset,index+1)
+                shade.append((pts+[cheek+(camera-cheek).normalized()*.002],6,.001,True))
                 if ring == 6:
                     detail.append(([v+Vector((0,0,.004)) for v in pts],4,.0014,False))
         if rescue and rescue.sheet and p.id in (rescue.actor,rescue.target):

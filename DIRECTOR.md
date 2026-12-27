@@ -26,6 +26,21 @@ New local plans use **Hand-drawn**. A maker actor without a custom sculpt or por
 
 Use **Film defaults** to change the production approach independently of the base look. Hand-drawn can hold a body pose for two frames while the eyes change, then switch to single frames during contact. Stylized 3D keeps the mesh head. Cinematic hybrid combines drawn details and a moving set at full cadence. Use **Shot production approach** to override the film or **Follow film** to reset it. The optional shot `look` overrides the grade. Remove that field to inherit the film style. Older plans without an approach use Legacy production. Explicit overrides remain in place when changing a film default.
 
+### Two-person fights
+
+In **Direct locally**, name both fighters in each attack. Use “then” to connect up to four attacks between the same two people. A period starts a new shot. Try these beats with maker actors Kira and Rook on a mountain terrace.
+
+> Kira turns in anger. Rook punches Kira, who blocks, then Kira jabs Rook. Rook punches Kira in midair. Kira lands a spinning kick on Rook and the stone floor shatters. Rook gets up.
+
+The local director recognizes a jab, punch, heavy punch, uppercut, sweep, kick, front kick, flying kick, spinning kick and final punch. Use “throws a front kick at” or “lands an uppercut on” for a named move. A knockdown ends an exchange. Use one strike per midair shot so both actors can land. The scene uses a shared gravity arc around contact, with hit holds on the same clock as sound. The fight defaults to **Impact ink** unless you choose a look. Cast order establishes screen direction. Review the generated actions before rendering.
+
+- **Cut to contact** (`contact_cut`) frames a hit or guard for a few frames. A dodge, midair exchange and the middle of a long combo keep the wider shot. The camera checks several angles on a chest kick. A camera lock keeps the underlying shot. Knockdowns use a two-frame ink flash on the last hit. Drawn actors have smears sampled from the striking limb and timed eyelid, jaw, brow and cheek reactions. The mesh export includes editable facial targets.
+- **Fracture on landing** (`ground_break`) adds cracked slabs, flying debris and sound at the measured landing. Fragments bounce, slide and settle on a plane. Later shots at the same place inherit the settled geometry in story order. A repair event with `damage` set to false clears earlier breaks. A local override hides damage in one shot. Chips do not collide with actors or with each other. Different places and separate projects have independent ground state.
+- Use **Jump to action** for the hit frames. **Geometry checks** displays axial and vertical offsets from the rig target in millimetres, with a warning above 10 mm or for a cropped strike or defender. These checks cannot certify surface contact, silhouette readability or artistic quality. Pause on a frame and choose **Review paused frame with Clef…** for an optional estimate. Sending the previewed image requires a separate confirmation and uses Sarvam credits.
+- An optional prefix such as `[45s]` distributes spare frames across shots at 24 fps. The existing duration limit still applies. Give the action enough time and allow at most eight seconds per shot. Check the proposed beats in the production plan before rendering.
+
+To reproduce the offline technical board, run `python tools/duel_review.py local/screenings/summit --render` from the app directory using its virtual environment. The script writes the generated plan, project, and a preview job with editable takes and `job/out/preview/film.mp4`. Pass `--shots s06 s11` to inspect a subset. This fixture never records production approval, updates character history or calls Sarvam.
+
 ### Direct a wrist catch
 
 For example, enter “Sam slips. Dev reaches with her left hand. Dev grabs Sam by the right wrist. Dev steadies Sam.” Check `contact.actor`, `target`, `side`, `target_side` and `kind`. A handclasp uses `hand`. A wrist catch uses `wrist`. Keep the corresponding `rescue` roles consistent. The local parser handles bounded English cues. Check ambiguous pronouns or multiple possible helpers. Use maker actors for wrist catches.

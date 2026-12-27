@@ -1,9 +1,14 @@
 """Director review. Only episode approval commits accepted events to series history."""
+import json
+
 from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QVBoxLayout
 
-from ..sarvam import director
+from .. import config
+from ..sarvam import director, consult
+from ..sarvam.client import PRISM
 from ..shared import continuity
-from .ui import button, combo, label, row
+from .consult import Conversation, confirm_text, scores, search_library
+from .ui import button, choose, combo, label, row
 
 
 class Story(QDialog):
@@ -18,9 +23,19 @@ class Story(QDialog):
         project = self.store.project
         self.when = continuity.time_of(project, self.shot)
         self.actor = combo([(a["id"], a["name"]) for a in project["characters"]], self.refresh)
+        if page.line:
+            choose(self.actor, page.line["who"])
+        elif self.shot["actions"]:
+            choose(self.actor, self.shot["actions"][0]["who"])
         self.known, self.pending = QListWidget(), QListWidget()
-        layout.addWidget(row(label(f"Perspective at story time {self.when:g}"), self.actor, stretch=self.actor))
+        self.scope = label()
+        layout.addWidget(row(self.scope, self.actor, stretch=self.actor))
         layout.addWidget(self.known)
+        if config.settings().get("studio_models", True):
+            tools = row(button("Check continuity…", self.check), button("Search memory…", self.search),
+                        button("Rehearse dialogue…", self.rehearse))
+            tools.setEnabled(bool(project["characters"]) and not self.app.worker.busy)
+            layout.addWidget(tools)
         self.kind = combo([(k, k.title()) for k in continuity.KINDS])
         self.topic = QLineEdit()
         self.topic.setPlaceholderText("Topic, e.g. culprit")
@@ -35,8 +50,51 @@ class Story(QDialog):
                              button("Reject selected", lambda: self.review(False)), button("Done", self.accept)))
         self.refresh()
 
+    def context(self):
+        return consult.perspective(self.store.project, self.shot, self.actor.currentData())
+
+    def rehearse(self):
+        Conversation(self, self.app, actor=json.dumps(self.context(), ensure_ascii=False, indent=2)).exec()
+
+    def check(self):
+        if self.app.worker.busy:
+            return self.app.say_busy()
+        project, state = self.store.project, self.context()
+        if not (state["dialogue"] or state["moves"]):
+            return self.app.fail("Select a character with an action or line in this shot.")
+        if not confirm_text(self, PRISM, "Check for hidden knowledge, leaked secrets and conflicting motives. "
+                            "This includes the selected actor’s private perspective from approved episodes.",
+                            json.dumps(state, ensure_ascii=False, indent=2)):
+            return
+        self.accept()
+
+        def done(result):
+            if self.app.store.project is project:
+                scores(self.app, f"Prism · {state['actor']}", result)
+
+        self.app.run("Checking continuity", lambda tell: self.app.sarvam().decide(state, consult.STORY_CHECKS), done)
+
+    def search(self):
+        if self.app.worker.busy:
+            return self.app.say_busy()
+        actor, project = self.actor.currentData(), self.store.project
+        entries = consult.memories(project, self.shot, actor)
+        if not entries:
+            return self.app.fail("This actor has no approved history at this point in the story.")
+
+        def done(order):
+            if not self.isVisible() or self.actor.currentData() != actor or self.store.project is not project:
+                return
+            self.known.clear()
+            self.scope.setText("Ranked history · includes past beliefs")
+            self.known.addItems([entries[i] for i in order])
+            self.known.setCurrentRow(0)
+
+        search_library(self, self.app, entries, done)
+
     def refresh(self):
         project = self.store.project
+        self.scope.setText(f"Perspective at story time {self.when:g}")
         self.known.clear()
         for e in continuity.knowledge(project, self.actor.currentData(), self.when, draft=True):
             self.known.addItem(f"{e['time']:g} · {e['kind']} · {e['topic']} — {e['value']}")

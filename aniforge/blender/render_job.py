@@ -109,7 +109,8 @@ def render_frames(studio, shot, catalogue, place):
             performance.save(place)
     finally:
         scene.remove()
-    (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION, "footsteps": footsteps}) + "\n", encoding="utf-8")
+    (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION, "footsteps": footsteps,
+                                                "debris": scene.debris}) + "\n", encoding="utf-8")
     return scene.note
 
 
@@ -163,13 +164,35 @@ def render_job(folder):
     if not still:
         pictures(job, folder)  # tell the user about missing captions now, not after the last frame
     place = {shot["id"]: out / f"{shot['id']}-{shot['key'][:10]}" for shot in job["shots"]}
-    for shot in job["shots"]:
-        if shot["id"] not in job["render"]:
+    # Stage earlier impacts first, including a flashback that is edited later.
+    # For a selected shot a missing upstream take needs only its pose solve, no rendering.
+    needed = {source for s in job["shots"] if s["id"] in job["render"]
+              for source in s.get("direction_notes", {}).get("rubble_from", ())}
+    debris = {}
+    order = sorted(job["shots"], key=lambda s: s["story_time"]) if needed else job["shots"]
+    for shot in order:
+        name = shot["id"]
+        measure_only = name not in job["render"]
+        if measure_only and name not in needed:
             continue
+        sources = shot.get("direction_notes", {}).get("rubble_from", ())
+        if sources:
+            shot = dict(shot, settled_ground=[piece for source in sources for piece in debris[source]])
         target = place[shot["id"]].with_suffix(".png") if still else place[shot["id"]]
         ready = target.exists() if still else (target / "done.json").exists()
-        if job["mode"] == "preview" and outdated(target):
+        if not measure_only and job["mode"] == "preview" and outdated(target):
             ready = False
+        if name in needed:
+            if ready and not still:
+                record = json.loads((target / "done.json").read_text(encoding="utf-8"))
+                if "debris" in record and record.get("moves") == VERSION:
+                    debris[name] = record["debris"]
+                else:
+                    ready = False
+            else:
+                ready = False
+        if measure_only and ready:
+            continue
         if ready and not still:
             ready = all((target / f"{i:04d}.png").is_file() for i in rendered_frames(shot))
             if "direction_notes" in shot:
@@ -195,7 +218,15 @@ def render_job(folder):
                         raise ValueError(issues[0])
                 studio = Studio(dict(job, setting=setting, style=shot.get("look", job.get("style", "cel")), characters=[cast[i] for i in visible], shots=[shot], film=job["shots"]), folder)
                 studio.signature = signature
+            if measure_only or (still and name in needed):
+                staged = Shot(studio, shot, catalogue)
+                debris[name] = staged.debris
+                staged.remove()
+                if measure_only:
+                    continue
             note = (render_still if still else render_frames)(studio, shot, catalogue, target)
+            if name in needed and not still:
+                debris[name] = json.loads((target / "done.json").read_text(encoding="utf-8"))["debris"]
         tell(event="shot_done", shot=shot["id"], reused=ready, **({"note": note} if note else {}))
     if not still and all((one / "done.json").exists() for one in place.values()):
         # Earlier caches have only frame counts. The mixer can reconstruct a default stride.

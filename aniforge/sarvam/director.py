@@ -668,7 +668,7 @@ def apply_edit(project, edit):
     return change_line(changed, next(one["line"] for one in new if one["line"]), **edit["new_line"]) if edit["new_line"] else changed
 
 
-def review_still(sarvam, picture):
+def review_still(sarvam, picture, reviewer=None):
     """One opt-in image request. Never include a project, script, or file path."""
     fields = ("observation", "suggestion")
     schema = {"type": "object", "required": list(fields), "additionalProperties": False,
@@ -679,7 +679,7 @@ def review_still(sarvam, picture):
          "action or effect change the shot editor can make. Use these choices:\n" +
          "\n".join(_menu(group) for group in ("cameras", "moves", "effects"))},
         {"role": "user", "content": "What do you see? Suggest one change to this shot."}],
-        "review", schema, 480, picture=picture)
+        "review", schema, 480, picture=picture, reviewer=reviewer)
     if (not isinstance(answer, dict) or set(answer) != set(fields)
             or any(not isinstance(v, str) or not 1 <= len(v.strip()) <= 320 for v in answer.values())):
         raise ValueError("The still review was incomplete. No changes were made.")

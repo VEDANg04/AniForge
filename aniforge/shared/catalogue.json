@@ -324,6 +324,12 @@
     "impact_frame": {
       "label": "Impact frame"
     },
+    "contact_cut": {
+      "label": "Cut to contact"
+    },
+    "ground_break": {
+      "label": "Fracture on landing"
+    },
     "shock_ring": {
       "label": "Shock ring"
     },

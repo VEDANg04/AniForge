@@ -1054,6 +1054,7 @@ class Person(Body):
             v = np.linspace(-1, 1, 11)
             bx = middle + .001 + v * w * 1.08
             arch = level + h + .0125 + high * 1.2 + .0030 * (1 - v ** 2) + turn * .0075 * v - .0015 * max(0, turn)
+            arch += sign * .004 * want.get("brow_bias", 0)
             full = (.0030 if male else .0016) * (1 - .75 * np.clip(v, 0, 1)) + .0004
             full *= self.parts.get("brow", 1) * (1 + .5 * self.parts.get("maturity", 0))
             age = self.parts.get("maturity", 0)
@@ -1394,6 +1395,9 @@ class Person(Body):
         self.express(neutral)
         self.face.shape_key_add(name="Basis")
         poses = {"Smile": dict(face="smile_soft_eyes"), "Blink": dict(blink=1),
+                 "Flinch": dict(face="hurt"), "Effort": dict(face="fight"),
+                 "Startle": dict(face="wide_eyes"), "Jaw open": dict(gap=1),
+                 "Left brow": dict(brow_bias=1), "Right brow": dict(brow_bias=-1),
                  "Look left": dict(look=-1), "Look right": dict(look=1),
                  **{sound: dict(mouth={sound: 1}) for sound in MOUTHS}}
         for name, change in poses.items():
