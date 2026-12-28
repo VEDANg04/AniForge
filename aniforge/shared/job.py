@@ -172,7 +172,8 @@ def preview_detail(count, memory):
     return "full"
 
 
-def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, directions=None, board=False, hd_board=False):
+def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, directions=None, board=False, hd_board=False, leave=()):
+    """leave: shots that somebody has filmed by hand. The quick drawings before the film may say what is weak in them, but change nothing."""
     project_dir, job_dir = Path(project_dir), Path(job_dir)
     project = load_project(project_dir)
     problems = check_project(project, check_timing=False)
@@ -233,8 +234,8 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
                  "direction": line["direction"] if line else None,
                  # Each shot has its own seed, so changing one never moves the rain in another.
                  "seed": int(digest([project["seed"], origin or shot["id"]])[:8], 16)}
-        # Sound is assembled after image rendering. A remix preserves the frame key.
-        effects_mix = entry.pop("sfx", None)
+        # Sound is assembled after image rendering. A remix preserves the frame key. The word for the tension is a note for people and for the sound.
+        effects_mix, tension = entry.pop("sfx", None), entry.pop("tension", None)
         # A full replay can start at zero and occupy the entire take.
         if origin is not None:
             entry |= {"actions": actions, "take": {"frames": whole, "first": first}}
@@ -283,6 +284,8 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         entry["key"] = frame_key(entry)
         if effects_mix is not None:
             entry["sfx"] = effects_mix
+        if tension:
+            entry["tension"] = tension
         caption = reading(line).words if line else entry.get("direction_notes", {}).get("dialogue")
         entry.update(first_frame=first_frame, audio=sound, caption=caption or None)
         first_frame += entry["frames"]
@@ -298,7 +301,7 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
 
     job = {"format": "aniforge.job", "sound_version": SOUND_VERSION, "version": 1, "title": project["title"], "mode": mode, "style": style, "fps": FPS,
            "resolution": list(resolution), "frames": first_frame, "characters": characters,
-           "shots": job_shots, "render": wanted, "output": "out"}
+           "shots": job_shots, "render": wanted, "output": "out", **({"leave": sorted(leave)} if leave else {})}
     for part in ("setting", "things"):
         if project.get(part):
             job[part] = project[part]

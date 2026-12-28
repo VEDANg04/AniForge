@@ -19,9 +19,9 @@ import lighting
 from camera import NoPlace, View
 from framing import Framing, axes, ease, stand
 import motion
+from motion import ACTIONS, drawn, quick
 from moves import fight_face, fight_pose, fight_recovery, flight_height
-from motion import ACTIONS
-from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, exposure_frame, fall_events, fight, freeze, in_order, mix, tipped
+from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, exposure_frame, fall_events, fight, freeze, in_order, mix, slowed, tipped
 from people import FORWARD, LEFT, Person, toward
 from scenery import Place
 from set_paint import blow as blow_wind
@@ -317,7 +317,7 @@ class Actor:
         thing = self.holder.thing
         if thing is not None:
             matrix = self.holder.carried() if self.holder._flight(body) is None else None  # nobody follows what was thrown
-            ends = [matrix @ Vector([(thing.low, thing.high)[i][n] for n, i in enumerate(which)]) if matrix else person.point("chest") for which in ((0, 0, 0), (1, 1, 1), (0, 1, 1), (1, 0, 0))]
+            ends = [matrix @ Vector([thing.room[i][n] for n, i in enumerate(which)]) if matrix else person.point("chest") for which in ((0, 0, 0), (1, 1, 1), (0, 1, 1), (1, 0, 0))]
             whole = whole + ends
             if thing.hold != "ground" and not self.holder.weapon():
                 half = half + ends
@@ -356,13 +356,13 @@ class Actor:
         thing = self.holder.thing
         if thing is not None:
             matrix = self.holder._flight(body) or self.holder.carried()
-            wide = [float(high - low) for low, high in zip(thing.low, thing.high)]
-            long, middle = wide.index(max(wide)), Vector([(low + high) / 2 for low, high in zip(thing.low, thing.high)])
-            tips = [Vector([(end[n] if n == long else middle[n]) for n in range(3)]) for end in (thing.low, thing.high)]
+            wide = [float(high - low) for low, high in zip(*thing.room)]
+            long, middle = wide.index(max(wide)), Vector([(low + high) / 2 for low, high in zip(*thing.room)])
+            tips = [Vector([(end[n] if n == long else middle[n]) for n in range(3)]) for end in thing.room]
             spheres += [(matrix @ tips[0], matrix @ tips[1], .35 * sorted(wide)[1])]
             if thing.weapon:  # from the hand to the tip
                 out["blade"] = np.array([tuple(matrix @ (thing.end * share)) for share in (.24, .43, .62, .81, 1.0)])
-            out["thing"] = np.array([tuple(matrix @ Vector([(thing.low, thing.high)[i][n] for n, i in enumerate(which)])) for which in ((a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1))])
+            out["thing"] = np.array([tuple(matrix @ Vector([thing.room[i][n] for n, i in enumerate(which)])) for which in ((a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1))])
         plain = {key: np.array(value) if isinstance(value, Vector) else {k: np.array(v) for k, v in value.items()} if key == "limbs" else value for key, value in out.items()}
         plain["bones"] = np.array([tuple(a) for a, _, _ in spheres]), np.array([tuple(b) for _, b, _ in spheres]), np.array([w for _, _, w in spheres])
         return plain
@@ -623,6 +623,7 @@ class Shot:
                 if delta.length > .001:
                     attacker.ahead = delta.normalized()
                     attacker.facing = math.degrees(math.atan2(delta.x, -delta.y))
+        self.catalogue = catalogue
         self._stage(catalogue)
         if shot.get("direction_notes", {}).get("aerial"):
             attack = next(a for a in attacks if a.get("target"))
@@ -631,21 +632,21 @@ class Shot:
                 actor.apex = apex
             for _, point in self.hits:
                 point.z += flight_height(0)
-        self.times = times = [freeze(n / FPS, self.stops) for n in range(self.whole)]
-        directed_fight = fight and "begins" in shot and shot.get("direction_notes")
+        self.times = times = [freeze(quick(n / FPS, self.slow), self.stops) for n in range(self.whole)]
+        self.directed_fight = fight and "begins" in shot and shot.get("direction_notes")
         for _ in range(3 if "begins" not in shot else 6):
             for actor in self.actors.values():
                 actor.act(times, self.touches)
             self._apart(times)
             for actor in self.actors.values():
                 actor.follow(times)
-            if directed_fight:
+            if self.directed_fight:
                 self._look(times)
             if not self._correct(times):
                 break
-        if "begins" in shot and not directed_fight:
+        if "begins" in shot and not self.directed_fight:
             self._look(times)
-        if directed_fight:
+        if self.directed_fight:
             for i, (frame, actor, _, target, limb, blunt, _, _, armed) in enumerate(self.aimed):
                 if frame < len(times) and not armed:
                     actor.stand(times[frame], actor.poses[frame])
@@ -673,11 +674,8 @@ class Shot:
                     seal = mesh_object(f"Seal {number}", *box((0, -.006, 0), (.035, .004, .035)), flat("Seal", linear("#a72b34")), where=self.where)
                     seal.parent = paper
                 self.letters.append(paper)
-        moment = self.hits[0][0] if self.hits else shot["line_start"]
-        self.jolts = [hit[0] for hit in self.hits] or [moment]
         self.frame_fight = fight and "contact_cut" in shot["effects"] and shot["camera"] in ("low_side_track", "orbit", "wide_two")
         if "begins" in shot or self.frame_fight:
-            render = studio.scene.render
             words = shot.get("view")
             for actor in self.actors.values():
                 actor.points, actor.frames = [], []
@@ -690,11 +688,29 @@ class Shot:
                         actor.frames.append(actor.snapshot(body))
             if studio.place and words:
                 self.hits = sorted([*self.hits, *self._kicks()], key=lambda one: one[0])
-                moment = self.hits[0][0] if self.hits else moment
-                self.jolts = [hit[0] for hit in self.hits] or [moment]
+        self._film()
+        for number in range(-min(self.first, 14), 0):  # hair and cloth are already in motion when this shot starts
+            self.frame(number)
+
+    def refilm(self, bare=False, **words):
+        """The same action once more, filmed in other words: `view`, `light` and `focus`. The bodies do not have to be worked out again. bare: without anything that flies, for a quick look."""
+        if self.unseen:
+            self.unseen.hide(False)
+        for thing in self.around:
+            self._throw_away(thing)
+        self.unseen, self.note, self.shot = None, None, {key: value for key, value in {**self.shot, **words}.items() if value is not None or key not in words}
+        self._film(bare)
+
+    def _film(self, bare=False):
+        """Everything that depends on how the shot is filmed: the camera, what stands in its way, the light, and what flies."""
+        studio, shot, there = self.studio, self.shot, set(self.where.objects)
+        moment = self.hits[0][0] if self.hits else shot["line_start"]
+        self.jolts = [hit[0] for hit in self.hits] or [moment]
+        if "begins" in shot or self.frame_fight:
+            render, words = studio.scene.render, shot.get("view")
             self.look = self._words(shot, moment, render.resolution_x / render.resolution_y) if words else None
             self.look = self.look or Framing(shot, self.actors, shot["focus"], moment, render.resolution_x / render.resolution_y,
-                                             lambda move: (ACTIONS.get(move) or catalogue["moves"][move])["kind"])
+                                             lambda move: (ACTIONS.get(move) or self.catalogue["moves"][move])["kind"])
         else:
             self.look = camera_plan(shot["camera"], self.actors, shot["focus"], self.length, moment, bool(studio.setting) or hasattr(self.actors[shot["focus"][0]].person, "span"))
         lead = self.actors[shot["focus"][0]]
@@ -711,7 +727,7 @@ class Shot:
         if "ground_break" in shot["effects"]:
             parts = {name: actor.part for name, actor in self.actors.items()}
             for name, when in fall_events(parts, self.stops, self.whole / FPS):
-                n = math.ceil(round(when * FPS, 4))
+                n = math.ceil(round(drawn(when, self.slow) * FPS, 4))
                 if self.first <= n < self.first + shot["frames"]:
                     centre = Vector(self.actors[name].points[n][2].mean(0))
                     breaks.append(((n - self.first) / FPS, centre))
@@ -721,7 +737,7 @@ class Shot:
         if ground and studio.setting.get("surface") == "grass" and (breaks or shot.get("settled_ground")):
             ground = "#836654"  # earth below the turf, including in later shots
         landings = breaks or (self._landings() if "begins" in shot else ())
-        reveal = isinstance(self.look, Framing) or (directed_fight and isinstance(self.look, View)
+        reveal = isinstance(self.look, Framing) or (self.directed_fight and isinstance(self.look, View)
                   and self.look.view["show"] == "all" and self.look.view["size"] == "whole")
         self.landing = breaks[-1] if breaks and self.frame_fight and reveal and breaks[-1][0] > moment else None
         if studio.place:
@@ -729,15 +745,14 @@ class Shot:
             studio.place.dress(*self._for_the_set(), shot["seed"], self.moon)
             self._light()
         dark = bool(studio.place and studio.place.dark)
-        self.effects = Effects({**shot, "effects": names}, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)),
-                               self.glow[0].person, studio.camera, ground, landings, dark=dark,
-                               dry=layout.dry(studio.place.plan) if studio.place else None, breaks=breaks)
-        self.swarms = self._swarms(dusty, waves) if studio.place or shot.get("shows") else []
+        self.effects = Effects({**shot, "effects": [] if bare else names}, self.where, self._felt(self.hits), lead.root(0) + Vector((0, 0, .9)),
+                               self.glow[0].person, studio.camera, ground, self._felt(landings), dark=dark,
+                               dry=layout.dry(studio.place.plan) if studio.place else None, breaks=self._felt(breaks))
+        self.swarms = self._swarms(dusty, waves) if (studio.place or shot.get("shows")) and not bare else []
+        self.around = [thing for thing in self.where.objects if thing not in there]  # what was made for this way to film it
         set_tone(studio.scene, (shot.get("light") or {}).get("tone", "none"), dark)
         chance = random.Random(shot["seed"])
         self.blinks = {name: [t for t in np.cumsum([chance.uniform(1.2, 3.8) for _ in range(12)])] for name in self.actors}
-        for number in range(-min(self.first, 14), 0):  # hair and cloth are already in motion when this shot starts
-            self.frame(number)
 
     def _moon(self):
         """Black shapes stand in front of the moon or the sun: (its way, how many degrees it is large). It may leave its place for this one shot, as in drawn films."""
@@ -854,7 +869,8 @@ class Shot:
                 hits = [(t, spot) for t, spot in self._steps(who) if t >= start - .05]
                 if not hits:
                     continue
-            made.append((row, {"start": start, "hits": hits, "scale": who.size * (.5 if row["at"] == "feet" and hits else 1), "track": None if row["at"] in ("air", "ground", "hit") else self._anchor(row["at"], who, row["shape"] != "ribbon")}))
+            face = {"scale": .55 * who.size, "clear": .28} if row["shape"] == "puff" and row["at"] in ("mouth", "eyes", "head") else {}  # breath, and no cloud in front of a face
+            made.append((row, {"start": start, "hits": hits, "scale": who.size * (.5 if row["at"] == "feet" and hits else 1), "track": None if row["at"] in ("air", "ground", "hit") else self._anchor(row["at"], who, row["shape"] != "ribbon"), **face}))
         made += self._natural() if place else []
         if dusty and not any(one["effect"]["at"] == "hit" and one["effect"]["shape"] in ("puff", "shard") for one in shot.get("shows", [])):
             pale = [.36 * a + .64 * b for a, b in zip(linear(self.studio.setting["ground"]), (.78, .75, .70))]  # the ground, but dry and light: red dust would look like something else
@@ -865,14 +881,24 @@ class Shot:
             hits = self._struck("puff", who, 0.0)
             if fractures:
                 dust.update(plume=True, colour=tuple(.27*c for c in pale), size="huge")
-                hits = [(time, obj.location.copy()) for time, _, obj in fractures]
+                hits = [(self.on_film(time), obj.location.copy()) for time, _, obj in fractures]
             made.append((dust, {"hits": hits, "scale": max(one.size for one in self.actors.values())}))
         if waves and not any(one["effect"]["shape"] == "ring" for one in shot.get("shows", [])):
             wave = {**PLAIN, "name": "shock ring", "shape": "ring", "moves": "waves",
                     "colour": "#e8f0ff", "second": "#ffffff", "glows": True, "size": "large",
                     "broken": bool(shot.get("direction_notes"))}
             made.append((wave, {"hits": self._struck("ring", next(iter(self.actors.values())), 0.0)}))
-        return [flying.Swarm(row, self.where, (shot["seed"] * 31 + n * 7919) % 2 ** 31, self.length, **{**more, **kinds}) for n, (row, kinds) in enumerate(made)]
+        return [flying.Swarm(row, self.where, (shot["seed"] * 31 + n * 7919) % 2 ** 31, self.length, **{**more, **(self._slowly(kinds) if self.slow else kinds)}) for n, (row, kinds) in enumerate(made)]
+
+    def _felt(self, events):
+        """[(film time, place)] in the time of the world."""
+        return [(self.world(t), spot) for t, spot in events] if self.slow else events
+
+    def _slowly(self, kinds):
+        """What flies in slow motion knows only the time of the world."""
+        change = {"start": self.world, "hits": self._felt, "moments": lambda times: [self.world(t) for t in times],
+                  **dict.fromkeys(("track", "push"), lambda place: place and (lambda t: place(self.on_film(t))))}
+        return {name: change[name](value) if name in change else value for name, value in kinds.items()}
 
     def _struck(self, shape, who, start):
         """[(film time, place)] where something bursts: where the blow lands, or for dust and splinters rather where somebody comes down."""
@@ -1035,7 +1061,7 @@ class Shot:
     def _words(self, shot, moment, aspect):
         """The camera that is described in words, or None if no place fits them."""
         try:
-            look = View({**shot, "struck": self.hits}, self.actors, shot["focus"], moment, self.studio.walls(), aspect)
+            look = View({**shot, "struck": self.hits, **({"seen_at": self.seen_at} if self.slow else {})}, self.actors, shot["focus"], moment, self.studio.walls(), aspect)
         except NoPlace as error:
             self.note = f"No place for the camera fits these words, because {error}. A simple camera is used."
             return None
@@ -1123,6 +1149,7 @@ class Shot:
         self.stops, self.hits, self.arcs, self.touches, self.aimed = [], [], [], [], []
         self.contact_angles = {}
         blows, _ = fight(self.shot, {name: move.get("reaction") for name, move in catalogue["moves"].items()})
+        self.slow = slowed(self.shot["actions"], blows)  # where a big moment is drawn out
         notes = self.shot.get("direction_notes") or {}
         if (blows and notes and not self.shot.get("take") and not self.shot.get("holds")
                 and not {"marks", "pose"}.intersection(notes.get("locks", ()))
@@ -1144,6 +1171,20 @@ class Shot:
             self._begin(what) if kind else self._strike(what, blows)
         for actor in self.actors.values():
             actor.part.settle()
+
+    def world(self, t):
+        """Film time as the world feels it. In slow motion hair, rain, sparks and bodies are slow. Only the camera and the voice go on as ever."""
+        late = self.first / FPS
+        return quick(t + late, self.slow) - late if self.slow else t
+
+    def on_film(self, t):
+        """The film time at which the world is that far."""
+        late = self.first / FPS
+        return drawn(t + late, self.slow) - late if self.slow else t
+
+    def seen_at(self, body):
+        """The film time at which bodies are that far in their action. Used by the camera of a shot in slow motion."""
+        return (next((n for n, now in enumerate(self.times) if now >= body), self.whole) - self.first) / FPS
 
     def _partner(self, action):
         """The other one, if the action needs somebody: its target, or whoever is nearest."""
@@ -1173,7 +1214,7 @@ class Shot:
             way = {"camera": Vector((.45 * math.copysign(1, math.sin(turned) or 1), -1, 0)), "left": Vector((-1, side, 0)), "right": Vector((1, side, 0)), "back": Vector((-math.sin(turned), math.cos(turned), 0))}[to]
         if way is not None and way.length > .05 and (not entry.get("face") and entry.get("turns", True)):
             more["face"] = actor.toward(way, start)
-            if "gait" in entry:
+            if "gait" in entry and not (how.get("moving") and start <= 0):  # who runs already when the picture begins has turned round before
                 more["wait"] = min(.45, abs(more["face"] - actor.part._heading(len(actor.part.acts) - 1)) / 420)
         if "gait" in entry:
             far = how.get("metres")
@@ -1763,9 +1804,9 @@ class Shot:
         t, held = number / FPS, (drawn - self.first) / FPS
         body = self.times[drawn]
         if self.studio.place:
-            blow_wind(self.shot["seed"] % 60 + here / FPS)
+            blow_wind(self.shot["seed"] % 60 + quick(here / FPS, self.slow))
             place = self.studio.place
-            own = [lamp for swarm in self.swarms for lamp in swarm.lamps(t)]
+            own = [lamp for swarm in self.swarms for lamp in swarm.lamps(self.world(t))]
             lighting.set_values(lighting.lamp_values([*own, *place.glows(self._middle(min(self.shot["frames"] - 1, number)))], place.light.lamp, self.lit))
         for gust, phase in self.studio.breeze:
             gust.value = .63*math.sin(t*2.7+phase) + .28*math.sin(t*4.6-phase)
@@ -1804,7 +1845,7 @@ class Shot:
             performances.append((actor.person, face, 1.1 if strong else wind))
         self._stand(body, poses, faces)
         for person, face, wind in performances:
-            person.show(face, body if self.performance and self.fight else t, wind)
+            person.show(face, body if self.performance and self.fight else self.world(t), wind)
         for actor in self.actors.values():
             actor.holder.place(body)
         if self.performance:
@@ -1838,7 +1879,7 @@ class Shot:
         power = .013 if "shake_strong" in self.effects.names else .005 if "shake_light" in self.effects.names else 0
         x, y = shake(t, self.jolts, power, self.shot["seed"]) if power else (0, 0)
         if self.effects.fractures:
-            dx, dy = shake(t, (time for time, _, _ in self.effects.fractures), .018, self.shot["seed"])
+            dx, dy = shake(t, (self.on_film(time) for time, _, _ in self.effects.fractures), .018, self.shot["seed"])
             x, y = x + dx, y + dy
         view = look_from(at, target) @ Matrix.Rotation(x, 4, "Y") @ Matrix.Rotation(y, 4, "X")
         if roll:
@@ -1871,7 +1912,7 @@ class Shot:
                 actor.holder.thing.lines(min(.012, max(.0006, weight * LINE_WIDTH * 2 * math.tan(math.radians(fov) / 2) * away)) * STYLE["line"])
             actor.person.lines(min(.012, max(.0006, weight * LINE_WIDTH * 2 * math.tan(math.radians(fov) / 2) * away)) * STYLE["line"])
         who, since = self.glow
-        impact = self.effects.show(t, (view, fov, wide), (who.person.point("spine"), getattr(who.person, "height", 1.75 * who.size)) if t >= since else None, 1.0 if fast else 0.0,
+        impact = self.effects.show(self.world(t), (view, fov, wide), (who.person.point("spine"), getattr(who.person, "height", 1.75 * who.size)) if t >= since else None, 1.0 if fast else 0.0,
                                                                [actor.person.head_point() for actor in self.actors.values()] if "view" in self.shot else (), camera.data.dof.focus_distance * .97 if self.studio.place and camera.data.dof.use_dof else .5)
         self.studio.scenery.hide_render = impact
         if impact and self.performance:
@@ -1882,7 +1923,14 @@ class Shot:
             camera.data.dof.use_dof = False
 
         for swarm in self.swarms:
-            swarm.show(t, (view, fov, self.deep, (at - target).length))
+            swarm.show(self.world(t), (view, fov, self.deep, (at - target).length))
+
+    @staticmethod
+    def _throw_away(thing):
+        data = thing.data
+        bpy.data.objects.remove(thing)
+        if data and not data.users:  # the aura shares its shapes with the character
+            (bpy.data.meshes if isinstance(data, bpy.types.Mesh) else bpy.data.lights).remove(data)
 
     def remove(self):
         set_impact(False)
@@ -1892,10 +1940,7 @@ class Shot:
         if self.studio.place:
             self.studio.place.undress()
         for thing in list(self.where.objects):
-            data = thing.data
-            bpy.data.objects.remove(thing)
-            if data and not data.users:  # the aura shares its shapes with the character
-                (bpy.data.meshes if isinstance(data, bpy.types.Mesh) else bpy.data.lights).remove(data)
+            self._throw_away(thing)
         bpy.data.collections.remove(self.where)
         for group in [g for g in bpy.data.node_groups if g.name.startswith("behind")]:
             bpy.data.node_groups.remove(group)

@@ -51,7 +51,8 @@ class ExportPage(Page):
         self.preview = button("Render a fast preview", lambda: self.render_film("preview"))
         self.final = button("Render the final 1080p video", lambda: self.render_film("final"))
         self.storyboard = button("Draw storyboard stills", lambda: self.app.start_render("still", None, "Drawing storyboard", lambda: self.app.show_page("Shots")))
-        film.add(self.state, self.blocked, self.preview, self.storyboard, self.final, label("The preview is small and quick. Only shots that changed are rendered again.", "soft"))
+        self.looked = label("", "soft")
+        film.add(self.state, self.blocked, self.preview, self.storyboard, self.final, self.looked, label("The preview is small and quick. Only shots that changed are rendered again.", "soft"))
         self.motion_review = button("Review MP4 with Kimi…", self.review_clip)
         film.add(self.motion_review)
         self.voices = Panel("Voices")
@@ -113,11 +114,18 @@ class ExportPage(Page):
             self.stage.put(text="Blender is starting. The pictures appear here as they are drawn.")
 
     def show_progress(self, event, job):
-        """Progress over all frames of the film, finished shots included."""
+        """Progress over all frames of the film, finished shots included. The quick drawings come before it."""
         shots = {shot["id"]: shot for shot in job["shots"]}
         order = list(shots)
         if event.get("shot") not in shots:
             return
+        if event["event"] == "checked":
+            picture, share = self.app.store.job_folder / event["place"] / "2.png", event["number"] / event["of"]
+            self.app.bar.setRange(0, event["of"])
+            self.app.bar.setValue(event["number"])
+            self.strip.progress(share, order.index(event["shot"]), picture)
+            self.stage.put(picture, "A quick drawing. What is weak is corrected before the film is drawn", f"{event['number']} of {event['of']}")
+            return self.app.progress("Drawing quick pictures of every shot")
         before = sum(shots[s]["frames"] for s in order[:order.index(event["shot"])])
         here = shots[event["shot"]]["frames"] if event["event"] == "shot_done" else event.get("frame", 0)
         self.app.bar.setRange(0, job["frames"])
@@ -231,11 +239,15 @@ class ExportPage(Page):
         faceless = without_look(project)
         ready = bool(project["shots"]) and not missing and not problems and not faceless and not self.app.worker.busy
         seconds = sum(s["seconds"] for s in project["shots"])
-        self.state.setText(f"{len(project['shots'])} shots, {seconds:g} seconds." if project["shots"] else "There is no script yet.")
+        self.state.setText(f"{len(project['shots'])} shots, {round(seconds, 1):g} seconds." if project["shots"] else "There is no script yet.")
         reasons = [f"{c['name']} has no look yet." for c in faceless] + [in_words(project, p) for p in problems]
         reasons += [f"{len(missing)} of {len(project['lines'])} lines have no voice yet."] if missing else []
         self.blocked.setVisible(bool(project["shots"] and reasons))
         self.blocked.setText("Before the film can be rendered:\n" + "\n".join(f"\u2022 {reason}" for reason in reasons[:6]))
+        advice = self.app.store.advice()
+        corrected = [number for number, shot in enumerate(project["shots"], 1) if advice.get(shot["id"], ("", False))[1]]
+        self.looked.setVisible(bool(corrected))
+        self.looked.setText(f"Quick drawings came first, and {len(corrected)} weak picture{'s were' if len(corrected) > 1 else ' was'} corrected: shot{'s' if len(corrected) > 1 else ''} {', '.join(map(str, corrected))}.")
         self.make_voices.setEnabled(not self.app.worker.busy)
         self.storyboard.setEnabled(bool(project["shots"]) and not problems and not faceless and not self.app.worker.busy)
         for mode, control in (("final", self.save_final), ("preview", self.save_preview)):

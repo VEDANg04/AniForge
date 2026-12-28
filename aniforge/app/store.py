@@ -9,10 +9,10 @@ from copy import deepcopy
 from pathlib import Path
 
 from ..config import write_json
-from ..shared import continuity, formats, light, motion, world
+from ..shared import continuity, formats, light, motion, tension, world
 from ..shared.effect import MOST_SHOWN, check_shown
 from ..shared.formats import COLOUR, FPS, SAFE_FILE, is_id, is_number
-from ..shared.view import check_view
+from ..shared.view import FAULTS, WEAK, check_view, nearest
 from ..shared.sfx import SOUND_VERSION, check_sfx
 from ..shared.timing import retime_tracks
 from ..shared.job import build_job, design_inputs, digest, made_for, measured_voices, takes, together
@@ -75,7 +75,7 @@ PROJECT = {
                    for i, m in marks.items()),
                "cinematic?": lambda value: type(value) is bool, "look?": _text, "expressions?": {},
                "exchange?": ({"giver": is_id, "receiver": is_id},), "focus_on?": (_text,), "story_time?": _number,
-               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), "view?": lambda view: not check_view(view), "light?": lambda words: not light.check_light(words), "shows?": lambda rows: _effects(rows), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
+               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), "view?": lambda view: not check_view(view), "light?": lambda words: not light.check_light(words), "shows?": lambda rows: _effects(rows), "tension?": lambda word: not tension.check_tension(word), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
     "things?": lambda things: not world.check_things(things),
 }
 
@@ -397,8 +397,8 @@ class Store:
     def job_folder(self):
         return self.place() / "render"
 
-    def build(self, mode, shots=None, *, memory=None):
-        return build_job(self.place(), self.job_folder, mode, shots, memory=memory)
+    def build(self, mode, shots=None, *, memory=None, leave=()):
+        return build_job(self.place(), self.job_folder, mode, shots, memory=memory, leave=leave)
 
     def finished(self, job):
         """IDs of the shots whose pictures for exactly this version are already on disk."""
@@ -429,7 +429,7 @@ class Store:
             played = takes([formats.full_shot(shot) for shot in project["shots"]])
             made.append([played[shot["id"]] for shot in shots])
         if shot_id is not None:
-            shots = [{k:v for k,v in shot.items() if k != "sfx"} for shot in shots]
+            shots = [{k:v for k,v in shot.items() if k not in ("sfx", "tension")} for shot in shots]
         return digest([[project["title"], SOUND_VERSION] if shot_id is None else "", style, project["seed"],
                        shots, lines, design, *design_inputs({**project, "shots": shots}), *([made] if any(made) else [])])[:16]
 
@@ -447,6 +447,95 @@ class Store:
         if job["mode"] != "still" and ("render" not in job or len(self.finished(job)) == len(job["shots"])):
             marks["film"][job["mode"]] = self._mark(project)
         write_json(self.job_folder / "made.json", marks)
+        if job["mode"] != "still":  # somebody has seen the film now, so nothing in it changes by itself any more
+            self.leave(*(shot["id"] for shot in job["shots"] if shot["id"] in job.get("render", [shot["id"]])), seen=project)
+
+    # --- quick drawings: what is weak in a shot is put right before the film is drawn ---
+
+    FILMED = ("view", "camera", "light", "focus_on", "shows")  # how a shot is filmed
+
+    def _looks(self):
+        """{shot ID: {"words": how the shot was filmed when it was judged, "before": the same before a correction, "was": what the correction has changed, "faults", "left": it stays as it is}}"""
+        try:
+            looks = json.loads((self.folder / "render/looks.json").read_text(encoding="utf-8"))
+            return {shot: {"words": str(one["words"]), "before": str(one["before"]), "left": one["left"] is True, "was": {key: value for key, value in one["was"].items() if key in self.FILMED},
+                           "faults": [(name, str(who), str(other)) for name, who, other in one["faults"] if name in FAULTS]} for shot, one in looks.items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
+
+    @staticmethod
+    def _words(project):
+        """{shot ID: a short name for how a shot is filmed and what happens in it}. Its length and its voice do not count."""
+        shots, looks = [formats.full_shot(shot) for shot in project["shots"]], {c["id"]: c.get("source") for c in project["characters"]}
+        played, place = takes(shots), design_inputs(project)
+        return {shot["id"]: digest([{key: shot.get(key) for key in (*Store.FILMED, "begins", "marks", "visible", "holds", "effects")}, played[shot["id"]][2],
+                                    [looks.get(i) for i in formats.visible_ids(shot, project["characters"])], place, made_for(project, shot)])[:16] for shot in shots}
+
+    def to_check(self):
+        """The shots of the director that nobody has looked at yet in the way in which they are filmed now. A film from before there was a word for the tension stays as it is."""
+        looks, words = self._looks() if self.folder else {}, self._words(self.project)
+        known = lambda shot: (looks[shot]["words"], looks[shot]["before"]) if shot in looks else ()
+        return [shot["id"] for shot in self.project["shots"] if "view" in shot and shot.get("tension") and words[shot["id"]] not in known(shot["id"])]
+
+    def left(self):
+        """The shots that somebody has filmed by hand, or that somebody has seen in a film. They are judged, but they stay as they are."""
+        return [shot for shot, one in self._looks().items() if one["left"]]
+
+    def leave(self, *shots, seen=None):
+        """These shots stay as they are. seen: the project whose film somebody has seen, so nobody needs quick drawings of them any more."""
+        looks, words = self._looks(), self._words(seen) if seen else {}
+        for shot in shots:
+            known = looks.get(shot, {"words": "", "before": "", "was": {}, "faults": []})
+            if shot in words and words[shot] not in (known["words"], known["before"]):
+                known = {"words": words[shot], "before": "", "was": {}, "faults": []}
+            looks[shot] = {**known, "left": True}
+        write_json(self.job_folder / "looks.json", looks)
+
+    def forget_looks(self):
+        """A new script has new shots, also where they have the same number."""
+        if self.folder:
+            (self.folder / "render/looks.json").unlink(missing_ok=True)
+
+    def take_advice(self, found, asked=None):
+        """Weak shots get the words that help, all in one step for undo. Returns the IDs of these shots.
+
+        found: what the renderer says about its quick drawings, one dict for each shot. asked: the project that it has drawn. Whatever somebody has changed since then stays."""
+        project, looks, marks = self.project, self._looks(), self._marks()
+        before, drawn = self._words(project), self._words(asked or project)
+        found = [one for one in found if one["shot"] in before and before[one["shot"]] == drawn.get(one["shot"])]
+        problems, was = set(formats.check_project(project)), {}
+        for one in found:
+            shot, words = next(shot for shot in project["shots"] if shot["id"] == one["shot"]), one.get("words") or {}
+            new = {**shot, **({"view": words["view"], "camera": nearest(words["view"])} if "view" in words else {}), **({"focus_on": words["focus"][0]} if "focus" in words else {}), **{key: words[key] for key in ("light", "shows") if words.get(key)}}
+            new = {key: value for key, value in new.items() if words.get(key, True)}
+            after = {**project, "shots": [new if s is shot else s for s in project["shots"]]}
+            if new != shot and _wrong(after, PROJECT) is None and not set(formats.check_project(after)) - problems:
+                project, was[shot["id"]] = after, {key: shot.get(key) for key in self.FILMED}
+        self.apply(project)
+        after = self._words(self.project)
+        for one in found:
+            name, faults = one["shot"], sorted(one["faults"].items(), key=lambda pair: -pair[1][0]) if one["total"] >= WEAK else ()
+            looks[name] = {"words": after[name], "before": before[name], "was": was.get(name, {}), "left": looks.get(name, {}).get("left", False), "faults": [[fault, *row[1:]] for fault, row in faults if row[0] >= .2]}
+            marks["shots"][name] = {"mark": self._mark(self.project, name), "file": f"{one['place']}/2.png"}  # until the film is drawn, these are its pictures
+        write_json(self.job_folder / "made.json", marks)
+        write_json(self.job_folder / "looks.json", looks)
+        return list(was)
+
+    def advice(self):
+        """{shot ID: (what is or was weak in it, in words, whether it was corrected)}, as long as a shot is still filmed in the same way."""
+        looks = self._looks() if self.folder else {}
+        words, names = self._words(self.project) if looks else {}, {c["id"]: c["name"] for c in self.project["characters"]}
+        name = lambda who: names.get(who, "somebody")
+        return {shot: (", ".join(FAULTS[fault].format(who=name(who), other=name(other)) for fault, who, other in one["faults"]), bool(one["was"]))
+                for shot, one in looks.items() if one["faults"] and one["words"] == words.get(shot)}
+
+    def without_advice(self, shot_id):
+        """Films a shot again as the director wanted it, and leaves it like that."""
+        was = self._looks().get(shot_id, {}).get("was")
+        if not was:
+            return False
+        self.leave(shot_id)
+        return self.apply({**self.project, "shots": [{**{key: value for key, value in shot.items() if key not in self.FILMED}, **{key: value for key, value in was.items() if value is not None}} if shot["id"] == shot_id else shot for shot in self.project["shots"]]})
 
     def camera_note(self, shot_id):
         """What the renderer had to change about the camera of a shot as it is now, or None."""

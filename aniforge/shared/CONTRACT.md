@@ -38,6 +38,8 @@ job/
 | `shots[].view` | Optional, only with `begins`: how the shot is filmed, in words, see below. It counts instead of `camera`, which stays the nearest of the 12 simple cameras |
 | `shots[].light` | Optional: from where the light comes, the mood of the colours and what the focus does, in words, see below. Only what differs from the light of the place |
 | `shots[].shows` | Optional: up to 3 effects that were made for this film, each with its whole description, the character it belongs to and when it begins, see below |
+| `shots[].tension` | Optional: how much is at stake, `calm`, `rising`, `peak` or `release`. The pictures do not depend on it, so it is not part of `key`. The sound has two heartbeats and hardly any noise of the place at the start of a `peak` |
+| `leave` | Optional, only read by `--check`, see below: shot IDs that somebody has filmed by hand |
 | `shots[].holds` | Which character has which own object in this shot |
 | `things` | Optional. Objects written for this film, see below |
 | `shots[].take` | The shot is part of an action that runs through several shots: `frames` is the length of the whole action, `first` the frame of it at which this shot starts. `actions` then lists the whole action, counted from its beginning, and all its shots have the same seed. In the project this is `goes_on`: how many seconds of the shot before are shown again |
@@ -61,7 +63,7 @@ A maker can carry a local `portrait` fit with bounded facial proportions, a shir
 
 Both are optional. Files without them are read and drawn as before.
 
-A shot with `begins` is directed: its actions come from the vocabulary of [motion.py](motion.py), about 110 words such as `duck`, `help_up` or `cry`, and not from the 28 moves of the catalogue. `begins` maps every visible character to a posture: `stand`, `guard`, `crouch`, `kneel`, `knees`, `sit`, `long_sit`, `fours`, `lie_back`, `lie_front` or `curl`. Every action has `how`, an object with only the wishes that matter: `to`, `manner`, `side`, `at`, `left_hand`, `right_hand`, `metres`, `seconds`, `mirror`, and `moving` for something that is already going on when the shot starts. `{}` is allowed. `check_how` refuses everything else. An action without `how` is one of the 28 old moves.
+A shot with `begins` is directed: its actions come from the vocabulary of [motion.py](motion.py), about 110 words such as `duck`, `help_up` or `cry`, and not from the 28 moves of the catalogue. `begins` maps every visible character to a posture: `stand`, `guard`, `crouch`, `kneel`, `knees`, `sit`, `long_sit`, `fours`, `lie_back`, `lie_front` or `curl`. Every action has `how`, an object with only the wishes that matter: `to`, `manner`, `side`, `at`, `left_hand`, `right_hand`, `metres`, `seconds`, `mirror`, `slow`, and `moving` for something that is already going on when the shot starts. With `slow` the moment that counts is drawn out: `motion.quick` turns seconds of the film into seconds of the action, and `motion.drawn` goes the other way. `start` counts in the time of the action, and `frames`, `first` and `line_start` in the time of the film. The voice is never slowed. With `loose` the object that `holds` gives to somebody is not in the hands: it flies in front of them, for example while they run after it, until their `catch` or `jump_catch` has it. `{}` is allowed. `check_how` refuses everything else. An action without `how` is one of the 28 old moves.
 
 `ACTIONS` in `motion.py` holds what script, sound and pictures have to agree on: how long a word takes, when it touches, how far apart two people are then, and in which posture it ends. `aniforge/blender/acting.py` has the movement for every word, made by hand. **A model picks the words. It never says where an arm or a leg goes**, because it cannot see the result.
 
@@ -71,7 +73,7 @@ A shot with `begins` is directed: its actions come from the vocabulary of [motio
 
 `shows` lists what flies, glows or bursts: `{"effect": {...}, "who": ID or null, "start": seconds}`. `start` counts from the beginning of this shot and is negative if the effect has begun before the cut. An `effect` is described in the words of [effect.py](effect.py): a `name`, a `shape` (18, from `flake` and `petal` to `flame`, `bolt` and `ribbon`), how it `moves` (`falls`, `drifts`, `rises`, `bursts`, `streams`, `swirls`, `hangs`, `waves`), where it is (`at`: `air`, `ground`, `hands`, `feet`, `body`, `head`, `mouth`, `eyes`, `thing`, `hit`), two colours, `glows`, `size`, `amount`, `speed`, and in `because` the words of the scene that ask for it. `settle` puts right what makes no sense together. **Nobody writes a number of a particle.** `aniforge/blender/flying.py` calculates where each one is from the time and the seed of the shot, so a render that was stopped goes on with the same picture.
 
-An own object is checked by `check_thing` in `world.py`. It has `hold` (`weapon`, `fist`, `hang`, `palm`, `body` or `ground`), the words of the idea it comes from in `because`, and 1 to 40 `forms` in centimetres around the place where it is held. `second` is the place of the other hand, `end` its far end.
+An own object is checked by `check_thing` in `world.py`. It has `hold` (`weapon`, `fist`, `hang`, `palm`, `sheet`, `body` or `ground`), the words of the idea it comes from in `because`, and 1 to 40 `forms` in centimetres around the place where it is held. `second` is the place of the other hand, `end` its far end.
 
 ### A place in words
 
@@ -125,6 +127,20 @@ ANIFORGE {"event": "error", "message": "One clear sentence for the user."}
 ```
 
 Exit code 0 means everything asked for is on disk.
+
+**Quick drawings before the film.** The same job, but only to look at it:
+
+```text
+... --python aniforge/blender/render_job.py -- --check JOB_DIR
+```
+
+It makes three small drawings of every shot in `render` that has a `view`: near its start, at its strongest moment and near its end. It measures in them what is weak, and tries other words for the camera, the light or the effects if that is much. Nothing in the job changes. The drawings and `found.json` stay in `out/check/SHOT-KEY10/`, and one event for each shot says what was found:
+
+```text
+ANIFORGE {"event": "checked", "shot": "shot_05", "number": 2, "of": 14, "place": "out/check/shot_05-0123456789", "total": 0.8, "faults": {"back": [0.8, "asha", null]}, "words": {"view": {...}}, "after": 0.1}
+```
+
+`faults` uses the names in `FAULTS` of [view.py](view.py), each with a number from 0 to 1, whom it is about and who else. `words` has the new `view`, `focus`, `light` and `shows`, only those that should change, or it is `null`. For a shot in `leave` it is always `null`. The app decides what to do with it, and the film can be drawn without this step.
 
 **One character on its own.** The character screen needs a picture of one character:
 

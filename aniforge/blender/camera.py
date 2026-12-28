@@ -77,9 +77,10 @@ def strike_obstruction(eye, spot, bones):
 
 
 class View:
-    def __init__(self, shot, actors, focus, moment, walls=None, aspect=16 / 9):
-        """actors: {name: Actor}, whose `points` and `frames` have been worked out for every frame. walls: a tree of the scenery for rays, or None."""
-        self.shot, self.aspect, self.walls, self.roll = shot, aspect, walls, 0.0
+    def __init__(self, shot, actors, focus, moment, walls=None, aspect=16 / 9, rough=False):
+        """actors: {name: Actor}, whose `points` and `frames` have been worked out for every frame. walls: a tree of the scenery for rays, or None.
+        rough: only to compare words with each other. It finds a good place, but looks at fewer places and moments, and has no path."""
+        self.shot, self.aspect, self.walls, self.roll, self.rough = shot, aspect, walls, 0.0, rough
         self.view = view = tidy(shot["view"], len(actors))
         self.first, self.count = (shot.get("take") or {"first": 0})["first"], shot["frames"]
         self.lead = actors[focus[0]]
@@ -106,20 +107,24 @@ class View:
         self.touched = self._touched()
         self.room = 1.0
         self.shown = {size: [self._what(n, size) for n in self.frames] for size in {view["size"], NEARER[view["size"]]}}
-        self.sample = sorted({round(f * (self.count - 1)) for f in (0, .25, .5, .75, 1)} | {min(self.count - 1, round(self.moment * FPS))})
+        self.sample = sorted({round(f * (self.count - 1)) for f in ((0, .25, .5, .75, 1) if not rough else (.12, .88))} | {min(self.count - 1, round(self.moment * FPS))})
         self.place = self._best()
-        self._plan()
+        if not rough:
+            self._plan()
 
     # --- what has to be in the picture ---
 
     def _peaks(self):
         """The moments of this picture for which somebody has waited, if nobody is hit: a blow misses, the foot meets the ball, a hand lets go, or somebody is highest in the air."""
-        out = [act["start"] + act["entry"][fact] - self.first / FPS for act in self.lead.part.acts for fact in ("release", "contact") if act["entry"].get(fact) is not None and (fact == "release" or act in self.blows)]
+        seen_at = self.shot.get("seen_at") or (lambda body: body - self.first / FPS)  # in slow motion the film is later than the bodies
+        out = [seen_at(act["start"] + act["entry"][fact]) for act in self.lead.part.acts for fact in ("release", "contact") if act["entry"].get(fact) is not None and (fact == "release" or act in self.blows)]
         top = max(self.frames, key=lambda n: self.lead.poses[n]["up"])
         return sorted(out) + [(top - self.first) / FPS] * (self.lead.poses[top]["up"] > .12)
 
     def _during(self, act):
         """Whether an action is seen in this picture. Its time counts from the beginning of the whole action."""
+        if self.shot.get("seen_at"):
+            return self.shot["seen_at"](act["start"]) * FPS < self.count and self.shot["seen_at"](act["start"] + act["entry"]["seconds"]) > 0
         return act["start"] * FPS < self.first + self.count and (act["start"] + act["entry"]["seconds"]) * FPS > self.first
 
     def _reach(self):
@@ -146,7 +151,7 @@ class View:
                 self.strikes = True
                 return limb
         thing = self.lead.holder.thing
-        if self.view["show"] == "hand" and thing is not None and (thing.weapon or thing.hold in ("palm", "body")):
+        if self.view["show"] == "hand" and thing is not None and (thing.weapon or thing.hold in ("palm", "sheet", "body")):
             return "rh"  # the hand on the hilt or on the strings
         frames = [self.lead.frames[n] for n in self.frames]
         if pair[0] not in frames[0]["limbs"]:
@@ -243,7 +248,7 @@ class View:
             return [(turn, min(60, *(abs(round_turn(turn - base)) for base in bases))) for turn in range(-88, 89, 11)]
         out = []
         for base in bases:
-            for off in (0, -10, 10, -20, 20, -32, 32):
+            for off in (0, -10, 10, -20, 20, -32, 32) if not self.rough else (0, -20, 20):
                 turn = round_turn(base + off)
                 # With two people the camera stays on its side of the stage, so nobody changes from left to right at a cut.
                 beyond = max(0.0, abs(turn) - (92 if len(self.actors) > 1 else 115))

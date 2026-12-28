@@ -5,7 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from moves import FPS, Part, entry_of, fight, in_order
+from motion import drawn
+from moves import FPS, Part, entry_of, fight, in_order, slowed
 from sfx import CUES, check_sfx
 from soundbank import RATE, effect, noise
 
@@ -20,7 +21,7 @@ ACTING = {
     "pray":"grip", "bow":"cloth", "salute":"snap", "fist_pump":"rush", "celebrate":"sparkle",
     "dance":"cloth", "spin":"rush", "reach":"cloth", "hug":"cloth", "pat":"smack", "hold_hands":"grip",
     "help_up":"grip", "give":"cloth", "take":"grip", "pick_up":"grip", "put_down":"wood",
-    "show":"sparkle", "admire":"blush", "throw":"rush", "catch":"smack", "eat":"bite",
+    "show":"sparkle", "admire":"blush", "throw":"rush", "lose":"inhale", "catch":"smack", "jump_catch":"smack", "eat":"bite",
     "drink":"swallow", "play":"rattle", "work":"click", "hammer":"stamp", "stir":"stir",
     "kick_ball":"ball", "overhead_kick":"ball", "bat":"ball", "turn":"cloth", "crouch":"cloth",
     "kneel":"step", "sink_down":"cloth", "sit":"wood", "lie_down":"cloth", "curl_up":"cloth",
@@ -43,6 +44,11 @@ class Cue:
     level: float
     pan: float
     source: str
+
+
+def breath(shot):
+    """Whether everybody holds the breath in this picture: the eyes or the hand right before the big moment of the film."""
+    return shot.get("tension") == "peak" and "take" in shot and not shot["take"]["first"] and shot.get("view", {}).get("size") == "detail"
 
 
 def shown_before(shots):
@@ -170,12 +176,17 @@ def cues(shot, reactions, setting=None):
         start = min(round(shot["line_start"]*FPS)+round(line["seconds"]*FPS)+14,length*2//3) if line else 0
         add(start,"title",.73,source="title")
 
+    if breath(shot):
+        for beat in range(2,length-6,12):
+            add(beat,"heartbeat",.92,focus,"reaction",0)
     blows, falls = fight(shot,reactions)
     late = shot.get("take",{}).get("first",0)
     stops = [(b["moment"],entry_of(b["action"])["stop"]) for b in blows if b["hit"]]
+    slow = slowed(in_order(shot["actions"]),blows)
 
     def screen(moment):
-        return math.ceil(round(moment*FPS,4)) + sum(n for at,n in stops if at<moment)-late
+        frame = math.ceil(round(moment*FPS,4)) + sum(n for at,n in stops if at<moment)
+        return (round(drawn(frame/FPS,slow)*FPS) if slow else frame)-late
 
     hits = [round(b["time"]*FPS) for b in blows if b["hit"] and 0 <= b["time"]*FPS < length]
     def footstep(frame, actor, move, step):
@@ -330,6 +341,8 @@ def stereo(job,reactions,count):
         automatic = gain*.72 if mode=="natural" else gain
         if mode!="manual":
             ambience(bed,shot,np.random.default_rng([shot["seed"],271]),job.get("setting"))
+            if breath(shot):  # the world falls silent
+                bed *= .35
         same = Counter()
         for cue in plan:
             key = cue.frame,cue.sound

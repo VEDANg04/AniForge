@@ -9,8 +9,9 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 | `moves.py` | The 28 moves for people, ten temperaments, and the body of each voice direction. Plain Python |
 | `acting.py` | The movement for each of the 110 actions that a director can ask for, made by hand and checked by eye. Plain Python |
 | `camera.py` | The camera that is described in words: tries many places, measures what each one shows, keeps the best and moves it |
+| `judge.py` | Three quick drawings of a shot before the film is drawn: measures what is weak in them, and tries other words for the camera and the light |
 | `framing.py` | The 12 simple cameras of a directed shot, so that nobody is cut off, and the geometry that `camera.py` uses |
-| `holding.py` | Objects made for one film: in the fist, on the palms, in front of the belly, on the ground, in flight. Hands on the floor, on an object or on another person |
+| `holding.py` | Objects made for one film: in the fist, on the palms, held up like a picture, in front of the belly, on the ground, in flight. Hands on the floor, on an object or on another person |
 | `footing.py` | Feet that do not slide, head and arms that follow late. Plain Python |
 | `beasts.py` | The same 28 moves for bodies on four legs, birds and bodies without legs. Plain Python |
 | `people.py` | Skeleton solver, and the characters of the character maker: body, face, hair, cloth |
@@ -65,6 +66,8 @@ Turns a job folder into pictures and a film. The app starts it, and [CONTRACT.md
 - **What flies has no memory** (`flying.py`). Each copy gets its place from the time and a chance number. The air of a place is a box around what the camera sees, and what leaves it on one side comes in on the other, so a few hundred flakes fill any place. A burst comes where a blow lands. Dust and splinters rather rise where somebody comes down, along the whole body.
 - **Some things happen by themselves**: breath in the cold, and snow, sand, leaves or water under fast feet.
 - **A foot that meets a ball is as strong a moment as a blow** (`_kicks`): the camera shakes, and an impact frame or a ring belongs to it.
+- **Weak pictures are found before the film is drawn** (`judge.py`, command `--check`). A small picture of the first, the strongest and the last moment is really drawn, and rays say to whom each of its 64 x 36 spots belongs. So it can be measured whether something is in front of a face, whether half of somebody stands at the edge, or whether the outline of an actor can be told from what is behind. For a weak shot up to 30 other wordings are judged with bodies made of sticks and balls, and the best three are drawn. A new one has to leave less than 60 % of the faults, and every changed word costs a little, so nothing is changed for nothing.
+- **There are three clocks where a moment is slow.** The film has its own time, and camera and voice belong to it. `quick` in [motion.py](../shared/motion.py) turns it into the time of the world, in which rain, sparks and hair move. From there `freeze` leads to the time of the bodies, which stand still for some frames at a hit. The sound asks the same functions.
 - **One action can run through several shots** (`take`). Every shot computes the whole action and draws its own part, so nobody jumps at the cut.
 - **A blow that meets nothing swings on**, and pulls the body with it.
 - **A pose says where hands and feet are**, not how joints bend. So one move fits every size, and also an imported character.

@@ -118,6 +118,14 @@ def test_nobody_cheers_far_away_for_long():
     assert len(film(wish(size="far"), acts=acts, spans=spans, seconds=6.6, line="a", speaks=.2)) == 1  # and nothing cuts into a voice
 
 
+def test_a_bow_that_only_a_far_picture_shows_comes_nearer():
+    acts, spans = [dict(who="a", do="bow", n=1), dict(who="b", do="bow", n=2)], {1: (.2, None, 2.2), 2: (2.2, None, 4.2)}
+    him, her = wish(size="far"), wish(show="one", size="half", on="b", from_act=2)
+    assert [one["size"] for *_, one in film(him, her, acts=acts, spans=spans, seconds=5)][0] == "whole"
+    assert film(him, her, acts=[{**acts[0], "do": "nod"}, acts[1]], spans=spans, seconds=5)[0][2]["size"] == "far"  # a nod is no reason, and a nearer picture shows her bow
+    assert film(him, her, acts=acts, spans=spans, seconds=5, first=True)[0][2]["size"] == "far"  # the first picture of a film shows the place
+
+
 def test_after_a_fall_the_film_goes_nearer_and_not_to_the_same_picture():
     fall = [dict(who="a", do="overhead_kick", n=1)]
     cuts = film(wish(show="one", size="whole", side="quarter", height="ground"), wish(show="one", size="whole", side="side", from_act=2), acts=fall, spans={1: (.1, .8, 1.9)}, seconds=3, over=1.9)
@@ -147,13 +155,11 @@ def test_a_film_begins_with_the_place():
     assert film(*views, acts=acts, first=True)[0][2]["size"] == "far" and film(*views, acts=acts)[0][2]["show"] == "eyes"
 
 
-def test_a_fight_film_without_a_daring_picture_gets_one():
-    fight = [{"acts": [KICK], "views": [wish(size="far")]}, {"acts": [dict(who="a", do="nod")], "views": [wish()]}]
-    made = cutting.thrill(copy.deepcopy(fight))
-    assert any(one["side"] == "partner" and one["on_hit"] for one in made[0]["views"]) and any(one["show"] == "eyes" for one in made[0]["views"]) and len(made[0]["views"]) <= 4
-    assert made[1] == fight[1] and cutting.thrill(copy.deepcopy(fight[1:])) == fight[1:]  # a talk stays a talk
-    again = cutting.thrill(copy.deepcopy(made))
-    assert again == made
+def test_the_shot_at_the_goal_gets_a_second_picture_and_nothing_else_does():
+    goal = [{"acts": [dict(who="a", do="kick_ball")], "views": [wish(size="far", side="front")]}, {"acts": [KICK], "views": [wish()]}, {"acts": [dict(who="a", do="nod")], "views": [wish()]}]
+    made = cutting.thrill(copy.deepcopy(goal))
+    assert [(one["show"], one["size"], one["side"]) for one in made[0]["views"]] == [("one", "whole", "side"), ("foot", "detail", "side")] and made[0]["views"][1]["on_hit"]
+    assert made[1:] == goal[1:] and cutting.thrill(copy.deepcopy(made)) == made
 
 
 # --- changing pictures of one action in the app ---

@@ -10,6 +10,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
+import motion
 from constructed import geometry
 from look import STYLE, add_outline, glow, linear, mesh_object
 from moves import ease, tipped
@@ -18,7 +19,7 @@ from people import FORWARD, LEFT, UP, elbow_way, join, toward, turned
 from performance import steer
 
 GRIP = .060, .027  # from the wrist to the middle of a closed hand: along the hand, and out of the palm
-CURLS = {"weapon": .96, "fist": .96, "hang": .96, "palm": .22, "body": .55, "ground": 0}
+CURLS = {"weapon": .96, "fist": .96, "hang": .96, "palm": .22, "sheet": .60, "body": .55, "ground": 0}
 FALL = 9.81
 LOB = 1.45  # metres that a ball goes up before somebody kicks it over the own head
 FADE = .28  # seconds in which a hand goes from what one action wants to what the next one wants
@@ -96,6 +97,7 @@ class Thing:
         where.objects.link(self.root)
         everything = np.concatenate([points for shapes in groups.values() for points, _ in shapes])
         self.low, self.high = everything.min(0), everything.max(0)
+        self.room = [end.clip(-.35, .35) if self.hold == "sheet" else end for end in (self.low, self.high)]  # what belongs into the picture: a kite, and not the end of its tail
         near = everything[(np.abs(everything[:, :2]) < .22).all(1)]
         self.back = max(0.0, -float(near[:, 2].min())) if len(near) else 0.0  # how thick it is behind the place where it is held
         for (finish, colour), shapes in groups.items():
@@ -130,6 +132,7 @@ class Holder:
     def __init__(self, actor, thing=None):
         self.actor, self.thing = actor, thing
         self.flown, self.lies = None, None  # its flight once it was let go, and where it waits to be picked up
+        self.met = {}  # {moment: where it is in the hands that catch it then}
         self.marks = []  # (moment, place) of everything it hits
         self.free = None  # (moment, where each hand is before it goes to any place)
         self.mouth = not has_hands(actor.person)
@@ -152,22 +155,49 @@ class Holder:
     # --- where the object is ---
 
     def _waiting(self, body):
-        """(where it lies until somebody picks it up, how much of that is left), or None if they have it already."""
-        act = next((a for a in self.actor.part.acts if a["entry"].get("takes") is not None), None)
-        if act is None or act["move"] == "catch":
+        """(where it lies or flies until somebody has it, how much of that is left), or None if they have it already."""
+        acts = self.actor.part.acts
+        loose = [act for act in acts if act["how"].get("loose")]  # it flies in front of this body, until one of these actions catches it
+        act = next((a for a in loose or acts if a["entry"].get("takes") is not None), None)
+        if loose and body < loose[0]["start"] and any(a["entry"].get("release") is not None and a["start"] < loose[0]["start"] for a in acts):
+            return None  # it was not lost yet
+        if loose and act is None:
+            return self._drift(body, loose[0], None), 1.0
+        if act is None or act["move"] in ("catch", "jump_catch") and not loose:
             return None
         moment = act["start"] + act["entry"]["takes"]
         if body >= moment + .16:
             return None
+        if loose:
+            return self._drift(body, loose[0], moment), 1 - ease((body - moment) / .16)
         if self.lies is None:
-            person = self.actor.person
-            before = person.turns, person.places, person.world, person.clock, person.pose
-            self.actor.stand(moment)
-            there = self.held()
-            person.turns, person.places, person.world, person.clock, person.pose = before
+            there = self._caught(moment)
             corners = [there @ Vector([(self.thing.low, self.thing.high)[i][n] for n, i in enumerate(which)]) for which in ((a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1))]
             self.lies = Matrix.Translation((0, 0, .01 - min(corner.z for corner in corners))) @ there  # on the ground, right below the hand
         return self.lies, 1 - ease((body - moment) / .16)
+
+    def _caught(self, moment):
+        """Where the object is if the hands have it at this moment."""
+        if moment not in self.met:
+            person = self.actor.person
+            before = person.turns, person.places, person.world, person.clock, person.pose
+            self.actor.stand(moment)
+            self.met[moment] = self.held()
+            person.turns, person.places, person.world, person.clock, person.pose = before
+        return self.met[moment]
+
+    def _drift(self, body, begins, moment):
+        """Where something flies that nobody has: in front of the body, just out of reach, and up and down as in the wind. begins: the action since which it does so. moment: when the hands catch it, or None."""
+        person, ahead, wave = self.actor.person, self.actor.heading(body), lambda speed, late=0.0: math.sin(speed * body + late)
+        here, size, left = person.world.translation, person.scale, UP.cross(ahead)
+        spot = Vector((here.x, here.y, 0)) + (ahead * (1.22 + .14 * wave(1.7)) + left * .12 * wave(2.3, 1) + UP * (1.92 + .11 * wave(2.9))) * size
+        flat = float(self.thing.high[2] - self.thing.low[2]) < .3 * float(min(self.thing.high[:2] - self.thing.low[:2]))
+        shown = axes(-left, UP * .5 - ahead * .85) if flat else axes(left, UP)  # nobody would see a sheet of paper from its edge
+        free = Matrix.Translation(spot) @ (Quaternion(UP, .75 * wave(2.1)) @ Quaternion(ahead, .30 * wave(3.3, 2))).to_matrix().to_4x4() @ shown.to_4x4()
+        since = ease((body - begins["start"]) / .7)
+        if since < 1 and (lost := self._flight(begins["start"] - .001)) is not None:  # from where it was torn away
+            free = lost.lerp(free, since)
+        return free if moment is None else free.lerp(self._caught(moment), ease((body - moment + .8) / .8))
 
     def _fist(self):
         """(wrist, along the hand, towards the thumb, out of the palm, where the object points) of the right hand, as the wrist turns it for what it holds."""
@@ -243,6 +273,9 @@ class Holder:
             place = self.grip()
             place.z = max(place.z, .01 - float(thing.low[2]))
             return Matrix.Translation(place) @ axes(ahead if ahead.length > .3 else self.actor.ahead, UP).to_4x4()
+        if thing.hold == "sheet":  # its face to the front, and what belongs to it hangs down
+            left, right = self.grip("left"), self.grip("right")
+            return Matrix.Translation((left + right) / 2) @ axes(left - right + turn @ LEFT * .4, turn @ FORWARD + UP * .15).to_4x4()  # the hands of a child nearly meet
         if thing.hold == "palm":
             ahead, thumb, palm = hand_axes(person, "right")
             if thing.second is None:
@@ -260,17 +293,23 @@ class Holder:
         moment = act["start"] + act["entry"]["release"]
         if body < moment:
             return None
+        after = next((a for a in self.actor.part.acts if a["how"].get("loose") and a["start"] > act["start"]), None)  # it comes back
+        back = None
+        if after and act["move"] == "throw" and after["entry"].get("takes") is not None:  # thrown up, and caught by the same hands
+            back = after["start"] + after["entry"]["takes"]
+        if after and body >= (back or after["start"]):
+            return None
         other = act.get("goal")
         if act["move"] == "give" and other is not None:  # from hand to hand
             mine, theirs = self.carried(), other.holder.offered(self.thing)
             return mine.lerp(theirs, ease((body - moment) / .30)) if theirs is not None else mine
         if self.flown is None or self.flown[0] != moment:
             person = self.actor.person
-            before = person.turns, person.places, person.world, person.clock, person.pose
-            self.actor.stand(moment)
-            start, ahead = self.carried(), self.actor.heading(moment)
-            person.turns, person.places, person.world, person.clock, person.pose = before
+            start, ahead = self._caught(moment), self.actor.heading(moment)
             way, speed, up = ahead, 9.0, 1.8
+            if act["move"] == "lose":
+                left = UP.cross(ahead)
+                speed, up, way = .35, .3, {"left": left, "right": -left, "up": ahead * .4, "camera": Vector((0, -1, 0)), "back": -ahead}.get(act["how"].get("to"), ahead)
             if self.thing.hold == "ground":  # it was kicked
                 speed, up = 14.0, 4.0
             if act["move"] == "put_down":
@@ -284,12 +323,18 @@ class Holder:
                 way, up = Vector((far.x, far.y, 0)).normalized(), far.z / time + FALL * time / 2
             self.flown = moment, start, way * speed, up
         moment, start, way, up = self.flown
+        if back:
+            t, long, turn = body - moment, back - moment, start.to_3x3()
+            return Matrix.Translation(start.translation.lerp(self._caught(back).translation, t / long) + UP * FALL * t * (long - t) / 2) @ (Quaternion(turn.col[1].normalized(), -9 * t).to_matrix() @ turn).to_4x4()
+        catches = next((a["start"] + a["entry"]["takes"] for a in other.part.acts if a["move"] in ("catch", "jump_catch")), None) if other is not None else None
+        theirs = other.holder.offered(self.thing) if catches is not None and (body >= catches or act["move"] == "lose") else None
+        if theirs is not None:
+            return theirs if body >= catches else start.lerp(theirs, (body - moment) / (catches - moment))
+        if act["move"] == "lose" and act["how"].get("to") not in (None, "down", "partner"):  # the wind has it
+            t = body - moment
+            sways = Quaternion(UP, .8 * math.sin(2.1 * t)) @ Quaternion(way.normalized(), .5 * math.sin(2.9 * t))
+            return Matrix.Translation(start.translation + way * (t + 3.4 * t * t) + UP * (.35 * t + .75 * t * t + .06 * math.sin(4 * t))) @ (sways.to_matrix() @ start.to_3x3()).to_4x4()
         t, floor = body - moment, max(.02, float(-self.thing.low.min()) * .4)
-        catches = next((a["start"] + a["entry"]["takes"] for a in other.part.acts if a["move"] == "catch"), None) if other is not None else None
-        if catches is not None and body >= catches:
-            theirs = other.holder.offered(self.thing)
-            if theirs is not None:
-                return theirs
         drop = start.translation.z - floor
         land = (up + math.sqrt(max(0, up * up + 2 * FALL * drop))) / FALL
         spin = Quaternion(start.to_3x3().col[1].normalized(), -9 * min(t, land) if self.thing.hold != "ground" else 14 * min(t, land + .5))
@@ -339,6 +384,9 @@ class Holder:
     def _carries(self, act, body):
         """How much the right arm only carries the object, and how much of that while the body walks. An action that uses it has its own way."""
         part = self.actor.part
+        before = part.acts[part.acts.index(act) - 1] if act in part.acts[1:] else None
+        if before and act["move"] in motion.HEAD and before["entry"].get("stay") and self._uses(before):  # who holds it up and looks round still holds it up
+            return self._carries(before, body)
         much = 0.0 if self.thing.weapon and (part._ends(act) if act else part.posture) == "guard" else 1.0
         entry = act["entry"] if act else {}
         if self._uses(act):
@@ -369,6 +417,9 @@ class Holder:
         if self.thing.hold == "palm":
             for hand in ("rh", "lh") if self.thing.second is not None else ("rh",):
                 pose[hand] = between(pose[hand], (-.16, .50, -.44), much)
+        if self.thing.hold == "sheet":
+            for hand in ("rh", "lh"):
+                pose[hand] = between(pose[hand], (-.05, .54, -.38), much)
 
     def _places(self, act, body):
         """{(side, place): how much}: where one action alone wants the hands, with what they hold."""

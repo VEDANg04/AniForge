@@ -11,7 +11,7 @@ MANNERS = ("slow", "fast", "soft", "hard", "careful", "proud", "tired", "sad", "
 SIDES = ("left", "right")
 HEIGHTS = ("head", "chest", "legs")
 HANDS = ("up", "forward", "out", "behind_head", "hip", "heart", "belly", "mouth", "chin", "eyes", "forehead", "ear")
-WISHES = {"to": TO, "manner": MANNERS, "side": SIDES, "at": HEIGHTS, "left_hand": HANDS, "right_hand": HANDS, "mirror": (True, False), "moving": (True, False)}
+WISHES = {"to": TO, "manner": MANNERS, "side": SIDES, "at": HEIGHTS, "left_hand": HANDS, "right_hand": HANDS, "mirror": (True, False), "moving": (True, False), "slow": (True, False), "loose": (True, False)}
 NUMBERS = {"metres": (.2, 15), "seconds": (.3, 8)}
 PACE = {"slow": 1.35, "careful": 1.25, "tired": 1.3, "sad": 1.25, "soft": 1.1, "proud": 1.1, "fast": .78, "hard": .9, "angry": .88, "scared": .85, "happy": .92}
 SPEED = {"walk": 1.12, "run": 3.5, "sneak": .62, "stagger": .58, "back_off": 1.0, "crawl": .5}  # metres in each second for a grown-up
@@ -58,7 +58,8 @@ ACTIONS = {
     # with an object
     "pick_up": _word("object", 1.9, "bends down and picks the object up from the ground", needs="up", thing=True, takes=True), "put_down": _word("object", 1.6, "lays the object on the ground", needs="up", thing=True, loses=True),
     "show": _word("object", 1.7, "holds the object up high, proudly", thing=True, stays=True), "admire": _word("object", 1.9, "holds the object in front of the eyes and looks at it closely", thing=True, stays=True),
-    "throw": _word("object", 1.45, "throws the object, to the partner or away", needs="up", thing=True, loses=True), "catch": _word("object", 1.5, "catches what the partner throws", needs="up", takes=True),
+    "throw": _word("object", 1.45, "throws the object, to the partner or away", needs="up", thing=True, loses=True), "catch": _word("object", 1.5, "catches with both hands what the partner throws, or what comes flying", needs="up", takes=True),
+    "lose": _word("object", 1.4, "loses the object: it slips out of the hands and falls. With to=up or to=away the wind or somebody tears it out of the hands, and it flies off", thing=True, loses=True),
     "eat": _word("object", 2.5, "eats the object in the hand", thing=True), "drink": _word("object", 2.4, "drinks from the cup in the hand", thing=True),
     "play": _word("object", 2.08, "plays the instrument. Manner careful: shyly. Manner hard: wildly, with the whole body", thing=True, stays=True), "work": _word("object", 1.44, "works with both hands on what is in front: rolls dough, kneads, scrubs, drums", stays=True),
     "hammer": _word("object", .95, "strikes with the tool again and again", thing=True, stays=True), "stir": _word("object", 1.28, "stirs with the tool", thing=True, stays=True),
@@ -72,7 +73,7 @@ ACTIONS = {
     "sit": _word("posture", 1.7, "sits down on the ground, or sits up from lying", ends="sit"), "lie_down": _word("posture", 2.6, "lies down on the back", ends="lie_back"), "curl_up": _word("posture", 2.65, "curls up on the side", ends="curl"),
     "rise": _word("posture", .95, "gets up from wherever they are", ends="up"), "relax": _word("posture", .9, "lowers fists or weapon and stands at ease", needs="up", ends="stand"), "guard": _word("posture", .55, "takes a fighting stance", needs="up", ends="guard"),
     # through the air
-    "jump": _word("air", 1.4, "jumps up", needs="up"), "spring_up": _word("air", 1.35, "springs from lying on the back onto the feet in one jump, for a fighter or somebody full of joy", ends="stand"), "leap": _word("air", 1.7, "leaps far forward, over a gap or over somebody who dives, slides or rolls", needs="up"), "hop_back": _word("defence", 1.05, "leaps back out of reach", needs="up", safe=.38), "flip_back": _word("air", 1.65, "backflip", needs="up"),
+    "jump": _word("air", 1.4, "jumps up", needs="up"), "jump_catch": _word("air", 1.5, "jumps up high with stretched arms and catches out of the air what flies there", needs="up", takes=True), "spring_up": _word("air", 1.35, "springs from lying on the back onto the feet in one jump, for a fighter or somebody full of joy", ends="stand"), "leap": _word("air", 1.7, "leaps far forward, over a gap or over somebody who dives, slides or rolls", needs="up"), "hop_back": _word("defence", 1.05, "leaps back out of reach", needs="up", safe=.38), "flip_back": _word("air", 1.65, "backflip", needs="up"),
     "flip_front": _word("air", 1.6, "somersault forward", needs="up"), "cartwheel": _word("air", 1.65, "cartwheel", needs="up"), "roll": _word("defence", 1.5, "rolls forward over the shoulder", needs="up", safe=.45),
     "slide": _word("defence", 1.45, "slides forward over the ground, one leg stretched, and ends in a crouch", needs="up", ends="crouch", safe=.45), "dive": _word("air", 1.6, "throws themselves forward and lands on the belly", needs="up", ends="lie_front"),
     # to fight without a weapon
@@ -100,11 +101,16 @@ ANIMAL = ("stay", "sniff", "look", "nod", "shake_head", "shiver", "cry", "listen
           "bow", "punch_jab", "punch_cross", "punch_heavy", "kick_low", "kick_high", "kick_spin", "final_blow", "dodge", "duck", "block", "stumble", "hit_light", "hit_heavy", "knockdown", "thrown_back", "trip", "collapse", "power_up", "guard", "relax")
 NEAREST = {"laugh": "celebrate", "clap": "celebrate", "wave": "celebrate", "fist_pump": "celebrate", "dance": "celebrate", "spin": "celebrate", "salute": "nod", "shrug": "shake_head", "sigh": "look", "gasp": "hop_back", "think": "listen", "facepalm": "shake_head", "heart": "nod",
            "shade_eyes": "look", "cross_arms": "stay", "hands_on_hips": "stay", "stretch": "bow", "pant": "stay", "point": "look", "beckon": "nod", "pray": "bow", "reach": "look", "wipe_tears": "cry", "pat": "hug", "hold_hands": "hug", "help_up": "hug", "give": "admire", "take": "admire",
-           "pick_up": "admire", "put_down": "admire", "show": "look", "throw": "shake_head", "catch": "jump", "play": "stay", "work": "admire", "hammer": "stay", "stir": "stay", "kick_ball": "kick_low", "overhead_kick": "jump", "bat": "kick_low", "crawl": "sneak", "back_off": "walk",
+           "pick_up": "admire", "put_down": "admire", "show": "look", "throw": "shake_head", "lose": "shake_head", "catch": "jump", "jump_catch": "jump", "play": "stay", "work": "admire", "hammer": "stay", "stir": "stay", "kick_ball": "kick_low", "overhead_kick": "jump", "bat": "kick_low", "crawl": "sneak", "back_off": "walk",
            "kneel": "sit", "sink_down": "lie_down", "spring_up": "jump", "flip_back": "hop_back", "flip_front": "leap", "cartwheel": "leap", "slide": "leap", "dive": "leap", "uppercut": "punch_heavy", "kick_front": "kick_high", "kick_jump": "final_blow", "sweep": "kick_low", "push": "punch_heavy",
            "slash": "punch_cross", "chop": "punch_heavy", "rising_cut": "kick_high", "thrust": "punch_heavy", "spin_slash": "kick_spin", "aim": "guard", "parry": "block", "swept": "knockdown", "wipe": "stay"}
 FORCE = {"soft": "hit_light", "hard": "thrown_back", "angry": "knockdown"}  # a cut or a front kick in this manner
 
+
+# Seconds until the moment that counts, for actions that hit nobody: the foot meets the ball, or somebody is highest in the air.
+PEAK = {"overhead_kick": .66, "kick_ball": .44, "throw": .60, "bat": .52, "jump": .58, "jump_catch": .58, "leap": .62, "hop_back": .36, "flip_back": .72, "flip_front": .71, "cartwheel": .74, "dive": .62, "spring_up": .52}
+SLOW = .36  # how fast the whole world goes on while a big moment is drawn out (`slow`)
+FALLING = {"thrown_back": (.10, .52), "knockdown": (.16, .62), "swept": (.05, .36), "trip": (.10, .45), "collapse": (.35, .85)}  # seconds after a blow in which somebody hangs in the air
 
 HEAD = ("look", "nod", "shake_head")  # only moves the head, so arms that are crossed stay crossed
 KEEPS = ("reach", "aim", "cross_arms", "hands_on_hips", "cry", "shiver", "heart", "hug", "hold_hands")  # goes on in the next shot, too, until that body does something else
@@ -169,13 +175,43 @@ def check_how(name, how):
         return [f"{name}: the wishes must be an object."]
     problems = [f"{name}: {key} is not a wish. Use {', '.join([*WISHES, *NUMBERS])}." for key in how if key not in WISHES and key not in NUMBERS]
     for key, values in WISHES.items():
-        if key in how and (how[key] not in values or isinstance(how[key], bool) != (key in ("mirror", "moving"))):
+        if key in how and (how[key] not in values or isinstance(how[key], bool) != (key in ("mirror", "moving", "slow", "loose"))):
             problems.append(f"{name}: {key} {how[key]!r} is not available. Use one of: {', '.join(map(str, values))}.")
     for key, (low, high) in NUMBERS.items():
         value = how.get(key)
         if key in how and (not isinstance(value, (int, float)) or isinstance(value, bool) or not low <= value <= high):
             problems.append(f"{name}: {key} must be {low} to {high}.")
     return problems
+
+
+def drawn_out(name, how=None, hurt=None):
+    """(begin, end) in seconds after the start of an action: the part that is seen in slow motion if the director wants it (`slow`). None if nothing in it is worth that.
+
+    hurt: what a blow does to the other one, or None if it misses or is blocked. Whoever is thrown down is seen falling, otherwise it is the moment right before the blow."""
+    if ACTIONS[name]["kind"] == "attack":
+        contact = ACTIONS[name]["contact"]
+        return tuple(contact + t for t in FALLING[hurt]) if hurt in FALLING else (contact - .17, contact - .01)
+    if name not in PEAK:
+        return None
+    top = PEAK[name] * pace(name, how)
+    return (top - .17, top + .16) if ACTIONS[name]["kind"] in ("air", "defence") else (top - .19, top - .01)  # a ball hangs in the air until the foot meets it
+
+
+def quick(t, slow):
+    """Turns film time into the time of the world, which goes on more slowly where a big moment is drawn out. slow: [(begin, end)] in the time of the world."""
+    for begin, end in slow:
+        if t <= begin:
+            break
+        long = (end - begin) / SLOW
+        if t < begin + long:
+            return begin + (t - begin) * SLOW
+        t -= long - (end - begin)
+    return t
+
+
+def drawn(t, slow):
+    """The film time at which the world has reached second t."""
+    return t + sum((min(t, end) - begin) * (1 / SLOW - 1) for begin, end in slow if t > begin)
 
 
 def about(name):

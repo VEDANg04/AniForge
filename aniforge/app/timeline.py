@@ -1,4 +1,4 @@
-"""The film as a strip: pictures, voices and moves, each as long as it lasts."""
+"""The film as a strip: pictures, voices, moves and the tension, each as long as it lasts."""
 
 import functools
 import wave
@@ -6,13 +6,15 @@ from typing import NamedTuple
 
 import numpy
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from ..shared.formats import CATALOGUE, MAX_DIALOGUE, MAX_SHOT, MIN_SHOT, SHORTEST, chosen_take, full_shot, menu
-from .scene import FIELD, LANTERN, PANEL, PEOPLE, SOFT, TEXT, colour_of, cover, display, rounded
+from ..shared.tension import TITLES, curve
+from .scene import FIELD, FLAME, LANTERN, PANEL, PEOPLE, SOFT, TEXT, colour_of, cover, display, rounded
 
-GUTTER, RULER, PICTURES, VOICE, MOVES, GAP = 58, 20, 78, 34, 24, 3
+GUTTER, RULER, PICTURES, VOICE, MOVES, TENSION, GAP = 58, 20, 78, 34, 24, 30, 3
+SPARK = (0, -1), (0.22, -0.22), (1, 0), (0.22, 0.22), (0, 1), (-0.22, 0.22), (-1, 0), (-0.22, -0.22)  # the four-pointed spark of the film
 NARROWEST = 26
 STEP = 1 / 8  # seconds, when the end of a shot is dragged
 
@@ -27,6 +29,7 @@ class Clip(NamedTuple):
     silent: bool  # there is a line, but no voice for it
     moves: tuple  # ((start, colour, it is an attack), ...)
     words: str
+    tension: str | None = None
 
 
 @functools.lru_cache(maxsize=256)
@@ -63,11 +66,11 @@ def clips(store):
             acted = ["The same action from another side", *acted]
         said = [f"{people.get(line['who'], line['who'])}, {CATALOGUE['directions'].get(line['direction'], {}).get('label', '?').lower()}: {line['text']}",
                 *([] if take else ["No voice yet"])] if line else []
-        words = "\n".join([f"Shot {number}, {round(shot['seconds'], 2):g} seconds", *(said or acted or ["Nobody moves"])])
+        words = "\n".join([f"Shot {number}, {round(shot['seconds'], 2):g} seconds" + (f", {TITLES[shot['tension']].lower()}" if shot.get("tension") else ""), *(said or acted or ["Nobody moves"])])
         view = shot.get("view")  # in a short clip there is room for one word
         camera = (view["show"] if view["show"] in ("hand", "foot", "object", "eyes") else view["size"]).capitalize() if view else CATALOGUE["cameras"].get(shot["camera"], {}).get("label", "")
         made.append(Clip(shot["id"], shot["seconds"], store.picture(shot["id"])[0], camera,
-                         colour_of(project, line["who"]) if line else SOFT, voice, bool(line and not take), moves, words))
+                         colour_of(project, line["who"]) if line else SOFT, voice, bool(line and not take), moves, words, shot.get("tension")))
     return made
 
 
@@ -81,7 +84,7 @@ class Timeline(QWidget):
     def __init__(self, edit=True):
         super().__init__()
         self.edit, self.clips, self.row, self.head, self.made = edit, [], -1, None, None
-        self._drag = None
+        self._drag, self.tense = None, False  # tense: the film knows how much is at stake in its shots
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -101,6 +104,9 @@ class Timeline(QWidget):
             self.picked.emit(row)
 
     def put(self, found, row=None):
+        if self.tense != any(clip.tension for clip in found):
+            self.tense = not self.tense
+            self.updateGeometry()
         self.clips = found
         if row is not None:
             self.row = row
@@ -125,7 +131,7 @@ class Timeline(QWidget):
     # --- where things are ---
 
     def sizeHint(self):
-        return QSize(600, RULER + PICTURES + VOICE + MOVES + 10)
+        return QSize(600, RULER + PICTURES + VOICE + MOVES + 10 + (TENSION + 3) * self.tense)
 
     def minimumSizeHint(self):
         return QSize(320, self.sizeHint().height())
@@ -232,13 +238,15 @@ class Timeline(QWidget):
         painter.setFont(font)
         painter.setPen(QColor(SOFT))
         top = RULER
-        for name, high in (("Film", PICTURES), ("Voice", VOICE), ("Moves", MOVES)):
+        for name, high in (("Film", PICTURES), ("Voice", VOICE), ("Moves", MOVES), *([("Tension", TENSION)] if self.tense else [])):
             painter.drawText(QRectF(0, top, GUTTER - 10, high), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
             top += high + 3
         edges = self.edges()
         self._ruler(painter)
         for number, ((left, wide), clip) in enumerate(zip(edges, self.clips)):
             self._clip(painter, number, clip, QRectF(left, RULER, wide - GAP, PICTURES), wide / clip.seconds)
+        if self.tense and edges:
+            self._wave(painter, edges)
         if self.made is not None and edges:
             x = GUTTER + (sum(edges[-1]) - GUTTER) * self.made
             painter.fillRect(QRectF(x, RULER, self.width() - x, PICTURES), QColor(10, 12, 20, 190))
@@ -293,10 +301,40 @@ class Timeline(QWidget):
             level = middle + (5 if colour == PEOPLE[1] else -5)  # both may move at the same moment
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(colour))
-            if attack:  # the four-pointed spark of the film
-                painter.drawPolygon(QPolygonF([QPointF(x + dx * reach, level + dy * reach) for dx, dy in ((0, -1), (0.22, -0.22), (1, 0), (0.22, 0.22), (0, 1), (-0.22, 0.22), (-1, 0), (-0.22, -0.22))]))
+            if attack:
+                painter.drawPolygon(QPolygonF([QPointF(x + dx * reach, level + dy * reach) for dx, dy in SPARK]))
             else:
                 painter.drawEllipse(QPointF(x, level), reach, reach)
+
+    def _wave(self, painter, edges):
+        """How the tension rises and falls. Over a big moment stands a spark."""
+        top, low = RULER + PICTURES + VOICE + MOVES + 13, self.height() - 4
+        heights = [height for _, height in curve([{"seconds": clip.seconds, "tension": clip.tension} for clip in self.clips])]
+        points = [QPointF(left + wide / 2, low - (low - top - 5) * height) for (left, wide), height in zip(edges, heights)]
+        points = [QPointF(edges[0][0], points[0].y()), *points, QPointF(sum(edges[-1]) - GAP, points[-1].y())]
+        wave = QPainterPath(points[0])
+        for one, two in zip(points, points[1:]):  # level at every point, so that it never swings past one
+            middle = (one.x() + two.x()) / 2
+            wave.cubicTo(QPointF(middle, one.y()), QPointF(middle, two.y()), two)
+        ground = QPainterPath(wave)
+        ground.lineTo(points[-1].x(), low)
+        ground.lineTo(points[0].x(), low)
+        shade = QLinearGradient(0, top, 0, low)
+        for place, name, clear in ((0, FLAME, 150), (1, FLAME, 18)):
+            tint = QColor(name)
+            tint.setAlpha(clear)
+            shade.setColorAt(place, tint)
+        painter.fillPath(ground, shade)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(FLAME), 1.6))
+        painter.drawPath(wave)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(LANTERN))
+        runs = [n for n, clip in enumerate(self.clips) if clip.tension == "peak" and (n == 0 or self.clips[n - 1].tension != "peak")]
+        for n in runs:
+            last = next((k for k in range(n, len(self.clips)) if self.clips[k].tension != "peak"), len(self.clips)) - 1
+            x, y = (edges[n][0] + sum(edges[last])) / 2, low - (low - top - 5)
+            painter.drawPolygon(QPolygonF([QPointF(x + dx * 7, y + dy * 7) for dx, dy in SPARK]))
 
     def _voice(self, painter, clip, box, scale):
         painter.setPen(Qt.PenStyle.NoPen)

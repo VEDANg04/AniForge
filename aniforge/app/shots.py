@@ -12,6 +12,7 @@ from ..shared import effect, formats, light, motion
 from ..shared.cues import LOCAL, reading
 from ..shared.formats import CATALOGUE, full_shot
 from ..shared.job import focus, takes, together
+from ..shared.tension import TITLES as TENSIONS
 from ..shared.view import TITLES, in_words as camera_in_words, nearest, possible, settle, tidy
 from ..voice.takes import make_take, said
 from .build import image_png
@@ -22,6 +23,7 @@ from .steps import in_words
 from .timeline import Timeline, clips
 from .blocking import Blocking
 from .story import Story
+from .told import happens
 from . import techniques
 from .ui import ICONS, AutoLengthen, Page, Panel, TextBox, button, choose, combo, form, label, offer, row, set_slider, slider
 
@@ -134,6 +136,7 @@ class ShotsPage(Page):
 
         self.player, self.output = QMediaPlayer(self), QAudioOutput(self)
         self.player.setAudioOutput(self.output)
+        self._story_panel()
         self._line_panel()
         self._ask_panel()
         self._camera_panel()
@@ -142,6 +145,17 @@ class ShotsPage(Page):
         self.column.addStretch(1)
 
     # --- building the editor ---
+
+    def _story_panel(self):
+        """What the audience sees in this shot, and what the quick drawings have found in it."""
+        self.story_panel = Panel("What happens")
+        self.level, self.happens, self.found = label("", "strong"), label(""), label("", "soft")
+        self.restore = button("Film it as it was", self.as_it_was, tip="Takes back the correction. This shot is not corrected by itself again")
+        self.story_panel.add(self.level, self.happens, self.found, row(self.restore))
+        self.column.addWidget(self.story_panel)
+
+    def as_it_was(self):
+        self.after(self.app.store.without_advice(self.selected))
 
     def _line_panel(self):
         self.line_panel = Panel("Line")
@@ -177,7 +191,7 @@ class ShotsPage(Page):
     def _ask_panel(self):
         panel = Panel("Ask Sarvam for a change")
         self.wish = QLineEdit()
-        self.wish.setPlaceholderText("Make this shot angrier")
+        self.wish.setPlaceholderText("Make this the big moment of the film")
         self.wish.setAccessibleName("The change you want")
         self.wish.returnPressed.connect(self.ask)
         self.speak = SpeakButton(self.app, self.wish.setText, "Speak")
@@ -370,14 +384,17 @@ class ShotsPage(Page):
             return
         people = len(formats.visible_ids(self.shot, self.app.store.project["characters"]))
         view = settle({**tidy(self.shot["view"], people), key: self.view[key].currentData()}, key, people)
+        self.app.store.leave(self.selected)
         self.after(self.app.store.change_shot(self.selected, view=view, camera=nearest(view)))
 
     def push_light(self, key):
         if not self._filling and self.shot:
+            self.app.store.leave(self.selected)
             self.after(self.app.store.light_shot(self.selected, light.tidy({**self.shot.get("light", {}), key: self.light[key].currentData()})))
 
     def push_whom(self):
         if not self._filling and self.shot:
+            self.app.store.leave(self.selected)
             self.after(self.app.store.change_shot(self.selected, focus_on=self.whom.currentData()))
 
     def push_line(self):
@@ -509,6 +526,7 @@ class ShotsPage(Page):
                 return self.app.fail("The project changed in the meantime. Ask again.")
             if self.approve(project, edit):
                 self.app.store.apply(director.apply_edit(project, edit))
+                self.app.store.leave(*(one["id"] for one in edit.get("shots") or [edit["shot"]]))  # this is how the user wants it
                 self.wish.clear()
                 self.app.refresh()
 
@@ -581,6 +599,7 @@ class ShotsPage(Page):
         self._filling = True
         try:
             self._fill_still(shot)
+            self._fill_story(shot, project)
             self._fill_camera(shot, line, project)
             self._fill_light(shot, project)
             self.seconds.setMaximum(formats.MAX_DIALOGUE if line else formats.MAX_SHOT)
@@ -611,6 +630,15 @@ class ShotsPage(Page):
             self._filling = False
         self.make.setEnabled(not self.app.worker.busy)
         self.propose.setEnabled(not self.app.worker.busy)
+
+    def _fill_story(self, shot, project):
+        words, corrected = self.app.store.advice().get(shot["id"], ("", False))
+        self.level.setVisible(bool(shot.get("tension")))
+        self.level.setText(TENSIONS.get(shot.get("tension"), ""))
+        self.happens.setText(happens(project, shot["id"]))
+        self.found.setVisible(bool(words))
+        self.found.setText(f"The quick drawing was weak: {words}. So this shot is filmed in another way now." if corrected else f"The quick drawing is weak: {words}. You can choose other words for the camera below." if words else "")
+        self.restore.setVisible(corrected)
 
     def _fill_camera(self, shot, line, project):
         words, (fields, field) = "view" in shot, self.camera_row

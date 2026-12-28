@@ -518,6 +518,25 @@ def read(tracks, rest, t, move):
     return out
 
 
+def slowed(actions, blows):
+    """[(begin, end)] in the time of the world: the moments that the director wants to be drawn out. blows: what `fight` has found, for the same actions."""
+    if not any((action.get("how") or {}).get("slow") for action in actions):
+        return []
+    import motion  # only a film of a director needs these words
+    stops = [(blow["moment"], entry_of(blow["action"])["stop"] / FPS) for blow in blows if blow["hit"]]
+    world, out = lambda moment: moment + sum(seconds for start, seconds in stops if start < moment), []
+    for action in actions:
+        if not (action.get("how") or {}).get("slow") or action["move"] not in motion.ACTIONS:
+            continue
+        blow = next((one for one in blows if all(one["action"][key] == action[key] for key in ("who", "move", "start"))), None)
+        hurt = blow and blow["hit"] and (blow["reaction"] or next((one["move"] for one in actions if one["who"] == action.get("target") and abs(one["start"] - blow["moment"]) < .4 and entry_of(one).get("face")), None))
+        part = motion.drawn_out(action["move"], action["how"], hurt or None)
+        if part:
+            out.append(tuple(world(action["start"] + t) for t in part))
+    out.sort()
+    return [part for n, part in enumerate(out) if not n or part[0] >= out[n - 1][1]]  # one after the other
+
+
 def flight_height(age):
     """Both fighters rise on the same parabola relative to contact, in body seconds."""
     return max(0., 4.905 * (.43**2 - age**2))
@@ -698,7 +717,7 @@ def fight_face(face, age, attacking, blocked, side, landing=None, heading=0., re
 
 
 def freeze(t, stops):
-    """Turns film time into body time: at each hit both bodies stand still for a moment."""
+    """Turns the time of the world into body time: at each hit both bodies stand still for a moment."""
     for moment, seconds in stops:
         if t > moment:
             t -= min(seconds, t - moment)
@@ -1169,7 +1188,13 @@ def fight(shot, reactions):
             if blow["answer"] != "block" and not planned:
                 blow["reaction"] = move["reaction"] if move.get("library") else reactions.get(action["move"]) or move["reaction"]
                 defender.add(blow["reaction"], moment)
-    return blows, sorted(time - late for _, time in fall_events(parts, stops, length))
+    slow, on_film = slowed(actions, blows), lambda t: t
+    if slow:
+        from motion import drawn
+        on_film = lambda t: drawn(t, slow)
+        for blow in blows:
+            blow["time"] = math.ceil(round(on_film(blow["moment"] + sum(seconds for start, seconds in stops if start < blow["moment"])) * FPS, 4)) / FPS - late
+    return blows, sorted(on_film(time) - late for _, time in fall_events(parts, stops, length))
 
 
 def speak(pose_now, body, strength, talking):

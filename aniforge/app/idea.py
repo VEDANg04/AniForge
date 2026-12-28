@@ -356,6 +356,7 @@ class IdeaPage(Page):
             project = director.apply_script(self.app.store.project, script, idea)
             if "proposals" in script:
                 project["proposals"] = script["proposals"]
+            self.app.store.forget_looks()
             self.app.store.apply({**project, "max_seconds": seconds, "main_film": False})
             self.app.store.name_folder()
             self.app.pages["Characters"].missing = missing

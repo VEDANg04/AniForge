@@ -40,8 +40,9 @@ ball = lambda at, r: {"shape": "ellipsoid", "finish": "cel", "colour": "#d0d0d0"
 thing = lambda name, hold, second, end, *forms: {"id": name, "name": name, "because": name, "hold": hold, "second": second, "end": end, "forms": list(forms)}
 THINGS = [thing("sword", "weapon", [-11, 0, 0], [82, 0, 0], rod([-16, 0, 0], [82, 0, 0], 1.5)), thing("guitar", "body", [42, 0, 0], [70, 0, 0], ball([-6, 0, -4], 14), rod([5, 0, 0], [70, 0, 0], 2)), thing("ball", "ground", None, [11, 0, 0], ball([0, 0, 11], 11)),
           thing("bread", "palm", None, [9, 0, 0], ball([0, 0, 4], 4)), thing("cup", "fist", None, [6, 0, 0], rod([-4, 0, 0], [6, 0, 0], 3)),
+          thing("kite", "sheet", [25, 0, 0], [25, 0, 0], {**ball([0, 0, 0], 1), "shape": "box", "points": [[0, 0, 0], [25, 30, .5]]}, rod([0, -30, 0], [0, -110, 0], 1)),
           thing("case", "hang", None, [0, 0, -45], rod([-7, 0, 0], [7, 0, 0], 1.2), {**ball([0, 0, -25], 1), "shape": "box", "points": [[0, 0, -26], [24, 9, 18]]})]
-NEEDS = {**dict.fromkeys(("give", "pick_up", "put_down", "show", "admire", "throw", "eat"), "bread"), "drink": "cup", "play": "guitar", "hammer": "sword", "stir": "cup", "kick_ball": "ball", "overhead_kick": "ball"}
+NEEDS = {**dict.fromkeys(("give", "pick_up", "put_down", "show", "admire", "throw", "lose", "catch", "jump_catch", "eat"), "bread"), "drink": "cup", "play": "guitar", "hammer": "sword", "stir": "cup", "kick_ball": "ball", "overhead_kick": "ball"}
 studio = Studio({"mode": "still", "style": "cel", "resolution": [64, 36], "fps": 24, "characters": [FIRST[BODY], who("b", body="man", size=1.8)], "things": THINGS}, ROOT)
 for person in studio.people.values():  # hair, cloth and faces do not matter here
     person.show = lambda face, t, wind=.35, person=person: person.apply()
@@ -119,13 +120,13 @@ if BODY != "fox":
         if word["kind"] in ("attack", "reaction"):
             continue
         thing_ = "sword" if word.get("armed") else NEEDS.get(name)
-        partner = "b" if word["kind"] == "together" or name in ("take", "catch") else None
-        how = {"metres": 2.0} if name in motion.SPEED else {"to": "away"} if name == "turn" else {}
+        partner = "b" if word["kind"] == "together" or name == "take" else None
+        how = {"metres": 2.0} if name in motion.SPEED else {"to": "away"} if name == "turn" else {"loose": True} if name in ("catch", "jump_catch") else {}
         long = motion.seconds(name, how)
         if name in motion.SPEED:
             how["seconds"] = long
         actions = [("a", name, .2, how, partner)]
-        actions += {"give": [("b", "take", .35, {}, "a")], "hug": [("b", "hug", .2, {}, "a")], "hold_hands": [("b", "hold_hands", .2, {}, "a")], "help_up": [("b", "rise", 1.1, {}, None)], "take": [], "catch": []}.get(name, [])
+        actions += {"give": [("b", "take", .35, {}, "a")], "hug": [("b", "hug", .2, {}, "a")], "hold_hands": [("b", "hold_hands", .2, {}, "a")], "help_up": [("b", "rise", 1.1, {}, None)], "take": []}.get(name, [])
         lies = name in ("rise", "spring_up")
         begins = {"b": "sit"} if name == "help_up" else {"a": "lie_back"} if lies else {}
         long = motion.RISE["lie_back"] if name == "rise" else long
@@ -140,7 +141,7 @@ if BODY != "fox":
             low = min(min((row["a"]["head"] - row["a"]["hips"]).z for row in frames), 9) / last["size"]
             check(low > (.12 if name in ("bow", "pant", "pick_up", "put_down", "help_up") else .34), f"{name}: the head comes down to the hips ({low:.2f} m)")
         air = [row for row in frames if row["a"]["low"] > .07 * last["size"]]
-        check((len(air) > 3) == (name in ("jump", "leap", "hop_back", "flip_back", "flip_front", "celebrate", "run", "overhead_kick", "dive", "cartwheel", "spring_up")) or name in ("cartwheel", "dive", "roll", "run", "catch", "spin", "crawl") or BODY == "child" and name == "pat", f"{name}: {len(air)} frames in the air")
+        check((len(air) > 3) == (name in ("jump", "jump_catch", "leap", "hop_back", "flip_back", "flip_front", "celebrate", "run", "overhead_kick", "dive", "cartwheel", "spring_up")) or name in ("cartwheel", "dive", "roll", "run", "catch", "spin", "crawl") or BODY == "child" and name == "pat", f"{name}: {len(air)} frames in the air")
         check(min(row["a"]["low"] for row in frames) > -.06 * last["size"], f"{name}: a joint is {-100 * min(row['a']['low'] for row in frames):.0f} cm below the ground")
         jumps, when, part = max((((b["a"][part] - a["a"][part]) - (a["a"][part] - z["a"][part])).length, a["t"], part) for z, a, b in zip(frames, frames[1:], frames[2:]) for part in ("head", "chest", "hips"))
         check(jumps < (.28 if word["kind"] in ("air", "reaction", "object") else .20) * last["size"], f"{name}: the {part} jumps by {jumps * 100:.0f} cm at {when - .2:.2f} s")
@@ -186,6 +187,29 @@ if BODY != "fox":
         a = one(name)
         check((a[-1]["thing"] - a[-1]["root"]).length > 2, f"{name}: the object stays")
     check(max((a["rh"] - a["thing"]).length for a in one("play")[12:]) < .24, "play: the right hand is not at the strings")
+
+    # What is lost falls down, or the wind has it. It flies in front of whoever runs after it, and ends in the hands that catch it. It never jumps.
+    check(one("lose")[0]["thing"].z > .5 * last["size"] and one("lose")[-1]["thing"].z < .2, "lose: the object does not fall to the ground")
+    for name in ("catch", "jump_catch"):
+        a = one(name)
+        check((a[0]["rh"] - a[0]["thing"]).length > .45 * a[0]["size"] and (a[-1]["rh"] - a[-1]["thing"]).length < .22 * a[0]["size"], f"{name}: the object does not come out of the air into the hand")
+    run = {"metres": 4.0, "seconds": motion.seconds("run", {"metres": 4.0}), "loose": True}
+    for thing_ in ("bread", "cup", "case", "kite"):
+        for what, chain, long in (("lost to the wind, chased and caught", [("a", "lose", .3, {"to": "up"}, None), ("a", "run", 1.6, run, None), ("a", "jump_catch", 3.3, {"loose": True}, None)], 5.0),
+                                  ("thrown up and caught again", [("a", "throw", .3, {"to": "up"}, None), ("a", "catch", 1.7, {"loose": True}, None)], 3.3)):
+            frames, _ = play(chain, long, {}, {"a": thing_}, ALONE)
+            a = [row["a"] for row in frames]
+            fast = max((y["thing"] - x["thing"]).length * 24 for x, y in zip(a, a[1:]))
+            check(fast < 13 * max(1, a[0]["size"]), f"{thing_} {what}: it jumps ({fast:.1f} m/s)")
+            smooth(frames, 14, f"{thing_} {what}")
+            in_hand = lambda row: min((row[side] - row["thing"]).length for side in ("lh", "rh")) / row["size"]
+            check(in_hand(a[0]) < .30 and in_hand(a[-1]) < .30 and max(map(in_hand, a)) > .7, f"{thing_} {what}: it is {in_hand(a[0]):.2f} m from the hands, then at most {max(map(in_hand, a)):.2f} m and in the end {in_hand(a[-1]):.2f} m")
+            check(min(row["thing"].z for row in a) > .15 * a[0]["size"], f"{thing_} {what}: it touches the ground")
+    for thing_ in ("bread", "cup", "kite"):
+        frames, _ = play([("a", "show", .2, {}, None), ("a", "look", 2.0, {"to": "up"}, None)], 3.6, {}, {"a": thing_}, ALONE)
+        check(frames[-1]["a"]["thing"].z > .95 * height, f"show and look with {thing_}: it comes down to {frames[-1]['a']['thing'].z:.2f} m")
+    frames, _ = play([("a", "lose", .3, {"to": "away"}, None), ("b", "catch", .85, {}, "a")], 2.6, {}, {"a": "bread"})
+    check((frames[-1]["a"]["thing"] - frames[-1]["b"]["rh"]).length < .3, "lose: the other one does not catch it")
 
     # Fights: a blow touches, does what it promises, and whoever gets out of the way in time is not hit.
     for name, word in motion.ACTIONS.items():

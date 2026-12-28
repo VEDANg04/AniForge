@@ -551,6 +551,17 @@ def _catch(how, s, armed):
     return [(0, s), (.34, ready), (.45, ready), (.62, into), (1.0, pose(e, lean=5, nod=14, lh=(-.16, .50, -.36), rh=(-.16, .50, -.36))), (1.5, pose(e, nod=10, lh=(-.14, .48, -.42), rh=(-.14, .48, -.42)))]
 
 
+@action("lose", gaze=0, turns=False, release=.34, fingers="open", mood=("wide_eyes", .9), mouth="open", begin=.30)
+def _lose(how, s, armed):
+    if how.get("to") in (None, "down", "partner"):  # it slips out of the hands
+        slips = layer(s, lean=3, nod=12, shrug=.5, rh=(.02, .52, -.38), lh=(.02, .52, -.38))
+        looks = layer(s, lean=11, nod=31, rh=(.14, .52, -.50), lh=(.14, .52, -.50))
+        return [(0, s), (.24, layer(slips, shrug=-.5)), (.34, slips), (.60, looks), (1.05, layer(looks, lean=2)), (1.4, layer(s, lean=5, nod=20))]
+    pulled = layer(s, lean=9, nod=-6, hips=(0, .05, -.02), rh=(-.12, .86, .10), lh=(-.12, .84, .06))  # it is torn away, and a hand goes after it
+    after = layer(s, lean=15, nod=-20, twist=12, hips=(0, .10, -.05), rh=(-.02, .82, .56), lh=(.26, -.06, -.68))
+    return [(0, s), (.20, layer(s, lean=-4, rh=(-.14, .46, -.30), lh=(-.14, .46, -.30))), (.34, pulled), (.66, after), (1.05, layer(after, lean=3)), (1.4, layer(s, lean=5, nod=-14, rh=(.10, .46, -.30)))]
+
+
 @action("eat", gaze=0, mouth="chew", mood=("smile_soft_eyes", .5))
 def _eat(how, s, armed):
     near, off = layer(s, lean=4, nod=8, rh=(-.24, .42, -.06), blade=(-.6, -.3, .75)), layer(s, lean=2, nod=5, rh=(-.10, .52, -.34), blade=(-.3, .3, .9))
@@ -818,6 +829,18 @@ def _jump(how, s, armed):
     top = .46 if how.get("manner") in ("happy", "hard", "fast") else .34
     return [(0, s), (.26, low), (.38, pose(e, lean=6, nod=-8, lt=50, rt=52, **high)), (.56, pose(e, up=top, lean=2, nod=-6, shrug=.3, lf=(.13, -.06, .24), rf=(.14, -.22, .34), lt=50, rt=54, **high)), (.74, pose(e, up=top * .2, lean=8, nod=8, lf=(.13, .08, .03), rf=(.14, -.06, .05), lt=26, rt=28, **down)),
             (.86, pose(e, hips=(0, -.03, -.20), lean=20, nod=8, lf=(.14, .10, 0), rf=(.15, -.06, 0), rt=8, **down)), (.99, pose(low, hips=(0, -.05, -.34), lean=28, **({} if armed else dict(lh=(.30, .30, -.52), rh=(.30, .26, -.54))))), (1.4, {**e} if s is not GUARD else s)], {"flights": [flight(.39, .80, top)]}
+
+
+@action("jump_catch", gaze=0, needs="up", ends="up", takes=.58, fingers="open")
+def _jump_catch(how, s, armed):
+    """The arms are up before the feet leave the ground, and come down with what they have caught."""
+    e = POSTURES["stand"]
+    low = pose(e, hips=(0, -.04, -.36), lean=26, nod=-16, lh=(.08, .50, -.52), rh=(.08, .48, -.54), lf=(.13, .10, 0), rf=(.14, -.08, 0), lt=10, rt=16)
+    high = dict(lh=(-.10, .26, .92), rh=(-.10, .26, .95))
+    top = pose(e, up=.42, lean=-3, nod=-26, shrug=.8, lf=(.12, -.10, .10), rf=(.13, .10, .36), lt=56, rt=30, **high)
+    held = dict(lh=(-.14, .50, -.10), rh=(-.14, .50, -.10))
+    return [(0, s), (.25, low), (.38, pose(e, lean=2, nod=-24, shrug=.5, lt=50, rt=52, lh=(-.04, .66, .42), rh=(-.04, .66, .44))), (.47, pose(e, up=.27, nod=-26, shrug=.7, lt=54, rt=44, lf=(.12, -.06, .06), rf=(.13, .04, .20), **high)), (.58, top), (.76, pose(e, up=.10, lean=4, nod=-10, lf=(.13, .06, .03), rf=(.14, -.06, .06), lt=28, rt=28, lh=(-.12, .36, .62), rh=(-.12, .36, .64))),
+            (.87, pose(e, hips=(0, -.03, -.20), lean=16, nod=4, lf=(.14, .10, 0), rf=(.15, -.06, 0), rt=8, **held)), (1.0, pose(low, hips=(0, -.05, -.34), lean=22, nod=12, **held)), (1.5, pose(e, nod=10, lh=(-.14, .48, -.42), rh=(-.14, .48, -.42)))], {"flights": [flight(.39, .82, .42)]}
 
 
 @action("spring_up", ends="stand", ground=True, sinks=(.45, .6), hard=True, mood=("hard_brows_tight_mouth", .5))

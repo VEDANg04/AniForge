@@ -173,7 +173,7 @@ class Swarm:
             self.life = 1.16
         elif shape == "puff" and clear == 1:
             clear = {"bursts": .50, "hangs": .34, "swirls": .34}.get(self.moves, .50)
-        self.stage = stage or ((0.0, 1.0), 60.0, 90.0)
+        self.stage, self.clear = stage or ((0.0, 1.0), 60.0, 90.0), clear
         rng = np.random.default_rng(seed)
         if self.airy:
             n, self.births = {"few": 40, "some": 90, "many": 190}[plan["amount"]] if self.soft else IN_THE_AIR[plan["amount"]], None
