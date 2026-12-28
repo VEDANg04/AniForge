@@ -136,14 +136,16 @@ def test_multiple_voice_segments_make_one_complete_wav(make, tmp_path):
 def test_preview_model_stays_private(make, tmp_path):
     config = json.loads((Path(__file__).parents[1] / "preview.local.example.json").read_text(encoding="utf-8"))
     config["model"], config["directions"]["shout"], config["sounds"]["cough"] = "hidden-model-x", "<loud>{text}", "{text}<cough>"
-    config["voices"] = {"hi-IN": ["hidden-voice"]}
+    config["voices"], config["bodies"] = {"hi-IN": ["hidden-voice"]}, {"hidden-voice": "male"}
     (tmp_path / "p.json").write_text(json.dumps(config))
     voice = Preview(tmp_path / "p.json")
     used = make(voice=voice).speak("वार", "hi-IN", "voice_1", "shout", "cough", path=tmp_path / "a.wav")
     assert "hidden-model-x" not in json.dumps(used) and "hidden-model-x" not in (tmp_path / "ledger.jsonl").read_text()
-    assert "hidden-voice" not in json.dumps(used) and voice.voices == {"hi-IN": ["voice_1"]}
+    assert "hidden-voice" not in json.dumps(used) and voice.voices == {"hi-IN": ["voice_1"]} and voice.bodies == {"voice_1": "male"}
     request = voice.request("वार", "hi-IN", "voice_1", "shout", "cough", 1)
     assert request["text"] == "<loud>वार<cough>" and request["speaker"] == "hidden-voice"
+    loud = [voice.request("वार", "hi-IN", "voice_1", direction, None, 1)["loudness"] for direction in ("whisper", "neutral", "shout")]
+    assert loud[0] < loud[1] == 1 < loud[2]
     broken = make(voice=voice, error=ApiError(status_code=400, body={"error": {"message": "no access to hidden-model-x for secret-key"}}))
     with pytest.raises(SarvamError) as caught:
         broken.speak("वार", "hi-IN", "voice_1", "shout", path=tmp_path / "a.wav")
@@ -385,7 +387,7 @@ def test_account_billed_preview_with_directed_speech(make, tmp_path, monkeypatch
                         performance={"pitch": .11, "pace": 1.05})
     sent = client._sdk.sent[0]
     assert sent["text"] == "<bright>Hello" and sent["model"] == "local-model"
-    assert used["settings"] == {"pitch": .11, "pace": 1.05}
+    assert used["settings"] == {"pitch": .11, "pace": 1.05, "loudness": 1.09}
     assert client.ledger.summary()["unpriced_characters"] == len(sent["text"])
     assert "local-model" not in json.dumps(used)
     with pytest.raises(ValueError):
