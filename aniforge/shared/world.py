@@ -14,7 +14,8 @@ HOLDS = {
     "weapon": "a long weapon or tool that is swung with one or both hands, like a sword, a staff, an axe, a spear, a cricket bat or a broom",
     "fist": "in one closed hand and carried upright, like a torch, an umbrella, a mug or a flag",
     "hang": "hangs from one hand beside the leg by its handle, like a suitcase, a bag, a bucket or a lantern",
-    "palm": "on the open hand or between both hands, like a letter, a ball, a book or a bread",
+    "palm": "on the open hand or between both hands, like a ball, a book, a bread or a plate",
+    "sheet": "upright between both hands, flat, its face to the front, like a kite, a picture, a poster, a map or a letter",
     "body": "hangs in front of the belly on a strap, and both hands play or carry it, like a guitar, a drum or a big box",
     "ground": "stands or lies on the ground right in front of the person, like a stove, a low table or a football",
 }

@@ -13,7 +13,11 @@ from .cutting import around, pictures
 
 APART = {"touching": .75, "near": 1.15, "normal": 1.8, "far": 4.4}
 LYING = ("lie_back", "lie_front", "curl")
+CATCHES = ("catch", "jump_catch")
 TAIL, OPENING = .45, 2.2  # seconds: what remains visible after the last action, and the least for a first shot
+QUIET = {"calm": .65, "release": .85}  # the same where nothing is at stake yet, and after the big moment
+CLOSING = 1.4  # and at the end of the film
+FACE = 2.0  # seconds for a face after two people have touched each other
 LEAD = .15, .40  # seconds before the first action of a shot, and before a blow or a jump: the eye has to find them first
 # Whoever leaps over somebody: (metres between the two at the start, metres of the leap, how much later it starts), so that it goes over them and not through them.
 OVER = {"dive": (3.4, 3.0, .30), "slide": (3.3, 3.0, 0.0), "roll": (2.7, 2.7, 0.0)}
@@ -42,6 +46,9 @@ def _wishes(act):
         how["mirror"] = True  # the other hand is free
     if act.get("metres"):
         how["metres"] = round(min(12, max(.3, act["metres"])), 2)
+    for word in ("slow", "loose"):
+        if act.get(word):
+            how[word] = True
     return how
 
 
@@ -73,7 +80,7 @@ def _after(main, act, how):
         return 0.0  # a chase, or a walk together
     if main["do"] in OVER and act["do"] in ("leap", "flip_front"):
         return OVER[main["do"]][2]
-    return {("help_up", "rise"): .90, ("give", "take"): .15, ("throw", "catch"): .50}.get((main["do"], act["do"]), .10 if word["kind"] != "together" else 0.0)
+    return {("help_up", "rise"): .90, ("give", "take"): .15, ("throw", "catch"): .50, ("throw", "jump_catch"): .37, ("lose", "catch"): .55, ("lose", "jump_catch"): .45}.get((main["do"], act["do"]), .10 if word["kind"] != "together" else 0.0)
 
 
 SHORTEST, LONGEST = 1.9, 3.4  # seconds that somebody goes in one shot: long enough to see it, and a longer way is not more interesting
@@ -136,7 +143,7 @@ def timeline(acts, bodies, gap, tempo=1.0):
                     gap -= missing
             plan.append((act, how, later, before))
         holds = any((bodies[act["who"]].keeps or ("",))[0] in ("hug", "hold_hands") for act in group)  # nobody walks off in the middle of a hug without letting go
-        start = max(clock, 0.0 if out or main["do"] in motion.SPEED and not holds else LEAD[ACTIONS[main["do"]]["kind"] in ("attack", "air")] * tempo)
+        start = max(clock, 0.0 if out or main["do"] in motion.SPEED and not holds else LEAD[ACTIONS[main["do"]]["kind"] in ("attack", "air") or main["do"] in motion.PEAK] * tempo)
         for act, how, later, before in plan:  # nobody starts before they are free, and everybody waits for the slowest
             start = max(start, free[act["who"]] + sum(long for _, _, long in before) - later)
         first = min((later for _, _, later, _ in plan), default=0)
@@ -206,8 +213,20 @@ def timeline(acts, bodies, gap, tempo=1.0):
     return sorted(out, key=lambda a: a["start"]), max([clock, *free.values()])
 
 
-# Seconds until the moment that counts, for actions that hit nobody: the foot meets the ball, or somebody is highest in the air.
-PEAK = {"overhead_kick": .66, "kick_ball": .44, "throw": .60, "bat": .52, "jump": .58, "leap": .62, "hop_back": .36, "flip_back": .72, "flip_front": .71, "cartwheel": .74, "dive": .62, "spring_up": .52}
+def _slowed(actions):
+    """[(begin, end, number of the action)] of what is drawn out in a shot. The renderer finds the same in `slowed` of moves.py."""
+    out = []
+    for action in (one for one in actions if one["how"].get("slow")):
+        word, hurt = ACTIONS[action["move"]], None
+        if word["kind"] == "attack" and action["target"]:
+            lands = action["start"] + word["contact"]
+            answers = [one["move"] for one in actions if one["who"] == action["target"] and -.6 < one["start"] - lands < .4]
+            avoided = any(ACTIONS[name].get("safe") is not None for name in answers)
+            hurt = None if avoided else next((name for name in answers if ACTIONS[name]["kind"] == "reaction"), motion.reaction(action["move"], action["how"]))
+        part = motion.drawn_out(action["move"], action["how"], hurt)
+        if part:
+            out.append((*(round(action["start"] + t, 3) for t in part), action.get("n")))
+    return sorted(out)[:1]  # one is enough for a shot
 
 
 def _spans(acts, actions):
@@ -217,9 +236,15 @@ def _spans(acts, actions):
         number, mine = act["n"], [one for one in actions if one.get("n") == act["n"] and one["who"] == act["who"]]
         if mine:
             last = mine[-1]
-            contact = PEAK.get(last["move"]) and PEAK[last["move"]] * motion.pace(last["move"], last["how"]) or (ACTIONS[last["move"]].get("contact") if ACTIONS[last["move"]]["kind"] == "attack" else None)
+            contact = motion.PEAK.get(last["move"]) and motion.PEAK[last["move"]] * motion.pace(last["move"], last["how"]) or (ACTIONS[last["move"]].get("contact") if ACTIONS[last["move"]]["kind"] == "attack" else None)
             out[number] = mine[0]["start"], contact and last["start"] + contact, last["start"] + motion.seconds(last["move"], last["how"])
     return out
+
+
+def _touches(acts, actions):
+    """{number of an action in the shot: the second at which two people touch each other}."""
+    return {n: round(end - motion.seconds(act["do"], _wishes(act)) + ACTIONS[act["do"]]["contact"], 2) for act in acts
+            if ACTIONS[act["do"]]["kind"] == "together" and ACTIONS[act["do"]].get("contact") for n, (_, _, end) in _spans([act], actions).items()}
 
 
 def places(kind, distance, front, bodies, acts, behind=False):
@@ -268,7 +293,8 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         bodies[name].posture = posture
     for name, thing in (holds or {}).items():
         bodies[name].thing = thing
-    spoken = {line["id"]: line for line in lines}
+    spoken, airborne = {line["id"]: line for line in lines}, None  # airborne: the object that the wind has, or that somebody has thrown and nobody has caught yet
+    catches = [((number, n), act["who"], act.get("thing")) for number, raw in enumerate(score, 1) for n, act in enumerate(raw["acts"], 1) if act["do"] in CATCHES]
     for number, raw in enumerate(score, 1):
         where, line = f"Shot {number}", spoken.get(raw.get("line"))
         seen = [name for name in bodies if name in raw["visible"] or any(name in (a["who"], a.get("target")) for a in raw["acts"]) or line and line["who"] == name] or list(bodies)
@@ -278,7 +304,7 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
                 if posture != bodies[name].posture:  # who still kneels there may still stretch out a hand
                     bodies[name].posture, bodies[name].keeps = posture, None
                     unseen += [name] * (posture in LOW and name in seen)
-        acts, holding = [], {}
+        acts, holding, chased = [], {}, {}
         for number_, act in enumerate(raw["acts"], 1):
             body, others = bodies[act["who"]], [name for name in seen if name != act["who"]]
             act = {**act, "target": act.get("target") if act.get("target") in others else others[0] if others else None}
@@ -289,11 +315,25 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
             held = known[body.thing]["hold"] if body.thing else None
             word, act["armed"], act["full"] = ACTIONS[act["do"]], held == "weapon", held in ("weapon", "fist", "hang")
             thing = act.get("thing") if act.get("thing") in known else None
-            if thing and act["do"] not in ("take", "catch") and body.thing != thing:
+            thrown = any(one["do"] in ("throw", "lose") and one["who"] != act["who"] for one in raw["acts"])
+            if act["do"] in CATCHES and not thrown:  # it comes flying out of the air
+                thing = thing or airborne or body.thing
+                if thing and known[thing]["hold"] in ("fist", "hang", "palm", "sheet"):
+                    act |= {"loose": True, "thing": thing, "target": None}
+                else:
+                    act["do"] = "jump" if act["do"] == "jump_catch" else "reach"
+                word = ACTIONS[act["do"]]
+            elif airborne and word["kind"] in ("travel", "air") and body.thing in (None, airborne) and (thing == airborne or act["who"] == next((who for when, who, what in catches if when > (number, number_) and what in (None, airborne)), None)):
+                act["loose"], chased[act["who"]], thing = True, airborne, None  # whoever will catch it runs after it
+            if thing and (act["do"] not in ("take", *CATCHES) or act.get("loose")) and body.thing != thing:
                 for one in bodies.values():
                     one.thing = None if one.thing == thing else one.thing
                 body.thing = thing
-            if (word["kind"] in ("attack", "together") or act["do"] in ("take", "catch")) and act["target"] is None:
+            if act["do"] == "lose" and act.get("to") not in (None, "none", "down", "partner") or act["do"] == "throw":
+                airborne = body.thing
+            elif act["do"] in ("pick_up", *CATCHES):
+                airborne = None
+            if (word["kind"] in ("attack", "together") or act["do"] in ("take", *CATCHES) and not act.get("loose")) and act["target"] is None:
                 problems.append(f"{where}: {act['do']} needs a partner in the picture.")
                 continue
             if word.get("armed") and (body.thing is None or known[body.thing]["hold"] != "weapon") and not body.animal:
@@ -302,7 +342,7 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
             if word.get("thing") and body.thing is None and not body.animal:
                 problems.append(f"{where}: {act['who']} has nothing in the hands for {act['do']}.")
                 continue
-            if word["kind"] not in ("attack", "together", "defence", "reaction", "travel") and act.get("to") != "partner" and act["do"] not in ("give", "take", "throw", "catch"):
+            if word["kind"] not in ("attack", "together", "defence", "reaction", "travel") and act.get("to") != "partner" and act["do"] not in ("give", "take", "throw", *CATCHES):
                 act["target"] = None
             if act["do"] == "throw" and act.get("to") != "partner":
                 act["target"] = None
@@ -310,11 +350,15 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         for name in seen:
             if bodies[name].thing:
                 holding[name] = bodies[name].thing
+            elif name in chased:
+                holding[name] = chased[name]
         here, begin = {name: bodies[name] for name in seen}, {name: bodies[name].posture for name in seen}
         distance = APART.get(raw.get("apart"), 1.8)
         one = bodies[seen[0]]
         if len(seen) == 2 and one.near and one.near[0] == seen[1] and raw["stand"] == "facing" and distance < 3:
             distance = min(distance, max(.8, one.near[1]))  # who came near in the last shot is still near
+            if raw.get("apart") == "normal" and one.near[1] > 3.2:
+                distance = min(one.near[1], APART["far"])  # and who has run away is still far off
         for n, act in enumerate(acts):  # over somebody who throws themselves at them
             other = next((one for one in acts[max(0, n - 1):n + 2] if one["who"] != act["who"] and one["do"] in OVER), None)
             if act["do"] in ("leap", "flip_front") and other:
@@ -340,7 +384,12 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         if not alone and raw["stand"] == "facing" and distance < 3:  # one step away from what happens first
             distance = _meets(first) + (.35 if ACTIONS[first["do"]]["kind"] == "attack" else .55)
         actions, long = timeline(acts, here, distance + sum(body.front for body in here.values()), tempo)
-        waits, after = around(raw.get("views") or [], len(raw["acts"]))
+        for a in actions if len(seen) == 1 and one.near else ():  # the other one does not run along
+            if a["move"] in motion.SPEED and a["how"].get("to") in ("away", "out"):
+                other, metres = one.near[0], one.near[1] + a["how"].get("metres", 3.0)
+                one.near, bodies[other].near = (other, metres), (one.id, metres)
+        tension = raw.get("tension")
+        waits, after = (seconds * tempo for seconds in around(raw.get("views") or [], len(raw["acts"]), tension))
         if waits and not line:  # a look before anything happens
             actions, long = [{**a, "start": round(a["start"] + waits, 2)} for a in actions], long + waits
         for name in seen:  # what the shot before has shown goes on until this body does something else
@@ -363,13 +412,20 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
             word, body = ACTIONS[act["do"]], bodies[act["who"]]
             if word.get("gives") and act["target"]:
                 bodies[act["target"]].thing, body.thing = body.thing, None
-            elif act["do"] == "throw" and (catches := next((one["who"] for one in acts if one["do"] == "catch" and one["who"] != act["who"]), None)):
-                bodies[catches].thing, body.thing = body.thing, None
+            elif act["do"] in ("throw", "lose") and (other := next((one["who"] for one in acts if one["do"] in CATCHES and one["who"] != act["who"]), None)):
+                bodies[other].thing, body.thing = body.thing, None
             elif word.get("loses"):
                 body.thing = None
+            elif act.get("loose") and act["do"] in CATCHES:
+                body.thing = act["thing"]
+        slow = _slowed(actions)
+        on_film = lambda t: t and motion.drawn(t, [part[:2] for part in slow])
+        long = on_film(long)
         goes_on = actions and actions[-1]["how"].get("moving") and actions[-1]["move"] in motion.SPEED  # the cut comes while they still run
-        seconds = max(long + (after if goes_on else max(after, TAIL * tempo)), 1.2, OPENING * tempo if number == 1 and opening else 0)
-        speaks = _voice(actions, line["who"]) if line else None
+        tail = CLOSING if opening and tension and number == len(score) else QUIET.get(tension, TAIL)
+        feels = [on_film(touched) + view["touch"] + FACE * tempo for view in raw["views"] if view.get("touch") is not None and (touched := _touches(acts, actions).get(view["from_act"])) is not None]
+        seconds = max(long + (after if goes_on else max(after, tail * tempo)), 1.2, OPENING * tempo if number == 1 and opening else 0, *feels)
+        speaks = on_film(_voice(actions, line["who"])) if line else None
         if line and raw["views"][0].get("keep"):  # first of all everybody sees what burns or glows there
             speaks = max(speaks, next((a["start"] for a in actions if a.get("n") == 2), 1.0) + .25)
         spoken_until = min(formats.MAX_DIALOGUE, speaks + speaking_seconds(line["text"]) + .1) if line else 0
@@ -380,9 +436,9 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
             seconds = most
         lands = lambda a: ACTIONS[a["move"]]["contact"] + .1 if ACTIONS[a["move"]]["kind"] == "attack" and a["target"] else .25
         actions = [a for a in actions if a["start"] < seconds - lands(a)]  # a blow that would land after the end is left out
-        spans = _spans(acts, actions)
+        spans, touches = ({n: on_film(t) if not isinstance(t, tuple) else tuple(map(on_film, t)) for n, t in found.items()} for found in (_spans(acts, actions), _touches(acts, actions)))
         actions = [{key: value for key, value in a.items() if key != "n"} for a in actions]
-        shots += _filmed(raw, {"actions": actions, "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long, unseen)
+        shots += _filmed(raw, {"actions": actions, "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None, "flat": [name for name, thing in holding.items() if known[thing]["hold"] in ("sheet", "body")]}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long, unseen, touches, {n: (on_film(begin), on_film(end)) for begin, end, n in slow})
     return shots, problems
 
 
@@ -405,11 +461,11 @@ def plain_light(shots, setting):
     return out
 
 
-def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, before, opening, over, unseen=()):
+def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, before, opening, over, unseen=(), touches=None, slow=None):
     """One piece of action as one or several shots, which show it from different places. All of them play the same action."""
     last = before[-1] if before else None
     told = {**last["view"], "on": last.get("focus_on")} if last and "view" in last else None
-    cuts = pictures(raw["views"], acts, spans, seconds, list(bodies), line and line["who"], speaks, last is None and opening, told, over, unseen)
+    cuts = pictures(raw["views"], acts, spans, seconds, list(bodies), line and line["who"], speaks, last is None and opening, told, over, unseen, raw.get("tension"), touches, slow, played["flat"])
     alone = len(bodies) == 1 and cuts[0][2]["side"] == "behind"
     shared = {"begins": played["begins"], "marks": places(raw["stand"], distance, raw.get("first"), bodies, played["actions"], alone), **{key: played[key] for key in ("holds", "visible") if played[key]}}
     out, ends = [], [at for at, _, _ in cuts[1:]] + [max(seconds, cuts[-1][0] + .5)]
@@ -420,7 +476,7 @@ def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, b
         mine = [{**action, "start": round(max(0.0, action["start"] - begins), 4)} for action in played["actions"] if at <= action["start"] < end or number == 0 and action["start"] < at]
         words = {key: view[key] for key in FIELDS}
         shot = {"line": line["id"] if line and number == len(cuts) - 1 else None, "camera": nearest(words), "view": words, "seconds": round(end - at + again, 4), "actions": mine,
-                "effects": list(dict.fromkeys(raw.get("effects", []))), "strength": round(raw.get("strength", .7), 2), **shared}
+                "effects": list(dict.fromkeys(raw.get("effects", []))), "strength": round(raw.get("strength", .7), 2), **({"tension": raw["tension"]} if raw.get("tension") else {}), **shared}
         shown = [{"effect": one["effect"], "who": one["who"] if one["who"] in bodies else None, "start": round(at_ - begins, 3)} for one, at_ in flying if at_ < end and (one["effect"]["moves"] != "bursts" or one["effect"]["at"] == "hit" or at_ > begins - 2)]
         if shown:
             shot["shows"] = shown[:MOST_SHOWN]
@@ -470,15 +526,18 @@ def fit(score, lines, characters, things, animals, limit):
             if sum(shot["seconds"] for shot in shots) <= limit:
                 return shots, problems, out
         weight = lambda n: (score[n]["line"] is not None, any(ACTIONS[act["do"]]["kind"] not in ("acting", "whole") for act in score[n]["acts"]), len(score[n]["acts"]))
-        spare = [n for n in range(1, len(score) - 1) if score[n]["line"] is None]
+        spare = [n for n in range(1, len(score) - 1) if score[n]["line"] is None and score[n].get("tension") != "peak"]  # the big moment goes last of all
         if spare:
             score.pop(min(spare, key=weight))
             out += 1
-        elif any(len(shot["views"]) > 1 for shot in score):  # a look before and after takes time
-            score = [{**shot, "views": shot["views"][:1]} for shot in score]
+        elif any(len(shot["views"]) > 1 or any(act.get("slow") for act in shot["acts"]) for shot in score):  # a look before and after takes time, and so does slow motion
+            score = [{**shot, "views": shot["views"][:1], "acts": [{**act, "slow": False} for act in shot["acts"]]} for shot in score]
         elif any(len(shot["acts"]) > 1 for shot in score):  # the shot in which most happens tells less
             n = max(range(len(score)), key=lambda n: len(score[n]["acts"]))
             score[n] = {**score[n], "acts": score[n]["acts"][:-1]}
+        elif len(score) > 2 and any(shot["line"] is None for shot in score[1:-1]):
+            score.pop(next(n for n in range(1, len(score) - 1) if score[n]["line"] is None))
+            out += 1
         else:
             return shots, problems, out
 

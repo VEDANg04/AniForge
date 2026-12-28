@@ -1,6 +1,7 @@
 """The renderer. The app starts it inside Blender, on both systems:
 
     blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python render_job.py -- JOB_DIR
+    ... --python render_job.py -- --check JOB_DIR
     ... --python render_job.py -- --character CHARACTER.json PICTURE.png
 
 aniforge/shared/CONTRACT.md says what goes in and what comes out.
@@ -17,10 +18,12 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "shared"))
 sys.dont_write_bytecode = True
 
+from camera import View  # noqa: E402
 from design import check_design  # noqa: E402
 from formats import FPS, check_setting, check_parts, check_build, menu, speech_frames, voice_seconds  # noqa: E402
 from world import check_things  # noqa: E402
 from film import make_film, pictures  # noqa: E402
+from judge import Judge  # noqa: E402
 from sfx import SOUND_VERSION, check_sfx  # noqa: E402
 from timing import rendered_frames  # noqa: E402
 from moves import VERSION  # noqa: E402
@@ -153,11 +156,78 @@ def save(studio, target):
     part.replace(target)
 
 
+def words_and_moves():
+    """The catalogue, with every word of a directed shot among its moves."""
+    catalogue = json.loads((HERE.parent / "shared" / "catalogue.json").read_text(encoding="utf-8"))
+    return {**catalogue, "moves": menu()}
+
+
+def needs(job, shot, catalogue):
+    """What a scene has to have for this shot. Two shots with the same needs share one scene."""
+    visible = shot.get("visible", [c["id"] for c in job["characters"]])
+    gesture = "begins" in shot or any(catalogue["moves"][a["move"]]["kind"] == "gesture" for a in shot["actions"])
+    rain, notes = bool({"rain", "rain_slow"}.intersection(shot["effects"])), shot.get("direction_notes")
+    return (shot["id"] if notes else None, visible, rain, shot.get("cinematic"), shot.get("look"), shot.get("eye_patches"),
+            gesture or bool(job.get("setting")), shot.get("detail"), featured(shot) if shot.get("detail") else None)
+
+
+def studio_for(job, shot, catalogue, folder, studio, **more):
+    """The scene in which this shot is drawn: the one that is there already, if it has what the shot needs. more: other fields for the job."""
+    signature, notes, cast = needs(job, shot, catalogue), shot.get("direction_notes"), {c["id"]: c for c in job["characters"]}
+    if studio is not None and studio.signature == signature:
+        return studio
+    if studio is not None:
+        import bpy
+        bpy.ops.wm.read_factory_settings(use_empty=False)
+    setting = notes["world"]["set"] if notes else job.get("setting")
+    if setting:
+        issues = check_setting(setting)
+        if issues:
+            raise ValueError(issues[0])
+    studio = Studio(dict(job, setting=setting, style=shot.get("look", job.get("style", "cel")), characters=[cast[i] for i in shot.get("visible", list(cast))], shots=[shot], film=job["shots"], **more), folder)
+    studio.signature = signature
+    return studio
+
+
+SKETCH, SKETCHED = [320, 180], 2  # pixels and samples of a quick drawing
+
+
+def check_job(folder):
+    """Three quick drawings of every shot whose camera is described in words, and what is weak in them. A weak shot is filmed in other words, if that helps.
+
+    Nothing of the job is changed. What was found stays in out/check, and the app decides. `leave`: shots that somebody has filmed by hand. They are judged and nothing else."""
+    folder = folder.resolve()
+    job, catalogue, studio, ends, scenes = read_job(folder), words_and_moves(), None, {}, []  # ends: {number of a shot in the film: its first and its last picture}
+    shots = [(n, shot, needs(job, shot, catalogue)) for n, shot in enumerate(job["shots"]) if shot["id"] in job["render"] and "view" in shot]
+    for *_, needed in shots:
+        scenes += [needed] * (needed not in scenes)
+    shots.sort(key=lambda one: scenes.index(one[2]))  # shots that share a scene come one after the other, because a new scene takes seconds
+    for number, (n, shot, _) in enumerate(shots, 1):
+        place = folder / "out" / "check" / f"{shot['id']}-{shot['key'][:10]}"
+        kept = place / "found.json"
+        if kept.exists():
+            found = json.loads(kept.read_text(encoding="utf-8"))
+        else:
+            place.mkdir(parents=True, exist_ok=True)
+            studio = studio_for(job, shot, catalogue, folder, studio, resolution=SKETCH)
+            studio.scene.eevee.taa_render_samples = SKETCHED
+            play = Shot(studio, shot, catalogue)
+            try:
+                judge = Judge(play, ends.get(n - 1, (None, None))[1], ends.get(n + 1, (None, None))[0]) if isinstance(play.look, View) else None
+                found = judge.improve(place, shot["id"] not in job.get("leave", ())) if judge else {"total": 0, "faults": {}, "words": None, "ends": [None, None]}
+            finally:
+                play.remove()
+            kept.write_text(json.dumps(found) + "\n", encoding="utf-8")
+        ends[n] = found.pop("ends")
+        if shot["id"] in job.get("leave", ()):  # the drawings may be older than the wish to leave it
+            found["words"] = None
+        tell(event="checked", shot=shot["id"], number=number, of=len(shots), place=place.relative_to(folder).as_posix(), **found)
+
+
 def render_job(folder):
     folder = folder.resolve()
     job = read_job(folder)
-    catalogue = json.loads((HERE.parent / "shared" / "catalogue.json").read_text(encoding="utf-8"))
-    catalogue["moves"] = menu()
+    catalogue = words_and_moves()
     out, still, studio = folder / "out" / job["mode"], job["mode"] == "still", None
     out.mkdir(parents=True, exist_ok=True)
     if not still:
@@ -176,25 +246,7 @@ def render_job(folder):
                 ready = ready and (target / "take.blend").is_file() and (target / "checks.json").is_file()
         note = None  # what the app tells the user about this shot
         if not ready:
-            cast = {c["id"]: c for c in job["characters"]}
-            visible = shot.get("visible", list(cast))
-            gesture = "begins" in shot or any(catalogue["moves"][a["move"]]["kind"] == "gesture" for a in shot["actions"])
-            important = featured(shot)
-            rain = bool({"rain", "rain_slow"}.intersection(shot["effects"]))
-            notes = shot.get("direction_notes")
-            signature = (shot["id"] if notes else None, visible, rain, shot.get("cinematic"), shot.get("look"), shot.get("eye_patches"),
-                         gesture or bool(job.get("setting")), shot.get("detail"), important if shot.get("detail") else None)
-            if studio is None or studio.signature != signature:
-                if studio is not None:
-                    import bpy
-                    bpy.ops.wm.read_factory_settings(use_empty=False)
-                setting = notes["world"]["set"] if notes else job.get("setting")
-                if setting:
-                    issues = check_setting(setting)
-                    if issues:
-                        raise ValueError(issues[0])
-                studio = Studio(dict(job, setting=setting, style=shot.get("look", job.get("style", "cel")), characters=[cast[i] for i in visible], shots=[shot], film=job["shots"]), folder)
-                studio.signature = signature
+            studio = studio_for(job, shot, catalogue, folder, studio)
             note = (render_still if still else render_frames)(studio, shot, catalogue, target)
         tell(event="shot_done", shot=shot["id"], reused=ready, **({"note": note} if note else {}))
     if not still and all((one / "done.json").exists() for one in place.values()):
@@ -297,10 +349,12 @@ def main(arguments):
             build_views(Path(arguments[1]).resolve(), Path(arguments[2]).resolve())
         elif len(arguments) == 3 and arguments[0] == "--character":
             render_character(Path(arguments[1]), Path(arguments[2]))
+        elif len(arguments) == 2 and arguments[0] == "--check":
+            check_job(Path(arguments[1]))
         elif len(arguments) == 1:
             render_job(Path(arguments[0]))
         else:
-            raise ValueError("Use: render_job.py -- JOB_DIR, or -- --character CHARACTER.json PICTURE.png")
+            raise ValueError("Use: render_job.py -- JOB_DIR, -- --check JOB_DIR, or -- --character CHARACTER.json PICTURE.png")
     except (ValueError, OSError) as problem:
         traceback.print_exc()
         tell(event="error", message=str(problem))

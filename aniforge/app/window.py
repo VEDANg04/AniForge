@@ -30,6 +30,7 @@ from .ui import STYLE, button, label, step_icon
 from .work import Worker
 
 SAMPLES = Path(formats.__file__).parent
+ENOUGH = 1500  # megabytes of free memory that the quick drawings before a film need
 
 
 class Window(QMainWindow):
@@ -265,8 +266,8 @@ class Window(QMainWindow):
         return True
 
     def start_render(self, mode, shots, text, done, event=lambda event, job: None, always=lambda: None):
-        """Build the job and let Blender work on it."""
-        store, blender = self.store, self.blender()
+        """Build the job and let Blender work on it. Shots of the director that nobody has seen yet are drawn quickly first, and what is weak in them is corrected."""
+        store = self.store
         if self.worker.busy:
             always()
             return self.say_busy()
@@ -285,6 +286,42 @@ class Window(QMainWindow):
             return self.fail(error)
         if mode != "still":
             self.pages["Export"].forget()  # Release Windows playback handles after any preflight refresh.
+        ids = store.to_check() if mode != "still" and shots is None and available_mb() > ENOUGH else []
+        if ids:
+            self._check(ids, event, always, lambda: self._draw(mode, shots, text, done, event, always))
+        else:
+            self._draw(mode, shots, text, done, event, always)
+
+    def _check(self, ids, event, always, then):
+        """Three quick drawings of each of these shots. Blender judges them and tries other words for the camera and the light where a shot is weak. Nothing leaves this computer."""
+        store, blender, project, found, left = self.store, self.blender(), self.store.project, [], self.store.left()
+
+        def task(tell):
+            job = store.build("preview", ids, memory=available_mb(), leave=[shot for shot in ids if shot in left])
+
+            def heard(e):
+                if e.get("event") == "checked":
+                    found.append(e)
+                tell(lambda e: event(e, job), e)
+            try:
+                blender.run("--check", store.job_folder, on_event=heard)
+            except BlenderError:
+                if blender.stopped:
+                    raise
+                return "The quick drawings did not work out, so the film is drawn as it is."  # it is no reason to have no film
+
+        def finished(problem):
+            store.take_advice(found, project)
+            self.refresh()
+            then()
+            if problem:
+                self.say(problem)
+
+        if not self.run("Drawing quick pictures of every shot", task, finished, always, blender.stop):
+            always()
+
+    def _draw(self, mode, shots, text, done, event, always):
+        store, blender, project = self.store, self.blender(), self.store.project
 
         def task(tell):
             job = store.build(mode, shots, memory=available_mb())

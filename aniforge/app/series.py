@@ -158,6 +158,7 @@ def open_version(home, series, revision, *, sequel=False):
             path.write_bytes(data[0])
         store.apply(project)
         store.name_folder()
+        store.leave(*(shot["id"] for shot in project["shots"]), seen=project)  # what was approved is not filmed in another way
         return store
 
 

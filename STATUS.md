@@ -2,6 +2,37 @@
 
 Updated 28 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## Film quality, stage 6: direction, Mac side, 28 December
+
+Until now every shot was filmed with the same force. An extreme lens, a black-and-white flash or a shaking camera could come anywhere, and nobody looked at a picture before the whole film was drawn. Now a film has an arc, its big moment gets the strongest pictures, and weak pictures are found and corrected before the film is drawn. **No picture leaves the computer for this, and no model is asked.**
+
+| Item | Result |
+|---|---|
+| The tension of a film | The director says with one word how much is at stake in each shot: `calm`, `rising`, `peak` or `release`. A model likes to make everything big, so the app makes one wave of these words, with one or two big moments. In the tests 1,000 random answers all became such a wave |
+| The big moment | The film holds its breath for a second, on the eyes or on a hand. Then it shows the action from head to foot, the blow or the jump from a daring place in slow motion, and stays with what it has done. If nobody fights or jumps, the moment gets quiet instead: both people, the hand that touches, then a face for a long time. Extreme lenses, strong tilts, flashes, shaking and colours of their own are kept for it. Two heartbeats are heard before it |
+| Slow motion | Bodies, hair, cloth, rain and sparks slow down together. The camera and the voices do not. Picture and sound ask the same function, so a blow is heard on its picture |
+| Quick drawings first | Three small drawings of each shot. The app measures 12 things in them, for example whether a face is hidden or seen from behind, whether half of somebody stands at the edge, or whether an actor can be told from what is behind. For a weak shot it tries up to 30 other words for camera, light and effects, and draws the best three. In the seven films below 15 of 96 pictures were weak, and 13 of them were corrected. Every correction was looked at |
+| What it never changes | A camera, a light or an effect that somebody has chosen by hand, a film that somebody has seen already, an approved episode, and films from before this stage |
+| In the app | The film strip shows the tension as a curve with a spark at the big moment. **Shots** says in a sentence what happens in a picture, what was weak in it and that it was corrected, and **Film it as it was** takes that back. All corrections of a film are one step for undo, and Export names the corrected shots. If the quick drawings fail, the film is drawn anyway |
+| "Ask Sarvam for a change" with the real model | Works. "Make this the big moment of the film. Time stands still while they hold each other" gave the embrace light from behind, colours like a dream and floating sparks, and changed nothing else, in 4 seconds for 0.2 credits |
+| A new idea, typed into the app window | Works: the wind tears a kite out of the hands of a girl on a roof, she runs after it, leaps and catches it. **The first try was nonsense.** There was no word for losing something, so she ran after a kite that she had in her hands. The kite of the model was good, but it was refused because of its long tail, and a brown box took its place. Now there are the actions `lose`, `jump_catch` and a `catch` out of the air, things that are held up like a picture, and a large object is made smaller instead of refused. In the second try the model used all of it by itself |
+| Six known ideas | Directed again, four of them with new answers of the model and two with the saved ones. Every picture of all seven films was looked at |
+| The blind viewer | Events understood: football 72, duel 62, kite 55 %. Stage 5 had: football 71, duel 50 %. **It found three mistakes again.** The football film had 39 % at first, because the girl cheered so far away that nobody saw it. The kite film had 45 %, because nobody saw the girl laugh, and she let the kite sink when she looked up. The other four films were not shown to it, to save credits |
+| Every action with five bodies, in the real Blender | No problem in 16,601 frames each for a woman, a child, a robot and a figure from the character maker, and in 2,726 for a fox. New: what is lost falls down or flies away, what is thrown up is caught, and nothing jumps on its way |
+| Any answer of the model | 3,800 random directions became films that pass the checks. The search found four mistakes on the way, for example a cut that went back in time |
+| Tests | 565 without Blender and 42 with it, all passed |
+| Old films | Six shots of films of the stages 2 and 5, 445 pictures, drawn again with this code and with that of `main`: five shots are the same pixel by pixel, the sixth differs by at most 2 of 255 |
+| Drawing time, the quick drawings included, nothing else running | 0.33 to 0.58 seconds for a picture, 0.45 on average. The quick drawings are 24 to 63 seconds of a film. The limit that the owners agreed on is 0.56. Six films are below it, **the frozen lake is above it** |
+| Cost | The words of a film, from the idea to script and voices, cost 0.95 credits now, because the rules for the director are longer. This stage used 4.4 credits. 91.6 of the 100 credits for all stages are used, **so about 8 new ideas are left for stage 7, and not 10** |
+
+**Found by looking at the films, and fixed:** While the boy played his guitar, the camera stood at his side and saw only the edge of it. After the embrace there was no time for the face of the fox. A girl who had run away from somebody stood beside him again in the next picture, and before she ran she first turned round. The breath of a freezing girl was a cloud in front of her face. One correction filmed the fox from right below its chin. A bow that only a far picture showed looked as if somebody picked something up. The tail of the kite counted as a wall, so the great leap was filmed from behind.
+
+**Still weak:** The quick drawings only measure. A picture can pass all of it and still be dull. For a fox in empty snow and for one picture of the duel nothing better was found. Whatever hangs from an object, such as the tail of the kite, is stiff. Somebody who holds a thing with both hands does not let go of it to take the hand of somebody else. A shot that becomes the big moment by a wish keeps the pictures that the model has written for it. The blind viewer still does not recognise the sweep of the legs, and takes slow motion for floating.
+
+**Changed in `aniforge/shared/`, all of it optional:** the field `tension` of a shot, the wishes `slow` and `loose` of an action, the two actions `lose` and `jump_catch`, `sheet` as a way to hold an object, the field `leave` of a job, and the command `--check` with its event `checked`. [CONTRACT.md](aniforge/shared/CONTRACT.md) describes them. A film without them is read and drawn as before. A new film needs this version on both computers.
+
+**Untested:** Windows. The sound of slow motion and the heartbeats, by ear. Films in Hindi and Marathi with the new direction. Full quality for a whole film. No owner has seen these films yet.
+
 ## Stages 3 to 5 together with the sound effects and the motion review, Mac side, 28 December
 
 `main` (`484512d`) is merged into the branch `stage3-camera`. Both sides keep their features.

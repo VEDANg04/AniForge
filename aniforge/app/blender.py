@@ -51,6 +51,8 @@ class Blender:
         if process.returncode or reason:
             raise BlenderError(reason or f"Blender stopped with code {process.returncode}. Its last lines were:\n" + "\n".join(recent))
 
+    stopped = property(lambda self: self._stopped.is_set())
+
     def stop(self):
         self._stopped.set()
         if self._process and self._process.poll() is None:

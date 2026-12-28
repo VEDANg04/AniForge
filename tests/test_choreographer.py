@@ -252,7 +252,9 @@ def test_any_answer_of_the_director_becomes_a_film(seed):
         for n in range(r.randint(3, 8)):
             acts = [act(r.randint(1, 2), r.choice(list(motion.ACTIONS)), r.choice(("then", "then", "with")), to=maybe(motion.TO), manner=maybe(motion.MANNERS), at=maybe(motion.HEIGHTS), side=maybe(motion.SIDES), metres=r.choice((0, 2, 9)), thing=r.randint(0, 2)) for _ in range(r.randint(1, 6))]
             views = [seen(r.randint(1, 2), r.choice(choreographer.SHOWS), *map(any_of, ("size", "side", "height", "lens", "tilt", "move")), r.randint(1, len(acts) + 1), r.random() < .3) for _ in range(r.randint(1, 4))]
-            shots.append(shot(f"Shot {n}", *acts, visible=r.choice(([1, 2], [1], [2])), stand=r.choice(choreographer.STANDS), apart=r.choice(list(staging.APART)), first=r.randint(0, 2), start=(r.choice(choreographer.STARTS), r.choice(choreographer.STARTS)), views=views))
+            for one in acts:
+                one["slow"] = r.random() < .2
+            shots.append({**shot(f"Shot {n}", *acts, visible=r.choice(([1, 2], [1], [2])), stand=r.choice(choreographer.STANDS), apart=r.choice(list(staging.APART)), first=r.randint(0, 2), start=(r.choice(choreographer.STARTS), r.choice(choreographer.STARTS)), views=views), "tension": r.choice(("calm", "rising", "peak", "release"))})
         for number, n in enumerate(sorted(r.sample(range(len(shots)), 2)), 1):
             shots[n]["line"] = number
         _, film = script(limit=r.choice((25, 40, 60)), scene={**ANSWER, "shots": shots})
@@ -260,6 +262,7 @@ def test_any_answer_of_the_director_becomes_a_film(seed):
         for one, speaker in ((next(one for one in film["shots"] if one["line"] == line), who) for line, who in (("line_01", "asha"), ("line_02", "bela"))):
             assert one["view"]["show"] == "all" or one["view"]["show"] == "one" and one["focus_on"] == speaker
             assert together(film["shots"], one["id"])[-1] == one["id"]  # nothing cuts into a voice
+        assert 1 <= sum(one["tension"] == "peak" for one in film["scenes"]) <= 2
 
 
 def test_animals_do_what_they_can_and_start_as_the_scene_says():
@@ -321,6 +324,20 @@ def test_the_width_of_a_sweep_goes_where_the_model_was_told():
     make = lambda hold: choreographer.build_thing(Fake(thing=answer), {"id": "own_x", "name": "Thing", "because": "x", "hold": hold, "look": "x"})["forms"]
     assert make("body")[0]["points"][0] == [-22, 0, 0, 3.5, 16] and make("body")[1]["points"][0] == [0, -8, 4, 1, 2]
     assert make("weapon")[0]["points"][0] == [-22, 0, 0, 16, 3.5]
+
+
+def test_small_slips_do_not_cost_the_object():
+    """A good kite was replaced by a brown box, because its tail was long and a form had two numbers too many."""
+    form = lambda shape, points, **more: {"shape": shape, "finish": "cel", "colour": "#d42a1e", "points": points, "triangles": [], "copies": 1, "step": [0, 0, 0], **more}
+    kite = {"two_hands": False, "second": [0, 0, 0], "end": [30, 0, 0], "forms": [form("mesh", [[0, 25, 0], [30, 5, 0], [0, -35, 0], [-30, 5, 0]], triangles=[[0, 1, 2], [0, 2, 3]]), form("sweep", [[0, -35, .6, 1.2, .2], [0, -295, .6, .5, .2]]), form("ellipsoid", [[0, -50, 1.2, 3, 2.5], [3, 2.5, .4]], copies=8, step=[0, -25, 0])]}
+    order = {"id": "own_kite", "name": "Kite", "because": "a red kite", "hold": "sheet", "look": "red"}
+    made = choreographer.build_thing(Fake(thing=kite), order)
+    assert world.check_thing(made) == [] and made["second"] is not None
+    heights = [p[1] for one in made["forms"][:2] for p in one["points"]]
+    assert max(heights) - min(heights) == pytest.approx(choreographer.LARGEST, abs=.1) and made["forms"][0]["points"][1][0] == made["end"][0] == pytest.approx(22.5, abs=.1) and len(made["forms"][2]["points"][0]) == 3 and made["forms"][2]["step"][1] == pytest.approx(-18.75, abs=.1)
+    metres = {**kite, "forms": [form("box", [[0, 0, 0], [280, 280, 3]]), form("box", [[0, 280, 0], [280, 280, 3]])]}
+    with pytest.raises(director.PlanError):
+        choreographer.build_thing(Fake(thing=metres), order)
 
 
 def test_a_guitar_that_was_built_on_its_back_faces_the_audience():
@@ -499,7 +516,7 @@ def test_the_shot_at_the_goal_is_a_whole_picture_and_then_the_foot():
     ball = {"name": "Ball", "because": "a ball", "who": 1, "from_start": True, "hold": "ground", "look": "white leather"}
     _, film = script(idea=SCENE + " She kicks a ball.", scene={**ANSWER, "things": [ball], "shots": [*ANSWER["shots"][:2], kick, *ANSWER["shots"][4:]]})
     views = [one["view"] for one in film["scenes"][2]["pictures"]]
-    assert views[0]["size"] == "whole" and views[0]["side"] in ("side", "quarter") and any(one["show"] == "foot" for one in views[1:]), views
+    assert views[0]["size"] == "detail" and views[1]["size"] == "whole" and views[1]["side"] in ("side", "quarter") and any(one["show"] == "foot" for one in views[2:]), views  # a held breath first
 
 
 def test_whoever_lies_there_and_is_out_of_breath_stays_there():
@@ -513,7 +530,7 @@ def test_whoever_speaks_is_seen_from_near():
     says = shot("He only says it", act(2, "nod"), line=2, views=[seen(2, "one", "whole", "side")])
     _, film = script(scene={**ANSWER, "shots": [ANSWER["shots"][0], calls, says]})
     first, last = film["scenes"][1]["pictures"], film["scenes"][2]["pictures"]
-    assert [one["view"]["size"] for one in first] == ["whole", "half"] and first[1]["line"] == "line_01" and not first[0]["line"] and first[1]["focus_on"] == "asha"
+    assert [one["view"]["size"] for one in first] == ["whole", "face"] and first[1]["line"] == "line_01" and not first[0]["line"] and first[1]["focus_on"] == "asha"
     assert [one["view"]["size"] for one in last] == ["half"] and last[0]["line"] == "line_02"
 
 

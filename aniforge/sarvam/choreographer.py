@@ -8,10 +8,10 @@ of its own. The answers are only ever data that is checked, never code.
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from ..shared import effect, formats, light, motion, view, world
+from ..shared import effect, formats, light, motion, tension, view, world
 from ..shared.formats import CATALOGUE, _list, _number, _object, _one_of
 from ..shared.job import takes, together
-from . import cutting, staging
+from . import arc, cutting, staging
 from .client import SarvamError
 from .director import PlanError, _ask, excludes_rain
 from .set_designer import _patient, effect_schema
@@ -43,19 +43,21 @@ How to tell it so that everybody understands it, also without sound:
 - Follow the scene that you are given, event by event, in its order. If it is already written as shots, make exactly these shots. Leave no event out and invent nothing that contradicts it.
 - Every shot shows what its own text says and no more. What belongs to the next shot happens there, and nothing is shown twice.
 - One shot tells one thing. A cause and its result belong into the same shot: the blow and the fall, the gift and the smile, the stumble and lying there.
-- Build up: a wide shot of the place, then somebody wants something, then the action, then what it does to them. Before a big moment there is a quiet shot, and after it a reaction in the face.
+- A film is a wave. Decide first what its big_moment is: the one moment for which the audience came, such as the blow that decides, the leap, the embrace, the word that changes everything. Then build up to it, and let it go again. The field tension of every shot says where it is in this wave. calm: {tension.LEVELS['calm']}. Long pictures, small gestures. rising: {tension.LEVELS['rising']}. Somebody hesitates, breathes in, steps nearer, and every shot is a little nearer and shorter than the one before. peak: {tension.LEVELS['peak']}. It is bigger than everything else in the film: not one more punch, but the strongest action that the scene allows, with the most views and the strongest effects. release: {tension.LEVELS['release']}. One or two quiet shots, a face and the whole place.
+- A film in which everything is loud has no big moment.
 - Fill gaps with small acting: a look, a sigh, a hesitation, a nod. Nobody only stands there for a whole shot unless the stillness itself is the point.
 - Bodies follow each other: whoever fell lies there in the next shot, too, until they rise. Whoever sat down is still sitting.
 
 The fields of a shot:
 - shows: what the audience sees, in one sentence.
+- tension: calm, rising, peak or release. One shot is the peak, or two in a film of more than five shots, but never two in a row. The app itself lets everybody hold the breath before the strongest action of the peak and shows this action in slow motion, so write no pause for it.
 - start: the posture of each character when the shot begins, in the order of the characters. as_before: as the shot before has left them, in the first shot they stand. If the scene says that somebody is already in another posture, name it: stand, crouch, kneel (on one knee), knees (on both knees), sit, lie_back, lie_front (on the belly) or curl (curled up on the side). Somebody who sleeps, freezes or has fallen before the film does not stand.
 - line: number of the line that is spoken in this shot, or 0. Every line is used exactly once, in order. One line for each shot. A speaking shot shows the speaker, and the speaker does something small.
 - visible: the numbers of the characters who are there in this shot.
 - stand: how they stand at the start of the shot. facing: they look at each other. side_by_side: next to each other, both turned to the camera. one_behind_the_other: both go in the same direction, for a chase or a walk together, and first is the number of the one in front. back_to_back.
 - apart: touching, near (an arm's length), normal (a few steps) or far (across the place).
 - views: 1 to {MOST_VIEWS} pictures of the same shot. See "How to film it".
-- effects: usually none. {', '.join(name for name in CATALOGUE['effects'] if name != 'title_card')}. Rain only if it rains in the scene. dust for falls and slides, impact_frame and shake_strong only for the one or two hardest hits, energy_glow only for supernatural power.
+- effects: usually none. {', '.join(name for name in CATALOGUE['effects'] if name != 'title_card')}. Rain only if it rains in the scene. dust for falls and slides, impact_frame and shake_strong only in the peak, energy_glow only for supernatural power.
 - strength: 0 to 1, how strongly it is acted.
 - light: the place already has its own light, so most shots are natural, none, natural. Change it only in the two to five shots in which the feeling turns or something terrible or wonderful happens, and the audience will feel it without knowing why. from: {'; '.join(f"{name} is {what}" for name, what in light.FROM.items())}. tone, the colours of the whole picture: {'; '.join(f"{name} ({what})" if what else name for name, what in light.TONE.items())}. focus: {'; '.join(f"{name}: {what}" for name, what in light.FOCUS.items())}.
 - flies: which of your own_effects can be seen in this shot, at most 2. effect is its number, who is the number of the character it belongs to, from_act the number of the action with which it begins, or 0 for the whole shot. Whatever still burns or glows in the next shots is listed there again. Mostly empty.
@@ -68,7 +70,7 @@ The fields of an action:
 - to: partner is the other one, away turns round and goes from the other one, in comes into the picture, out turns round and leaves it. up, down, left, right, around and camera are for looking, pointing, reaching. none if it does not matter.
 - manner: {', '.join(motion.MANNERS)} or none. It changes speed, posture and face, so use it: walk tired, laugh happy, play careful, run scared.
 - at: for blows and cuts: head, chest or legs. side: the hand that acts, left or right. free_hand: where a hand is meanwhile, for example forward while running after a train. metres: how far somebody goes or leaps, or 0. none and 0 if it does not matter.
-- thing: the number of the object that is used in this action, or 0.
+- thing: the number of the object that is used in this action, or 0. What somebody drops, or what the wind or somebody else tears out of the hands, is gone with lose. Whoever runs after it does run with this thing. It comes back out of the air with jump_catch or catch, and from the ground with pick_up. slow: true only if the scene itself asks for slow motion here.
 - Somebody who wants to hit, hug or give something far away first does run or walk with to=partner.
 - An action takes the seconds in brackets. A shot may take at most 8 seconds.
 
@@ -97,7 +99,7 @@ Pictures that work, to choose from and to vary (show size side height lens tilt 
 
 Rules for the pictures:
 - If the scene says how a shot is filmed, one of its views does exactly that.
-- Talk and quiet acting get one view, seldom two. A fight, a fall, a jump, a chase and the biggest moment of the film get 3 or 4: a look before, the action as a whole, the moment that counts from a daring place, and what it did.
+- Talk and quiet acting get one view, seldom two. A fight, a fall, a jump or a chase gets 2 or 3. Only the peak gets 4: a look before, the action as a whole, the moment that counts from a daring place, and what it did.
 - A view shows somebody while they do something: from_act is an action of the one in on, or one that is done to them. Nobody cheers, cries or falls outside of the picture.
 - The audience has to understand: every fight, fall, jump and run has one view with size whole. An action shorter than one second gets no view of its own, except on_hit.
 - Every cut changes size and height, also from one shot to the next. In a film with action use at least five different heights and sides, both eyes and hand or foot, and once a blow or a leap that comes at the audience.
@@ -134,6 +136,8 @@ PLACED = {
     "fist": "It is carried upright in one fist. " + _FIST + "A mug stands beside the fist in the direction in which it should be.",
     "hang": "It hangs from the right fist beside the leg. The middle of the fist is at [0,0,0], and the handle or strap runs through the fist along X, with a radius of 0.8 to 1.6 there. Z is up: everything hangs below the handle at negative Z, and nothing is higher than Z=4. +X is the direction in which the holder walks, Y is the thickness, 6 to 24. two_hands is false, second is [0,0,0], end is its lowest point.",
     "palm": "It lies on the open hand or between two hands. Its middle is at [0,0,0]. Z is up, X goes from the right hand to the left hand. two_hands is true if it is wider than 14 cm, and second is then the edge on the side of the left hand. end is its edge on +X. For a sweep along X widthRadius goes along Y and thicknessRadius along Z.",
+    "sheet": "Two hands hold it up at its left and its right edge, and its face looks to the front. Its middle is at [0,0,0]. X goes from the right hand to the left hand, Y is up, +Z is the front, away from the holder. It is wide in X and Y and thin in Z. "
+             "Whatever hangs from it, such as the tail of a kite, goes down along -Y and is at most 90 long. two_hands is true, second and end are the edge on +X. For a sweep along X widthRadius goes along Y and thicknessRadius along Z.",
     "body": "It hangs in front of the belly. The place where the right hand works is at [0,0,0]: the strings over the sound hole, the skin of the drum, the rim of the basket. +X goes to the holder's left, where the neck of a guitar is. +Z is the front, away from the holder, so the back of the object is at negative Z. "
             "+Y is up. So the flat face of a guitar is wide in X and Y, thin in Z, and its strings are at positive Z. For a sweep along X widthRadius goes along Y and thicknessRadius along Z. "
             "An electric guitar, for example: its body is one sweep through [-24,0,0], [-14,0,0], [-3,0,0], [7,0,0], [14,0,0] with the widths 12, 17, 12, 14, 7 and a thickness of 2.4, never a disc. Two horns are short sweeps from [7,9,0] to [21,13,0] and from [7,-9,0] to [19,-12,0]. A light plate and two dark pickups lie on +Z, the neck is a box from X=13 to 64, the head is wider than the neck, and six strings are one thin sweep with copies=6 and step=[0,1,0]. "
@@ -146,12 +150,14 @@ def _form(shape, points, colour, finish="cel"):
     return {"shape": shape, "finish": finish, "colour": colour, "points": points, "triangles": [], "copies": 1, "step": [0, 0, 0]}
 
 
+LARGEST = 240  # centimetres that an object may be long which somebody carries
 # What is used if an object cannot be built: plain, but the action still makes sense.
 PLAIN = {
     "weapon": dict(second=[-11, 0, 0], end=[80, 0, 0], forms=[_form("sweep", [[4, 0, 0, 2, .5], [60, 0, .5, 1.8, .4], [80, 0, 1.5, .3, .2]], "#c8d0dc", "metal"), _form("sweep", [[-17, 0, 0, 1.6, 1.6], [4, 0, 0, 1.6, 1.6]], "#402018"), _form("sweep", [[3, 0, 0, 4, 4], [5, 0, 0, 4, 4]], "#b08a30")]),
     "fist": dict(second=None, end=[24, 0, 0], forms=[_form("sweep", [[-10, 0, 0, 1.6, 1.6], [16, 0, 0, 1.6, 1.6]], "#6b4a2c"), _form("ellipsoid", [[20, 0, 0], [6, 4, 4]], "#e8c060")]),
     "hang": dict(second=None, end=[0, 0, -44], forms=[_form("sweep", [[-9, 0, -9, 1, 1], [-7, 0, 0, 1, 1], [7, 0, 0, 1, 1], [9, 0, -9, 1, 1]], "#3a2618"), _form("box", [[0, 0, -26], [24, 8, 17]], "#7a4a28"), _form("box", [[0, 0, -22], [24.4, 8.4, 1.2]], "#c8a050")]),
     "palm": dict(second=None, end=[8, 0, 0], forms=[_form("box", [[0, 0, 3], [8, 6, 3]], "#c08040"), _form("box", [[0, 0, 6.4], [8.4, 6.4, .8]], "#e0b060")]),
+    "sheet": dict(second=[16, 0, 0], end=[16, 0, 0], forms=[_form("box", [[0, 0, 0], [16, 21, .3]], "#f0e8d4"), _form("box", [[0, 3, .3], [12, 11, .2]], "#c8643c")]),
     "body": dict(second=[40, 0, 2], end=[68, 0, 2], forms=[_form("ellipsoid", [[-6, 0, -4], [19, 16, 4]], "#b0402c"), _form("sweep", [[8, 0, -1, 2.2, 2.2], [60, 0, 1, 2, 2]], "#5a3a20"), _form("box", [[66, 0, 1], [6, 3.4, 1.2]], "#241812")]),
     "ground": dict(second=None, end=[0, 0, 22], forms=[_form("ellipsoid", [[0, 0, 11], [11, 11, 11]], "#e8e4d8"), _form("ellipsoid", [[0, -5, 14], [6.4, 6.4, 6.4]], "#303438")]),
 }
@@ -179,8 +185,8 @@ def shot_schema(people, lines, things, views=MOST_VIEWS):
     text = {"type": "string", "minLength": 1, "maxLength": 220}
     whole = lambda low, high: _number(low, high) | {"type": "integer"}
     act = _object(who=whole(1, people), do=_one_of(motion.ACTIONS), when=_one_of(("then", "with")), to=_maybe_one(motion.TO), manner=_maybe_one(motion.MANNERS), at=_maybe_one(motion.HEIGHTS), side=_maybe_one(motion.SIDES), free_hand=_maybe_one(motion.HANDS),
-                  metres=_number(0, 12), thing=whole(0, things))
-    return _object(shows=text, start=_list(_one_of(STARTS), people, people), line=whole(0, lines), visible=_list(whole(1, people), 1, people), stand=_one_of(STANDS), apart=_one_of(staging.APART), first=whole(0, people), views=_list(view_schema(people), 1, views),
+                  metres=_number(0, 12), thing=whole(0, things), slow={"type": "boolean"})
+    return _object(shows=text, tension=_one_of(tension.LEVELS), start=_list(_one_of(STARTS), people, people), line=whole(0, lines), visible=_list(whole(1, people), 1, people), stand=_one_of(STANDS), apart=_one_of(staging.APART), first=whole(0, people), views=_list(view_schema(people), 1, views),
                    effects=_list(_one_of(name for name in CATALOGUE["effects"] if name != "title_card"), 0, 3), strength=_number(0, 1), light=light_schema(), flies=_list(_object(effect=whole(1, effect.MOST), who=whole(1, people), from_act=whole(0, MOST_ACTS)), 0, 2), acts=_list(act, 1, MOST_ACTS))
 
 
@@ -191,7 +197,7 @@ def light_schema():
 def scene_schema(people, lines, least, most):
     text = {"type": "string", "minLength": 1, "maxLength": 400}
     thing = _object(name=text, because=text, who=_number(1, people) | {"type": "integer"}, from_start={"type": "boolean"}, hold=_one_of(world.HOLDS), look=text)
-    return _object(scene={"type": "string", "minLength": 1, "maxLength": 2200}, things=_list(thing, 0, MOST_THINGS), own_effects=_list(effect_schema(FROM_SOMEBODY), 0, effect.MOST), shots=_list(shot_schema(people, lines, MOST_THINGS), least, most))
+    return _object(scene={"type": "string", "minLength": 1, "maxLength": 2200}, big_moment=text, things=_list(thing, 0, MOST_THINGS), own_effects=_list(effect_schema(FROM_SOMEBODY), 0, effect.MOST), shots=_list(shot_schema(people, lines, MOST_THINGS), least, most))
 
 
 def _what(words):
@@ -235,7 +241,7 @@ def _carried(things, score):
     for thing in things:
         acts = [act for shot in score for act in shot["acts"] if act["thing"] == thing["id"] or act["thing"] is None and act["who"] == thing["who"] and motion.ACTIONS[act["do"]].get("thing")]
         done = {act["do"] for act in acts}
-        lifted = done & {"pick_up", "take", "catch", "give", "show"} or STRINGS.search(thing["name"])
+        lifted = done & {"pick_up", "take", "catch", "jump_catch", "lose", "give", "show"} or STRINGS.search(thing["name"])
         if thing["hold"] == "ground" and lifted and not done & {"kick_ball", "overhead_kick"}:
             thing["hold"] = "body" if "play" in done else "palm"
         if acts and acts[0]["do"] == "pick_up" and thing["hold"] != "ground":
@@ -248,7 +254,7 @@ def _shot(raw, people, lines, things, effects=()):
     name = lambda number: people[int(number) - 1] if 1 <= int(number) <= len(people) else None
     acts = []
     for act in raw["acts"]:
-        one = {**{key: act[key] for key in ("do", "when", "to", "manner", "at", "side", "metres")}, "who": name(act["who"]), "thing": things.get(int(act["thing"]), {}).get("id")}
+        one = {**{key: act[key] for key in ("do", "when", "to", "manner", "at", "side", "metres")}, "who": name(act["who"]), "thing": things.get(int(act["thing"]), {}).get("id"), "slow": bool(act.get("slow"))}
         acts.append({**one, "hand": act["free_hand"]})
     return {**raw, "acts": acts, "start": {who: posture for who, posture in zip(people, raw["start"]) if posture != "as_before"}, "line": lines[int(raw["line"]) - 1]["id"] if 1 <= int(raw["line"]) <= len(lines) else None, "visible": [name(n) for n in raw["visible"] if name(n)], "first": name(raw["first"]),
             "views": [{**one, "on": name(one["on"]), "from_act": int(one["from_act"])} for one in raw["views"]],
@@ -286,7 +292,7 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
         tries.append(1)
         found = _wanted_things(answer["things"], people, characters, words)
         own = [None if effect.is_rain(row) else effect.settle(row) for row in answer.get("own_effects", ())]
-        score = cutting.noticed(cutting.thrill([_shot(raw, people, lines, found, own) for raw in answer["shots"]]))
+        score = cutting.noticed(arc.shape(cutting.thrill([_shot(raw, people, lines, found, own) for raw in answer["shots"]])))
         things = _carried(list(found.values()), score)
         for shot in score:
             shot["effects"] = [e for e in shot["effects"] if (e != "energy_glow" or aura) and (e not in ("rain", "rain_slow") or rain)]
@@ -366,6 +372,7 @@ def redirect(sarvam, project, shot, wish):
             return (answer["summary"], run), ["Give one view, a light, an effect, or the whole shot."]
         score = _shot(answer["shot"][0], everybody, [line] if line else [], dict(enumerate(things, 1)), [*has, *fresh])
         score["line"] = line and line["id"]
+        arc.draw_out(score)
         shots, problems = staging.stage([score], [line] if line else [], characters, things, animals, first.get("begins", {}), first.get("holds", {}), opening=False)
         taken, names = {one["id"] for one in project["shots"]}, list(same)
         while len(names) < len(shots):
@@ -382,7 +389,7 @@ def redirect(sarvam, project, shot, wish):
         {"role": "system", "content": SCENE_RULES + "\n\nYou now change one single shot of the film as the user asks, and nothing else. summary is one short English sentence about the change. There are no new objects. "
          "If everybody does the same as before and only the chosen picture is to look different, give one view with from_act 1 and on_hit false, or a light, or new own_effects that begin with this picture, or several of these, and leave shot empty. "
          "If somebody is to do something else, or the user wants more, fewer or other pictures of the action, leave view empty and give the whole shot with all its views, where everything that the user does not mention stays as it is."},
-        {"role": "user", "content": f"Characters:\n{cast}\nObjects:\n{listed}\nEffects that this shot has already, with their numbers. New ones in own_effects get the numbers after them:\n{flying}\nThe light of the chosen picture: {light.sentence(shot.get('light'))}\nThe line of this shot: {line['meaning'] if line else 'none, line is 0'}\nAt the start: {', '.join(f'{name} {posture}' for name, posture in first.get('begins', {}).items())}. Actions: {now or 'none'}\nThe pictures of the shot now:\n{pictures}\nThe user asks: {wish}"}],
+        {"role": "user", "content": f"Characters:\n{cast}\nObjects:\n{listed}\nEffects that this shot has already, with their numbers. New ones in own_effects get the numbers after them:\n{flying}\nThe light of the chosen picture: {light.sentence(shot.get('light'))}\nThe line of this shot: {line['meaning'] if line else 'none, line is 0'}\nThe tension of this shot: {first.get('tension', 'none')}\nAt the start: {', '.join(f'{name} {posture}' for name, posture in first.get('begins', {}).items())}. Actions: {now or 'none'}\nThe pictures of the shot now:\n{pictures}\nThe user asks: {wish}"}],
         build, 3200)
 
 
@@ -440,16 +447,21 @@ def upright(form):
 def build_thing(sarvam, order):
     """One object as forms. order: {"id", "name", "because", "hold", "look"}"""
     def build(answer):
-        thing = {"id": order["id"], "name": order["name"], "because": order["because"], "hold": order["hold"], "second": answer["second"] if answer["two_hands"] else None, "end": answer["end"], "forms": answer["forms"]}
+        forms = [form if form["shape"] == "sweep" else {**form, "points": [p[:3] for p in form["points"]]} for form in answer["forms"]]  # only a sweep has a thickness at each point
+        thing = {"id": order["id"], "name": order["name"], "because": order["because"], "hold": order["hold"], "second": answer["second"] if answer["two_hands"] or order["hold"] == "sheet" else None, "end": answer["end"], "forms": forms}
         problems = world.check_thing(thing)
-        if not problems and order["hold"] in ("body", "palm"):
+        if not problems and order["hold"] in ("body", "palm", "sheet"):
             thing["forms"] = [upright(form) for form in thing["forms"]]
         if not problems:
             points = [[p[i] + sign * (form["points"][1][i] if form["shape"] in ("ellipsoid", "box") else 0) for i in range(3)]
                       for form in thing["forms"] for p in (form["points"][:1] if form["shape"] in ("ellipsoid", "box") else form["points"]) for sign in (-1, 1)]
             size = [max(p[i] for p in points) - min(p[i] for p in points) for i in range(3)]
-            if max(size) < 3 or max(size) > 260:
+            if max(size) < 3 or max(size) > 3 * LARGEST:
                 problems = [f"The object is {max(size):.0f} cm large. Use centimetres and its real size."]
+            elif max(size) > LARGEST:  # a kite with a long tail, or a flag: the same thing, only smaller
+                small = lambda spot: spot and [round(value * LARGEST / max(size), 3) for value in spot]
+                thing |= {"second": small(thing["second"]), "end": small(thing["end"]), "forms": [{**form, "points": [small(p) for p in form["points"]], "step": small(form["step"])} for form in thing["forms"]]}
+                problems = world.check_thing(thing)
         return thing if problems else face_forward(thing), problems
 
     return _patient(lambda: _ask(sarvam, "thing", world.thing_schema(), [

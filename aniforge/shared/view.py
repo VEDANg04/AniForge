@@ -31,6 +31,13 @@ TITLES = {"show": "Shows", "size": "Size", "side": "From", "height": "Height", "
 USUAL = {"show": "all", "size": "whole", "side": "side", "height": "level", "lens": "normal", "tilt": "none", "move": "still"}
 PARTS = ("hand", "foot", "object")
 NEARER = {"far": "whole", "whole": "half", "half": "face", "face": "detail", "detail": "detail"}
+# What can be weak in a picture. blender/judge.py finds it in quick drawings, and the app says it: {who} is the one whom it is about, {other} somebody else.
+FAULTS = {
+    "cut": "{other} at the edge without a head", "headless": "the head of {who} outside of the picture", "hidden": "something in front of {who}", "veiled": "an effect in front of the face of {who}", "behind": "{other} in front of {who}",
+    "crowded": "something large right in front of the camera", "lost": "{who} hardly different from what is behind", "dark": "the face of {who} too dark", "empty": "nothing to see around {who}",
+    "small": "{who} too small", "back": "{who} only from behind", "same": "nearly the same picture as the one next to it",
+}
+WEAK = .40  # from here on, with all faults together, it is worth looking for a better picture
 
 
 def check_view(view):
