@@ -275,7 +275,26 @@ def test_the_heels_of_a_runner_never_reach_the_hips():
     for manner in MANNERS:
         entry = look_up("run", {})
         high = max(go(entry, "run", n / 40, 1, manner)[foot][2] for n in range(40) for foot in ("lf", "rf"))
-        assert .3 < high < .65, manner
+        if manner == "theropod":
+            assert .18 < high < .25
+        else:
+            assert .3 < high < .65, manner
+
+
+@pytest.mark.parametrize("move", ["walk", "run"])
+def test_theropod_shifts_weight_and_keeps_each_stance_foot_still(move):
+    part = Part("idle", .73, 3, manner="theropod")
+    part.add(move, 0)
+    times = [n / 24 for n in range(72)]
+    poses = [part.at(t) for t in times]
+    plant(poses, times, part.leg)
+    for foot, sign in (("lf", 1), ("rf", -1)):
+        planted = [p for p in poses if p[foot][2] == 0]
+        assert sum(sign * p["hips"][0] for p in planted) > 0
+        assert max(abs(p["twist"]) for p in poses) < 5
+        for a, b in zip(poses, poses[1:]):
+            if a[foot][2] == b[foot][2] == 0:
+                assert a["fwd"] + part.leg*a[foot][1] == pytest.approx(b["fwd"] + part.leg*b[foot][1])
 
 
 def test_getting_up_goes_over_a_knee_or_the_feet_from_every_posture():

@@ -385,11 +385,14 @@ def _flat(tinted=True):
     return nodes.tree
 
 
-def set_impact(on, invert=False):
+def set_impact(on, invert=False, frame=None):
     for name in ("AniForge Toon", "AniForge Toon skin", "AniForge Flat", "AniForge Skin", "AniForge Detailed", "AniForge Detailed skin", "AniForge Detailed hair"):
         if name in bpy.data.node_groups:
             values = bpy.data.node_groups[name].nodes
             values["impact"].inputs[0].default_value, values["invert"].inputs[0].default_value = float(on), float(invert)
+            if frame is not None:
+                for key in ("impact", "invert"):
+                    values[key].inputs[0].keyframe_insert("default_value", frame=frame)
 
 
 def _material(name):

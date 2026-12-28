@@ -14,7 +14,8 @@ from foley import BLADE, shown_before, stereo
 from sfx import check_sfx
 from soundbank import RATE, effect, noise as _band
 
-CEILING = .89  # -1 dB, because AAC can overshoot a little
+CEILING = .89  # maximum level for individual effects
+AAC_CEILING = .75  # dense impact transients can overshoot a -1 dB mix after AAC encoding
 VOICE = .85
 RAIN, UNDER_SPEECH = .035, .5  # loudness of the rain, and how much of it stays while somebody speaks
 POWER = {"punch_jab": .45, "punch_cross": .55, "kick_low": .5, "punch_heavy": .75, "kick_high": .75, "kick_spin": .85, "final_blow": 1.0}
@@ -154,7 +155,7 @@ def _limit(sound):
     size = RATE // 100
     blocks = -(-len(sound) // size)
     top = np.pad(np.abs(sound).max(1), (0, blocks * size - len(sound))).reshape(blocks, size).max(1)
-    gain = np.pad(np.minimum(1, CEILING / np.maximum(top, 1e-9)), 1, mode="edge")
+    gain = np.pad(np.minimum(1, AAC_CEILING / np.maximum(top, 1e-9)), 1, mode="edge")
     gain = np.minimum(np.minimum(gain[:-2], gain[1:-1]), gain[2:])
     return sound * np.interp(np.arange(len(sound)), (np.arange(blocks) + .5) * size, gain)[:, None]
 

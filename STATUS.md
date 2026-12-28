@@ -2,6 +2,18 @@
 
 Updated 28 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## Stage 6 together with the local director's fights and character work, Mac side, 28 December
+
+`main` (`5b5266c`) is merged into the branch `stage6-direction`. Both sides keep their features.
+
+| Item | Result |
+|---|---|
+| Tests | 635 without Blender and 51 with it, all passed on the merged code |
+| Pictures | Five shots, 329 pictures. Two older shots are the same as with `main`, and three shots of stage 6 the same as before the merge, pixel by pixel |
+| Where both meet | Broken ground, falls and dust follow slow motion in picture and sound |
+
+**Untested:** Windows with the merged code, and slow motion together with broken ground in a real film.
+
 ## Film quality, stage 6: direction, Mac side, 28 December
 
 Until now every shot was filmed with the same force. An extreme lens, a black-and-white flash or a shaking camera could come anywhere, and nobody looked at a picture before the whole film was drawn. Now a film has an arc, its big moment gets the strongest pictures, and weak pictures are found and corrected before the film is drawn. **No picture leaves the computer for this, and no model is asked.**
@@ -323,7 +335,9 @@ These are first takes with the default voices. Nobody has listened to them, and 
 | 64 clips with public Flash | Works. All 64 are different. Checked again on 25 December with the stricter word check: Saaras heard the right words in 64 of 64, and what it heard is now stored with the clips. 0.033 credits each |
 | Listening pages, Hindi and Marathi, 32 clips each | Work in the built-in browser. All 32 Hindi clips were played (muted) and answered, the Marathi page was stopped early after 3. Both answer files were counted correctly, then thrown away |
 | Report | **Not finished.** No listener has answered yet: 0 listeners, 0 answers, so there is no score. `local/voice_test/flash/report.md` holds the word check and waits for the answer files |
-| Clips with the preview model | Not made. Its ID and tags are not on this Mac |
+| 64 clips with Sarvam's latest TTS model | Works, made on 26 December with one woman and one man per language. Saaras heard the right words in 64 of 64. The listening pages are in `local/voice_test/preview/`. Nobody has listened yet, so there is no score. Its price is not published, so the app counts characters: 1,683 so far |
+| The app with Sarvam's latest TTS model | Works. One film got new voices through the app: a sample for each character is approved first, then each line is made again. The words were right in 4 of 4 lines, and one shot was lengthened for a slower line |
+| Loudness with that model | The tags alone left a whisper only 2.4 dB below the loudest direction. The app now sets a loudness for each direction. Measured in 8 new clips: whisper -21 dB, normal speech -12 dB, shout -8 dB, no distortion, all words right. The 64 test clips were made before this change |
 
 Average loudness of the 8 clips of each direction: whisper -22.0 dB, sad -15.9, fear -15.6, neutral -13.9, confused -13.7, happy -12.8, angry -10.3, shout -8.4.
 

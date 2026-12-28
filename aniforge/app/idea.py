@@ -6,13 +6,14 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLineEdit, QInputDialog, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget
 
 from .. import config
-from ..sarvam import choreographer, designer, director, set_designer
+from ..sarvam import choreographer, director, set_designer
 from ..shared.formats import CATALOGUE, DEFAULT_STYLE
 from .place import PlacePanel
 from .recorder import MAX_SECONDS, Recorder
+from .consult import Conversation
 from .scene import ART, Hero, PictureCard, PictureChoice
 from .store import Store, poster
-from . import series
+from . import series, casting
 from .ui import Page, Panel, TextBox, button, choose, combo, form, label, offer, row
 
 
@@ -73,11 +74,12 @@ class IdeaPage(Page):
         self.text.setAccessibleName("Your idea")
         self.text.left.connect(self.keep)
         self.speak = SpeakButton(app, self.heard, icon="mic")
+        self.interview = button("Director interview online…", self.open_interview)
         front = QVBoxLayout(self.hero)
         front.setContentsMargins(28, 22, 28, 18)
         front.setSpacing(10)
         front.addStretch(1)
-        for widget in (self.headline, self.help, self.text, row(self.speak.button, self.speak.meter)):
+        for widget in (self.headline, self.help, self.text, row(self.speak.button, self.speak.meter, self.interview)):
             front.addWidget(widget)
         page.addWidget(self.hero)
 
@@ -159,6 +161,9 @@ class IdeaPage(Page):
         column.addWidget(self.place)
         column.addWidget(self.others)
         column.addStretch(1)
+
+    def open_interview(self):
+        Conversation(self, self.app, idea=self.text.toPlainText()).exec()
 
     def begin_direction(self, label="Creator", rewrite=False):
         from .direction import interview
@@ -325,11 +330,10 @@ class IdeaPage(Page):
                     continue
                 tell(self.app.progress, f"Designing {actor['name']}")
                 try:
-                    answer = designer.design_character(self.app.sarvam(), actor["description"])
+                    actor["source"], missing[actor["id"]] = casting.from_brief(
+                        self.app.sarvam(), actor["description"], chosen_style or script.get("style"), actor["name"])
                 except (RuntimeError, ValueError) as problem:
                     return script, RuntimeError(str(problem))
-                actor["source"] = {"type": "design", "design": answer["design"]}
-                missing[actor["id"]] = answer["not_available"]
             if "setting" in script:
                 designs = [actor["source"]["design"] for actor in script["characters"] if (actor.get("source") or {}).get("type") == "design"]
                 script["setting"] = director.stand_out(script["setting"], [d["colours"]["main"] for d in designs if d["stance"] != "person"])
@@ -411,6 +415,8 @@ class IdeaPage(Page):
             (names.get(l["who"], l["who"]), CATALOGUE["directions"].get(l["direction"], {}).get("label", "?"), l["text"], l["meaning"]) for l in project["lines"]])
         self.write.setVisible(bool(project["shots"] or project["characters"]))
         self.direct.setEnabled(not self.app.worker.busy)
+        self.interview.setVisible(config.settings().get("studio_models", True))
+        self.interview.setEnabled(not self.app.worker.busy)
         self.resume.setEnabled(not self.app.worker.busy)
         folder = self.app.store.folder
         self.resume.setVisible(bool(folder and (folder / ".director" / "draft.json").is_file()))

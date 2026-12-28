@@ -20,6 +20,7 @@ from .captions import draw_captions
 from .direction import RENDER_VERSION, changes, compile_cut, designs, identity, plan
 from .series import database
 from .drawing_library import stamp
+from . import casting
 from .store import Store
 
 VIEWS = ("front", "side", "back", "reverse", "angle", "face", "turn", "profile", "high", "low", "fear", "resolve", "relief")
@@ -225,6 +226,10 @@ class Review:
                 if visible != {c["id"] for c in plan["cast"]} or set(plan["places"]) != {s["place"] for s in plan["shots"]}:
                     raise ValueError("Show each asset in a shot before approving reuse.")
                 state["library"].update({identity(c["name"]): c for c in plan["cast"]})
+                for c in plan["cast"]:
+                    family = c["source"].get("assembly")
+                    if part := casting.recipe(family,c["source"]):
+                        state["library"]["rig/"+family] = part
                 state["library"].update({"place/" + key: value for key, value in plan["places"].items()})
                 for shot in plan["shots"]:
                     if "drawing_art" in shot:
@@ -263,9 +268,12 @@ class Review:
                     raise ValueError("A storyboard drawing is missing. Rebuild the preview.") from exc
         return hashes
 
+    def _cut_key(self, plan, hd_board):
+        return digest([RENDER_VERSION, SOUND_VERSION, plan, self.data["past"], hd_board])
+
     def verify_board(self):
         proof = self.data.get("board")
-        if (not proof or proof.get("sound_version") != SOUND_VERSION or proof["key"] != digest([RENDER_VERSION, SOUND_VERSION, self.data["plan"], self.data["past"]])
+        if (not proof or proof.get("sound_version") != SOUND_VERSION or proof["key"] != self._cut_key(self.data["plan"], proof.get("hd_board", False))
                 or movie_digest(self.media(proof)) != proof["movie"]):
             raise ValueError("Rebuild and review this storyboard and animatic.")
         job = read(self.media(proof).with_suffix(".json"))
@@ -282,7 +290,7 @@ class Review:
             self.data["cut_ok"] = self.verify_board()
             write_json(self.media(self.data["board"]).with_name("approval.json"), self.data)
 
-    def render(self, blender, final=False, proposal=None, progress=lambda e: None):
+    def render(self, blender, final=False, proposal=None, progress=lambda e: None, *, hd_board=False):
         with self.writing():
             self.check()
             original = self.data["plan"]
@@ -296,13 +304,15 @@ class Review:
                 if not affected and plan == original:
                     raise ValueError("Edit a shot before previewing.")
             project, notes = compile_cut(plan,self.data["past"])
-            key = digest([RENDER_VERSION,SOUND_VERSION,plan,self.data["past"]])
+            if final or proposal is not None:
+                hd_board = self.data["board"].get("hd_board", False)
+            key = self._cut_key(plan, hd_board)
             mode = "final" if final else "preview"
             folder = self.root / "job"
             self.prepare_voices(project)
             write_json(self.root / "source" / "project.json", project)
             job = build_job(self.root / "source", folder, mode, directions=notes, board=not final,
-                            memory=available_mb() if not final else None)
+                            memory=available_mb() if not final else None, hd_board=hd_board and not final)
             draw_captions(job,folder)
             finished = False
             def event(item):
@@ -323,6 +333,7 @@ class Review:
             proof = dict(key=key, renderer=RENDER_VERSION, sound_version=SOUND_VERSION, manifest=digest(job), movie=movie_digest(movie), frames=job["frames"],
                          shots=[s["id"]+"-"+s["key"][:10] for s in job["shots"]])
             if not final:
+                proof["hd_board"] = hd_board
                 proof["panels"] = self.panels(job)
             target = self.media(proof,final)
             target.parent.mkdir(parents=True,exist_ok=True)

@@ -107,7 +107,8 @@ def test_rain_only_where_it_rains_and_softer_under_speech():
 def test_the_mix_never_clips_and_leaves_a_quiet_voice_alone():
     job = film(shot(("a", "final_blow", .4, "b"), effects=["rain"]))
     tone = np.sin(np.arange(3 * RATE) * .05)
-    assert np.abs(sounds.mix_down(job, tone, [], REACTIONS)).max() <= sounds.CEILING + 1e-9
+    assert np.abs(sounds.mix_down(job, tone, [], REACTIONS)).max() <= sounds.AAC_CEILING + 1e-9
+    assert sounds.AAC_CEILING < sounds.CEILING
     dry = film(shot())
     assert np.allclose(sounds.mix_down(dry, tone * .5, [], REACTIONS), tone[:, None] * .5 * sounds.VOICE)
 

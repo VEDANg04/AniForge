@@ -382,12 +382,8 @@ def check_characters(characters):
         if source is None:
             continue  # not made yet
         kind = source.get("type") if isinstance(source, dict) else None
-        if kind == "maker":
-            problems += [f"{where} {p}" for p in check_parts(source.get("parts"))]
-        elif kind == "build":
-            problems += [f"{where} {p}" for p in check_build(source.get("plan"))]
-        elif kind == "design":
-            problems += [f"{where} {p}" for p in check_design(source.get("design"))]
+        if kind in ("maker", "build", "design"):
+            problems += [f"{where} {p}" for p in check_generated(source)]
         elif kind == "vrm":
             name = source.get("file")
             if not isinstance(name, str) or not SAFE_FILE.fullmatch(name) or not name.lower().endswith(".vrm"):
@@ -397,6 +393,29 @@ def check_characters(characters):
         else:
             problems.append(f"{where}: unknown character source {kind!r}.")
     return problems
+
+
+def check_generated(source):
+    """Use the same validation for workshop previews, saved actors and films."""
+    if not isinstance(source, dict):
+        return ["Invalid character source."]
+    if "shape_seed" in source and (type(source["shape_seed"]) is not int or not 0 <= source["shape_seed"] < 2**32):
+        return ["Invalid character variation."]
+    if "contour" in source and source["contour"] not in ("oval", "round", "angular", "square"):
+        return ["Invalid facial contour."]
+    if "scabbard" in source and type(source["scabbard"]) is not bool:
+        return ["Invalid costume accessory."]
+    if "assembly" in source and (source.get("type") != "build" or
+                                 source["assembly"] not in ("orbit", "theropod", "vessel")):
+        return ["Unknown local assembly."]
+    if "fitted_from" in source and (not isinstance(source["fitted_from"], str) or
+                                    not re.fullmatch("[0-9a-f]{64}", source["fitted_from"])):
+        return ["Invalid reusable component ID."]
+    for kind, field, validate in (("maker", "parts", check_parts), ("design", "design", check_design),
+                                  ("build", "plan", check_build)):
+        if source.get("type") == kind:
+            return validate(source.get(field))
+    return ["Choose a generated character."]
 
 
 def chosen_take(line):
@@ -617,7 +636,8 @@ def parts_schema():
 
 # Construction plans are data. These bounds also apply to jobs opened directly by Blender.
 MOTIONS = ("body", "head", "jaw", "left_arm", "right_arm", "left_leg", "right_leg",
-           "left_wing", "right_wing", "tail", "ear", "fixed")
+           "left_wing", "right_wing", "tail", "ear", "fixed", "focus", "orbit", "disk", "hinge",
+           "left_thigh", "right_thigh", "left_shin", "right_shin", "left_paw", "right_paw")
 SHAPES = world.SHAPES
 FINISHES = ("cel", "facet", "light", "eye")
 MAX_BONES, MAX_FORMS = 24, 48
@@ -650,8 +670,21 @@ def check_build(plan):
                 or (i > 0 and (b["parent"] not in parents or b["motion"] == "body"))):
             return [f"Bone {i} needs a unique lowercase ID, an earlier parent and a valid pivot. First bone is body with an empty parent."]
         parents[b["name"]] = b["parent"]
-    if sum(b["motion"] == "head" for b in bones) != 1:
-        return ["Give exactly one bone head motion."]
+    motions = {b["name"]: b["motion"] for b in bones}
+    if sum(m in ("head", "focus") for m in motions.values()) != 1:
+        return ["Give exactly one bone head motion or use a focus for a headless character."]
+    for side in ("left", "right"):
+        chain = [side + suffix for suffix in ("_thigh", "_shin", "_paw")]
+        if any(m in chain for m in motions.values()):
+            names = [key for key, m in motions.items() if m in chain]
+            if ([motions[k] for k in names] != chain or parents[names[1]] != names[0]
+                    or parents[names[2]] != names[1] or parents[names[0]] != bones[0]["name"]):
+                return ["A stepping leg needs a thigh, shin and paw in order from the body."]
+            pivots = [b["pivot"] for b in bones if b["name"] in names]
+            if any(sum((a-b)**2 for a,b in zip(i,j)) < .01 for i,j in zip(pivots,pivots[1:])):
+                return ["Give the stepping leg distinct joints."]
+    if ("left_thigh" in motions.values()) != ("right_thigh" in motions.values()):
+        return ["Give a biped both stepping legs."]
     used = set()
     for i, form in enumerate(forms):
         if (not isinstance(form, dict) or set(form) != {"bone", "mirror", "shape", "finish", "colour", "points", "triangles"}
@@ -666,6 +699,6 @@ def check_build(plan):
     for b in reversed(bones):
         if b["name"] in used:
             used.add(b["parent"])
-        elif b["motion"] == "head":
-            return ["Attach geometry to the head."]
+        elif b["motion"] in ("head", "orbit", "disk", "hinge") or b["motion"].endswith(("_thigh", "_shin", "_paw")):
+            return [f"Attach geometry to the {b['motion']}."]
     return []

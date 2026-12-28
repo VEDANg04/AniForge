@@ -8,6 +8,13 @@ APPROACHES = {
     "hybrid": "Cinematic hybrid",
 }
 
+
+def staging_sources(notes):
+    """Earlier solves needed for this shot, in stable order even with a shared landing."""
+    sources = tuple(notes.get("rubble_from", ()))
+    marks = notes.get("positions_from")
+    return sources + (marks,) if marks and marks not in sources else sources
+
 # These are elapsed seconds relative to contact, measured at normal action speed.
 WRIST_BEATS = {
     "gaze": (("find", -.57), ("soften", .67)),

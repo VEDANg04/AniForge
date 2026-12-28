@@ -9,6 +9,7 @@ from .director import _ask
 GUIDE = f"""You design one original anime character for a 3D character builder. You fill in its list of choices. The builder sculpts, rigs and animates the result.
 First go through the request and list every single wish in it. expressed_by is the field that really shows it. It is "nothing" for anything no field can show, such as a sword, a scar or a hat. nearest is what you choose instead, in a few English words.
 Then choose every field. Never use names or designs from existing shows, games or films.
+If a body requires parts outside the list, mark those wishes as nothing so the creator can choose Free shapes.
 
 stance, what kind of body it is:
 {chr(10).join(f"- {name}: {what}" for name, what in menu.STANCES.items())}
@@ -36,7 +37,7 @@ def wrong_body(description, design):
     return [f"This is {what}, a real animal and no person with ears and a tail. Use stance {' or '.join(sorted(stances))}."]
 
 
-def design_character(sarvam, description, picture=None, previous=None, correction=None):
+def design_character(sarvam, description, picture=None, previous=None, correction=None, *, style=None):
     """{"design": ..., "not_available": [{"asked", "nearest"}]}. With `previous`, that design is corrected instead of starting anew."""
     def build(answer):
         design = menu.settle(answer["design"])
@@ -44,6 +45,11 @@ def design_character(sarvam, description, picture=None, previous=None, correctio
         return {"design": design, "not_available": missing}, menu.check_design(design) or wrong_body(description or "", design)
 
     request = description or "Design the character in the picture."
+    if style:
+        request += (f"\nProject look: {style}. Respect specified traits and keep the silhouette distinct in grayscale. "
+                    "Group hair into clear masses, keep eyelids readable, and use one main garment shape and a small accent.")
+    if correction and not previous:
+        request += "\nRedesign only unspecified details. Keep all requirements. Address: " + correction
     if previous:
         request = (f"The request: {request}\nThe design so far: {json.dumps(previous)}\nA reviewer looked at the rendered character: {correction}\n"
                    "Improve the design where a field can do that. Keep everything else exactly as it is. List only the reviewer's wishes.")

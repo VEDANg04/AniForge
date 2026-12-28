@@ -12,7 +12,7 @@ import math
 import numpy as np
 from mathutils import Vector
 
-from framing import FACE, FPS, HALF, WHOLE, axes, ease, smooth, stand
+from framing import FACE, FPS, HALF, WHOLE, axes, ease, landing_view, smooth, stand
 from moves import tipped
 from view import NEARER, PARTS, tidy
 
@@ -65,6 +65,15 @@ def gaps(eye, spot, starts, ends):
     s = np.clip((b * t - c) / max(a, 1e-9), 0, 1)
     away = (eye + d1 * s[:, None]) - (starts + d2 * t[:, None])
     return np.linalg.norm(away, axis=1), s
+
+
+def strike_obstruction(eye, spot, bones):
+    """Estimated overlap with the defender, excluding the actual contact surface."""
+    starts, ends, radius = bones
+    eye, spot = np.asarray(eye), np.asarray(spot)
+    distances, along = gaps(eye, spot, starts, ends)
+    before = (1 - along) * np.linalg.norm(spot - eye) > .085
+    return float(np.sum(np.maximum(0., 1.12 - distances[before] / radius[before])))
 
 
 class View:
@@ -618,6 +627,9 @@ class View:
         much = max(.45, min(1.0, self.fov / 50))
         return (turns + .55 * much * wave(5.1, 9.7, 17.3), rises + .50 * much * wave(6.3, 11.9, 19.1), rolls + .60 * wave(4.3, 8.9, 14.7),
                 at + np.stack([.008 * wave(3.7, 8.1, 13), .004 * wave(3.1, 7, 12), .010 * wave(4.9, 9.1, 15)], 1))
+
+    def landing(self, t, when, centre):
+        return landing_view(t, when, centre, self.shown["whole"], self.aspect)
 
     def __call__(self, t):
         """(place of the camera, the point it looks at, field of view in degrees). `roll` is set as well, in radians."""

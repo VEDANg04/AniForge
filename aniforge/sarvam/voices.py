@@ -86,6 +86,10 @@ class Flash(VoiceModel):
         return {"text": text, "language_code": language, "speaker": speaker, "model": self.model, **settings}
 
 
+# The preview model acts from its tags, but plays a whisper as loud as a shout: 2.4 dB apart, measured in 64 clips. At full strength.
+PREVIEW_LOUDNESS = {"whisper": .45, "sad": .75, "fear": .9, "happy": 1.15, "angry": 1.4, "shout": 1.8}
+
+
 class Preview(VoiceModel):
     """Everything private comes from preview.local.json, so the code can be public."""
 
@@ -110,19 +114,21 @@ class Preview(VoiceModel):
         self.directions, self.sounds = data["directions"], data["sounds"]
         self.extra_parameters = data.get("extra_parameters", {})
         self.labels = data.get("descriptions", {})
+        self.bodies = {public[name]: body for name, body in data.get("bodies", {}).items() if name in public}
         self.private_strings = [data["model"], *self._real.values(), *data.get("secret_strings", [])]
 
     def describe(self, speaker):
         return self.labels.get(self._real[speaker], speaker)
 
     def request(self, text, language, speaker, direction, sound, strength):
-        """Tags carry the direction. The strength only acts on face, body and camera with this model."""
+        """Tags carry the direction. The strength acts on the loudness, and on face, body and camera."""
         if sound and sound not in LOCAL:
             text = self.sounds[sound].replace("{text}", text)
         text = self.directions[direction].replace("{text}", text)
         if len(text) > 500:
             raise ValueError("Shorten this line. The preview limit is 500 characters including performance tags.")
-        return {"text": text, "language_code": language, "speaker": self._real[speaker], "model": self.model}
+        loudness = round(1 + (PREVIEW_LOUDNESS.get(direction, 1) - 1) * strength, 3)
+        return {"text": text, "language_code": language, "speaker": self._real[speaker], "model": self.model, "loudness": loudness}
 
 
 def load_voice_model(name):

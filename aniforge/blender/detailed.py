@@ -107,11 +107,17 @@ class Detailed(Features, Body):
     def __init__(self, character, collection):
         self.design = d = character["source"]["design"]
         self.id, self.where, self.manner = character["id"], collection, d["manner"]
-        self.random = random.Random(repr(sorted((k, str(v)) for k, v in d.items())))
+        seed = character["source"].get("shape_seed")
+        self.random = random.Random(seed if type(seed) is int else repr(sorted((k, str(v)) for k, v in d.items())))
         self.build, self.wears, self.cover = BODIES[d["body"]], OUTFITS[d["outfit"]], "fur"
         narrow = {"narrow": .80, "slit": .86}.get(d["eyes"], 1)
         # What the drawing of the face and the hair read.
         self.parts = {"jaw": self.build["jaw"], "eyes": self.build["eyes"] * (d["eye_size"] if d["eye_size"] > 1 else .6 + .4 * d["eye_size"]), "opening": narrow * (.86 if d["body"] == "man" else 1), "tilt": .5 if narrow < 1 else 0, "brow": self.build["brow"], "lashes": self.build["lashes"], "hair_length": .8 + .2 * d["length"]}
+        if type(seed) is int:
+            face = random.Random(seed)
+            for key, lo, hi in (("jaw",.88,1.1),("brow",.8,1.34),("opening",.84,1.05)):
+                self.parts[key] *= face.uniform(lo,hi)
+            self.parts["tilt"] += face.uniform(-.23,.24)
         self.torso, self.legs = figure(d["body"], d["bulk"])
         self.swings, self.swinging, self.loose, self.skirt, self.pose = [], [], None, None, None
         colours = {name: linear(value) for name, value in d["colours"].items()}

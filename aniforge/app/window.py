@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (QButtonGroup, QInputDialog, QFileDialog, QFrame, QHBoxLayout, QMainWindow, QMessageBox, QProgressBar, QPushButton, QStackedWidget, QVBoxLayout,
                                QWidget)
@@ -441,6 +441,7 @@ class Window(QMainWindow):
 
     def fail(self, error):
         box = QMessageBox(QMessageBox.Icon.Warning, "AniForge", "", QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText(str(error))
         box.open()
 

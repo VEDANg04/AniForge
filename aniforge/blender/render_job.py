@@ -19,13 +19,12 @@ sys.path.insert(0, str(HERE.parent / "shared"))
 sys.dont_write_bytecode = True
 
 from camera import View  # noqa: E402
-from design import check_design  # noqa: E402
-from formats import FPS, check_setting, check_parts, check_build, menu, speech_frames, voice_seconds  # noqa: E402
+from formats import FPS, check_setting, check_generated, menu, speech_frames, voice_seconds  # noqa: E402
 from world import check_things  # noqa: E402
 from film import make_film, pictures  # noqa: E402
 from judge import Judge  # noqa: E402
 from sfx import SOUND_VERSION, check_sfx  # noqa: E402
-from timing import rendered_frames  # noqa: E402
+from timing import rendered_frames, staging_sources  # noqa: E402
 from moves import VERSION  # noqa: E402
 from shoot import Shot, Studio, featured  # noqa: E402
 
@@ -50,12 +49,8 @@ def read_job(folder):
             path = (folder / character["source"]["file"]).resolve()
             if not path.is_relative_to(folder) or path.suffix.lower() != ".vrm" or not path.is_file():
                 raise ValueError("A model is missing or outside the job.")
-        if character["source"]["type"] == "maker":
-            problems.extend(check_parts(character["source"]["parts"]))
-        elif character["source"]["type"] == "build":
-            problems.extend(check_build(character["source"].get("plan")))
-        elif character["source"]["type"] == "design":
-            problems.extend(check_design(character["source"].get("design")))
+        else:
+            problems.extend(check_generated(character["source"]))
     if problems:
         raise ValueError("\n".join(problems))
     if job.get("sound_version", SOUND_VERSION) != SOUND_VERSION:
@@ -88,7 +83,7 @@ def render_frames(studio, shot, catalogue, place):
     """Every finished frame is kept, so a stopped render goes on where it was."""
     place.mkdir(parents=True, exist_ok=True)
     scene, count = Shot(studio, shot, catalogue), shot["frames"]
-    footsteps = scene.footsteps()
+    footsteps, positions = scene.footsteps(), scene.end_positions()
     performance = None
     if "direction_notes" in shot:
         from performance import Performance
@@ -112,7 +107,8 @@ def render_frames(studio, shot, catalogue, place):
             performance.save(place)
     finally:
         scene.remove()
-    (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION, "footsteps": footsteps}) + "\n", encoding="utf-8")
+    (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION, "footsteps": footsteps,
+                                                "debris": scene.debris, "positions": positions}) + "\n", encoding="utf-8")
     return scene.note
 
 
@@ -233,13 +229,43 @@ def render_job(folder):
     if not still:
         pictures(job, folder)  # tell the user about missing captions now, not after the last frame
     place = {shot["id"]: out / f"{shot['id']}-{shot['key'][:10]}" for shot in job["shots"]}
-    for shot in job["shots"]:
-        if shot["id"] not in job["render"]:
+    # Include the earlier exchanges that determine a landing. Missing source
+    # shots need only a pose solve, even for a flashback edited later.
+    requested = set(job["render"])
+    needed, staged = set(), {}
+    order = sorted(job["shots"], key=lambda s: s.get("story_time", 0))
+    for shot in reversed(order):
+        if shot["id"] in requested or shot["id"] in needed:
+            needed.update(staging_sources(shot.get("direction_notes", {})))
+    for shot in order if needed else job["shots"]:
+        name = shot["id"]
+        measure_only = name not in requested
+        if measure_only and name not in needed:
             continue
+        notes = shot.get("direction_notes", {})
+        sources = notes.get("rubble_from", ())
+        if sources:
+            shot = dict(shot, settled_ground=[piece for source in sources for piece in staged[source]["debris"]])
+        if notes.get("positions_from") and "marks" not in notes.get("locks", ()):
+            positions = staged[notes["positions_from"]]["positions"]
+            marks = {key: dict(mark, x=positions[key][0], y=positions[key][1]) if key in positions else mark
+                     for key, mark in shot["marks"].items()}
+            shot = dict(shot, marks=marks)
         target = place[shot["id"]].with_suffix(".png") if still else place[shot["id"]]
         ready = target.exists() if still else (target / "done.json").exists()
-        if job["mode"] == "preview" and outdated(target):
+        if not measure_only and job["mode"] == "preview" and outdated(target):
             ready = False
+        if name in needed:
+            if ready and not still:
+                record = json.loads((target / "done.json").read_text(encoding="utf-8"))
+                if "debris" in record and "positions" in record and record.get("moves") == VERSION:
+                    staged[name] = record
+                else:
+                    ready = False
+            else:
+                ready = False
+        if measure_only and ready:
+            continue
         if ready and not still:
             ready = all((target / f"{i:04d}.png").is_file() for i in rendered_frames(shot))
             if "direction_notes" in shot:
@@ -247,7 +273,15 @@ def render_job(folder):
         note = None  # what the app tells the user about this shot
         if not ready:
             studio = studio_for(job, shot, catalogue, folder, studio)
+            if measure_only or (still and name in needed):
+                scene = Shot(studio, shot, catalogue)
+                staged[name] = dict(debris=scene.debris, positions=scene.end_positions())
+                scene.remove()
+                if measure_only:
+                    continue
             note = (render_still if still else render_frames)(studio, shot, catalogue, target)
+            if name in needed and not still:
+                staged[name] = json.loads((target / "done.json").read_text(encoding="utf-8"))
         tell(event="shot_done", shot=shot["id"], reused=ready, **({"note": note} if note else {}))
     if not still and all((one / "done.json").exists() for one in place.values()):
         # Earlier caches have only frame counts. The mixer can reconstruct a default stride.
@@ -263,9 +297,7 @@ def render_character(order, target):
     character = json.loads(order.read_text(encoding="utf-8"))
     if character.get("setting") and check_setting(character["setting"]):
         raise ValueError("Invalid location.")
-    if character["source"]["type"] == "maker" and check_parts(character["source"]["parts"]):
-        raise ValueError("Invalid design.")
-    if character["source"]["type"] == "design" and check_design(character["source"].get("design")):
+    if character["source"]["type"] != "vrm" and check_generated(character["source"]):
         raise ValueError("Invalid design.")
     studio = Studio({"setting": character.get("setting"), "mode": "final", "resolution": [720, 900], "fps": 24, "characters": [character], "style": character.get("style", "cel")}, order.resolve().parent)
     studio.portrait(character["id"])
@@ -276,14 +308,9 @@ def build_views(order, folder):
     """Only a fresh plan can produce a rig. No scripts or files from model output are opened."""
     character = json.loads(order.read_text(encoding="utf-8"))
     maker = character["source"].get("type") == "maker"
-    if maker:
-        if check_parts(character["source"].get("parts")):
-            raise ValueError("Invalid fitted character.")
-    elif character["source"].get("type") == "design":
-        if check_design(character["source"].get("design")):
-            raise ValueError("Invalid design.")
-    elif character["source"].get("type") != "build" or check_build(character["source"].get("plan")):
-        raise ValueError("Invalid character construction plan.")
+    errors = check_generated(character["source"])
+    if errors:
+        raise ValueError(errors[0])
     folder.mkdir(parents=True, exist_ok=True)
     fitting = character.get("director_wardrobe") if maker else None
     model_sheet = character.get("model_sheet",False)
@@ -320,6 +347,17 @@ def build_views(order, folder):
     for name, angle in views:
         studio.portrait(character["id"], angle)
         expose(name)
+    if character.get("motion_test") is True:
+        motion = "walk" if getattr(actor, "stepping", False) else "wave"
+        for i, t in enumerate((0., .27, .59, .94), 1):
+            studio.portrait(character["id"], 28)
+            pose = actor.moves.sample(motion, t, actor.manner)
+            pose["fwd"] = 0.
+            actor.stand(pose, (0, 0, 0), 28)
+            actor.show(dict(face="calm", strength=1, mouth={}, blink=0, look=0, gap=0), t)
+            if getattr(actor, "floating", False):
+                studio.camera.data.ortho_scale *= 1.53
+            expose(f"pose{i}")
     if fitting or model_sheet:
         close = [("face",0,.045,None),("turn",45,.045,None),("profile",80,.045,None)]
         if model_sheet:

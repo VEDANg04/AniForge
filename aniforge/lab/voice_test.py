@@ -38,12 +38,27 @@ def folder(model):
     return config.LOCAL / "voice_test" / model
 
 
+def woman_and_man(voice_model):
+    """One of each for every language, as in the Flash test, so the two models can be compared."""
+    pairs = {}
+    for language in SENTENCES:
+        choices = list(dict.fromkeys(voice_model.voices.get(language, ())))
+        if len(choices) < 2:
+            raise ValueError(f"The listening test needs two distinct voices for {language}.")
+        woman = next((v for v in choices if voice_model.bodies.get(v) == "female"), None)
+        man = next((v for v in choices if voice_model.bodies.get(v) == "male"), None)
+        # An unlabelled fallback must never occupy both slots in a listening trial.
+        other = iter(v for v in choices if v not in (woman, man))
+        pairs[language] = [woman or next(other), man or next(other)]
+    return pairs
+
+
 def load_manifest(model, voices=None):
     """The list of 64 clips. IDs are random, so they give nothing away to a listener."""
     path = folder(model) / "manifest.json"
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
-    voices = voices or (FLASH_VOICES if model == "flash" else load_voice_model(model).voices)
+    voices = voices or (FLASH_VOICES if model == "flash" else woman_and_man(load_voice_model(model)))
     clips = [{"id": uuid.uuid4().hex[:12], "language": language, "speaker": voices[language][v], "direction": direction, "take": take + 1,
               "pilot": v == 0 and take == 0, "made": None}
              for language in SENTENCES for v in range(2) for direction in DIRECTIONS for take in range(TAKES)]

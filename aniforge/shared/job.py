@@ -18,11 +18,12 @@ from pathlib import Path
 
 from . import continuity
 from .sfx import SOUND_VERSION
+from .timing import staging_sources
 from .cues import reading
 from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
 MODES = {"still": (640, 360), "preview": (640, 360), "final": (1920, 1080)}
-RENDER_VERSION = 14
+RENDER_VERSION = 19
 
 
 class JobError(ValueError):
@@ -35,7 +36,10 @@ def load_project(folder):
 
 def design_inputs(project):
     """The app's freshness check and the renderer cache share the same design revision."""
-    return [RENDER_VERSION, project.get("setting")]
+    inputs = [RENDER_VERSION, project.get("setting")]
+    if any((c.get("source") or {}).get("assembly") == "theropod" for c in project.get("characters", [])):
+        inputs.append("theropod-stride-2")
+    return inputs
 
 
 def made_for(project, shot):
@@ -168,7 +172,7 @@ def preview_detail(count, memory):
     return "full"
 
 
-def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, directions=None, board=False, leave=()):
+def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, directions=None, board=False, hd_board=False, leave=()):
     """leave: shots that somebody has filmed by hand. The quick drawings before the film may say what is weak in them, but change nothing."""
     project_dir, job_dir = Path(project_dir), Path(job_dir)
     project = load_project(project_dir)
@@ -180,6 +184,9 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         raise JobError("\n".join(problems))
     if mode not in MODES:
         raise JobError(f"Unknown mode {mode!r}.")
+    if hd_board and (mode != "preview" or not board):
+        raise JobError("HD review requires a preview board.")
+    resolution = MODES["final"] if hd_board else MODES[mode]
     wanted = [shot["id"] for shot in project["shots"]] if shots is None else list(shots)
     unknown = set(wanted) - {shot["id"] for shot in project["shots"]}
     if unknown:
@@ -260,7 +267,7 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         # An explicit shot look already lives in the entry and overrides the project look.
         styled = [] if "look" in shot or style == DEFAULT_STYLE else [style]
         def frame_key(candidate):
-            return digest([1, mode, MODES[mode], CATALOGUE["version"], visible, candidate, *styled, *inputs])
+            return digest([1, mode, resolution, CATALOGUE["version"], visible, candidate, *styled, *inputs])
 
         # A change in free RAM alone should not discard finished previews. Prefer full
         # detail when both exist. A new shot still gets the current hardware budget.
@@ -284,8 +291,16 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         first_frame += entry["frames"]
         job_shots.append(entry)
 
+    # Solve chains in story order. A moved lunge can change a later landing.
+    source_keys = {}
+    for entry in sorted(job_shots, key=lambda s: s.get("story_time", 0)):
+        sources = staging_sources(entry.get("direction_notes", {}))
+        if sources:
+            entry["key"] = digest([entry["key"], *(source_keys[name] for name in sources)])
+        source_keys[entry["id"]] = entry["key"]
+
     job = {"format": "aniforge.job", "sound_version": SOUND_VERSION, "version": 1, "title": project["title"], "mode": mode, "style": style, "fps": FPS,
-           "resolution": list(MODES[mode]), "frames": first_frame, "characters": characters,
+           "resolution": list(resolution), "frames": first_frame, "characters": characters,
            "shots": job_shots, "render": wanted, "output": "out", **({"leave": sorted(leave)} if leave else {})}
     for part in ("setting", "things"):
         if project.get(part):

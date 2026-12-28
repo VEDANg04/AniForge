@@ -169,6 +169,12 @@ def paints(mood):
     _matte(out, "metal", mood, .04, .80, True)
     _matte(out, "cloth", mood, .05, shade=tuple(.62 * c + .30 * s for c, s in zip(mood.shade[:3], mood.sun[:3])) + (1,))
 
+    # Distant peaks have their own painted light and valley mist. Local
+    # triangle normals would break a distant slope into vertical stripes.
+    material, nodes, end = _new(out, "ridge")
+    colour = _times(nodes, _attribute(nodes)["Color"], nodes.mix(.4, mood.shade, mood.sun))
+    nodes.set(end.inputs[0], nodes.add("Emission", _air(nodes, colour, mood)).outputs[0])
+
     # The far side of a form, a little larger: a line in a dark tone of the form itself.
     material, nodes, end = _new(out, "line")
     dark = nodes.mix(.62, _times(nodes, _attribute(nodes)["Color"], (.30, .27, .36, 1)), STYLE["ink"])

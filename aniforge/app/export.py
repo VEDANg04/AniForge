@@ -5,10 +5,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QSlider, QVBoxLayout
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox, QSlider, QVBoxLayout
 
+from .. import config
+from ..sarvam.client import VIDEO_LIMIT, VIDEO_RESERVE, check_video
 from ..voice.takes import make_take
 from .captions import draw_captions
+from .consult import report
 from .scene import Theatre
 from .steps import in_words, without_look
 from .timeline import Timeline, clips
@@ -50,6 +53,8 @@ class ExportPage(Page):
         self.storyboard = button("Draw storyboard stills", lambda: self.app.start_render("still", None, "Drawing storyboard", lambda: self.app.show_page("Shots")))
         self.looked = label("", "soft")
         film.add(self.state, self.blocked, self.preview, self.storyboard, self.final, self.looked, label("The preview is small and quick. Only shots that changed are rendered again.", "soft"))
+        self.motion_review = button("Review MP4 with Kimi…", self.review_clip)
+        film.add(self.motion_review)
         self.voices = Panel("Voices")
         self.voices_text = label()
         self.make_voices = button("Make the missing voices", self.speak_all)
@@ -181,6 +186,35 @@ class ExportPage(Page):
     def reveal(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.film.parent)))
 
+    def review_clip(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a clip to review · up to 28 MiB",
+                                              str(self.film.parent if self.film else self.app.home), "Video (*.mp4)")
+        if not path:
+            return
+        try:
+            source = Path(path).resolve(strict=True)
+            if source.suffix.lower() != ".mp4" or not source.is_file() or source.stat().st_size > VIDEO_LIMIT:
+                raise ValueError("Choose an MP4 up to 28 MiB.")
+            with source.open("rb") as file:
+                clip = file.read(VIDEO_LIMIT + 1)
+            check_video(clip)
+        except (ValueError, OSError) as error:
+            return self.app.fail(error)
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Kimi K3.1 Pro · Provisioned Throughput")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"{source}\n{len(clip) / 1048576:.2f} MiB\n\n"
+                       "Only continue if your organisation has Kimi access and you have permission to share this file. "
+                       "Check access and send this entire MP4 to Sarvam, including any audio and metadata? "
+                       "Feedback covers visible motion only.\n\n"
+                       f"The app reserves {VIDEO_RESERVE:.2f} credits until usage is reported.")
+        dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if dialog.exec() != QMessageBox.StandardButton.Yes:
+            return
+        self.app.run("Reviewing motion with Kimi", lambda tell: self.app.sarvam().review_video(clip),
+                     lambda answer: report(self.app, f"Kimi · {source.name}", answer))
+
     def save_job(self):
         if self.app.worker.busy:
             return self.app.say_busy()
@@ -195,6 +229,8 @@ class ExportPage(Page):
 
     def refresh(self):
         project, missing = self.app.store.project, self.app.store.lines_without_voice()
+        self.motion_review.setVisible(config.settings().get("studio_models", True))
+        self.motion_review.setEnabled(not self.app.worker.busy)
         self.auto_lengthen.refresh()
         self.voices.setVisible(bool(project["lines"]))
         self.voices_text.setText(f"{len(missing)} of {len(project['lines'])} lines have no voice yet." if missing else "Every line has a voice.")
