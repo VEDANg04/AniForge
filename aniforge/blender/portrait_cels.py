@@ -134,11 +134,15 @@ class Portrait:
 
         long = parts["hair"] in ("hair_female","curls")
         wind = math.sin(number*.119+p.parts.get("sweep",0))*3.5 + lag*11 + face.get("follow", 0)*9
+        if hasattr(p, "cel_drift"):
+            wind = lag*11 + max(-31., min(31., p.cel_drift.dot(right)*490)) + face.get("follow", 0)*7
         length = (176 if long else 93)*parts.get("hair_length",1.)
         if parts["hair"] in ("twin_buns","topknot"):
             for x in ((-68,60) if parts["hair"]=="twin_buns" else (-22,)):
-                patch("dark",oval(x,96,45,44),1.9)
-                stroke("sheen",smooth([(x-31,102),(x-9,124),(x+17,127)]),2.4)
+                y = 118 if parts["hair"]=="topknot" else 96
+                patch("dark",oval(x,y,45,44),1.9)
+                stroke("fringe",smooth([(x-40,y),(x-34,y+43),(x+3,y+44),(x+34,y+20),(x+12,y+29)]))
+                stroke("sheen",smooth([(x-31,y+6),(x-9,y+28),(x+17,y+31)]),2.4)
         mantle = [(-69,-14),(-94,-52),(-102+wind,-length),(-81+wind,-length*.79),
                   (-75+wind,-length*1.09),(-52,-length*.84),(-29,-length*.94),(60,-63),
                   (88,-84),(82,-24),(91,34),(64,94),(-4,110),(-73,86),(-96,28)]
@@ -258,7 +262,7 @@ class Portrait:
                     pigment("glint",0,-.64,.57,.20)
                     pigment("depth",0,-.33,.47,.35)
                     pigment("lash",0,.10,.345,.50)
-                    pigment("white",-.45,.39,.28,.19,12)
+                    pigment("white",-.45,.36,.21,.145,12)
                     pigment("white",.49,-.30,.115,.085,10)
                     pigment("white",-.25,-.69,.07,.053,8)
                     stroke("lip",lower[10:22],.69)
@@ -273,6 +277,14 @@ class Portrait:
                 tip = x+side*width*1.22, y+slant+4.2-3*blink
                 stroke("lash",upper+[tip]+outside[::-1])
                 stroke("lash",upper,.78)
+                if width > 9 and shape:
+                    # A second lid fold tightens toward the inside as the brow drops.
+                    crease = [(px,py+5.6+.12*i-1.8*tension) for i,(px,py) in enumerate(upper[4:21])]
+                    stroke("blush",crease,.63)
+                    stroke("outline",crease[8:15],.46)
+                    if tension > .22 or worry > .3:
+                        px,py = lower[17]
+                        stroke("lip",smooth([(px-side*7,py-4),(px,py-4.6),(px+side*7,py-1.4)]),.56)
                 if not male and blink<.85:
                     for j in (18,20):
                         px,py=upper[j]
@@ -382,6 +394,17 @@ class Portrait:
         if parts["hair"]=="curls":
             crown=[(x+6*math.sin(i*2.3),y+6*math.cos(i*1.4)) for i,(x,y) in enumerate(crown)]
         patch("hair",smooth(smooth(crown)),1.42)
+        if shape:
+            # Curved planes of shadow break up the large cap, including in reverse angles.
+            for side in (-1,1):
+                for j in range(3):
+                    x = side*(48 + 15*j)
+                    y = 24-13*j if not back else -70+10*j
+                    root = (sweep+side*(6+11*j),top-5-4*j)
+                    tip = (x+wind*(.12+.08*j),y)
+                    edge = [root,(x*.94,108-j*7),(x*1.21,66-j*6),tip]
+                    stroke("fringe",smooth(smooth(edge+[(x*1.05,60-j*6),(x*.68,107-j*7),root])))
+                    stroke("dark",smooth(smooth(edge)),.68)
         if back:
             for j in (-2,-1,0,1,2):
                 x=j*28
@@ -404,11 +427,19 @@ class Portrait:
                 stroke("hair",outside+inside[1:-1])
                 stroke("fringe",inside[:10]+[(x*.82+c[0]*.18,y) for x,y in reversed(inside[2:8])])
                 stroke("ink",outside[3:]+inside[1:6],1.06)
+                if shape:
+                    ridge = [(x*.78+u*.22,y*.78+v*.22) for (x,y),(u,v) in zip(outside,inside[::-1])]
+                    stroke("fringe",ridge[2:12],.75)
+                    stroke("sheen",ridge[3:7],.51)
                 if split:
                     stroke("ink",arc((a[0]+6,a[1]),(curve[0]+5,curve[1]),(c[0]+8,c[1]-4))[3:],.63)
             if shape and parts["hair"] == "topknot":
+                lock((-6,115),(-75,103),(-85,19),(-52,62),True)
+                lock((6,119),(75,96),(89,0),(83,75))
                 lock((-8,111),(-48,44),(-90,8),(-37,14),True)
                 lock((4,111),(8,45),(79,9),(29,32))
+                lock((-2,110),(-3,60),(-37,10),(-12,18),True)
+                lock((1,109),(-9,71),(28,27),(12,58))
                 lock((10,97),(91,62),(77,-68),(108,44),True)
                 lock((-29,89),(-94,40),(-72,-63),(-80,37))
                 lock((-5,105),(-56,78),(-52,26),(-37,63))
@@ -437,13 +468,15 @@ class Portrait:
                 lock((22,117),(78,67),(77,-61),(111,43),True)
                 lock((25,119),(117,64),(88,-91),(114,83))
         # A broken band of light follows the crown curvature.
-        for j in range(-4,5):
-            x=j*18+sweep*.45
-            y=79-.0035*x*x+2.4*math.sin(j*1.7)
-            w=(6,13,16,8,2,7,12,15,5)[j+4]
-            dx=-x*.041
-            stroke("sheen",[(x-w*.56,y),(x-w*.42+dx,y+6),(x+w*.56+dx,y+6.5),
-                            (x+w*.38,y+2),(x+w*.67,y-.5),(x-w*.12,y-1),(x-w*.06,y+2)])
+        for j in range(-6,7):
+            x=j*12+sweep*.45
+            y=82-.0039*x*x+4*math.sin(j*1.7)
+            w=(2,5,8,3,6,2,1,4,9,6,3,6,3)[j+6]
+            dx=-x*.092
+            stroke("sheen",[(x-w*.63,y-4),(x-w*.34+dx,y+5),(x+w*.34+dx*1.4,y+11),
+                            (x+w*.22+dx,y+4),(x+w*.69,y+2),(x+w*.23-dx*.35,y-3),(x,y+.4)])
+            if j in (-4,-2,2,3,5):
+                stroke("sheen",[(x+w,y), (x+w+dx*1.3,y+10)],.76)
         stroke("rim",smooth(smooth([(17,top-5),(54,top-13),(87,92),(98,55)])),1.36)
         for side in (-1,1):
             for j in range(3):

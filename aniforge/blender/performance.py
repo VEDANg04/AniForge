@@ -408,7 +408,7 @@ class Performance:
         self.board = shot.shot["board"]
         studio.scene.frame_end = self.length
         if self.board:
-            studio.scene.eevee.taa_render_samples = 3
+            studio.scene.eevee.taa_render_samples = 8 if studio.scene.render.resolution_x >= 1920 else 3
         details(studio.scenery, self.notes["world"])
         self.panels, self.bakes, self.metrics = [], {}, []
         self.strikes = []
@@ -512,6 +512,14 @@ class Performance:
             face["look"] = self.notes["gaze"]*(ease(f*7)-.75*a)
             if silent:
                 face["strength"] = .08+.92*ease((f-.15)/.58)
+                if self.shot.shot.get("begins", {}).get(name) == "guard" and face["face"] in ("fight", "hard_brows_tight_mouth"):
+                    # The eyes find the target before the chin lowers and the fingers close.
+                    lock = ease((f-.08)/.14)
+                    brace = ease((f-.31)/.49)
+                    pose["nod"] += 9*brace-3*lock
+                    face.update(look=self.notes["gaze"]*(lock-.62*brace), vertical_gaze=.35*brace,
+                                brow_bias=.48*lock, tension=.84*brace, gap=.12*(lock-brace),
+                                left_curl=self.curls(f,.36,.90), right_curl=self.curls(f,.48,.94))
                 if face["face"] in ("wide_eyes", "raised_brows"):
                     face["gap"] = .37*ease(f/.24)-.23*ease((f-.43)/.5)
             if self.cue == "turn":
@@ -805,13 +813,20 @@ class Performance:
             if at != n + self.shot.first or armed:
                 continue
             from bpy_extras.object_utils import world_to_camera_view
-            tip = actor.tip(limb)+actor.heading(self.shot.times[at])*blunt
+            tip = actor.contact_tip(self.shot.times[at], limb, blunt, aim)
             point, depth = other.target(aim)
             projected = [world_to_camera_view(studio.scene,cam,v) for v in (tip, other.person.head_point())]
             self.strikes.append(dict(frame=n+1, target=aim, attacker=actor.person.id, defender=other.person.id,
                                      in_frame=all(v.z>0 and 0<v.x<1 and 0<v.y<1 for v in projected),
                                      axial_gap_mm=round(((point-tip).dot(actor.heading(self.shot.times[at]))-depth)*1000,1),
                                      vertical_gap_mm=round((point.z-tip.z)*1000,1)))
+            if aim == "chest" and self.shot.shot.get("view"):
+                from camera import strike_obstruction
+                overlap = strike_obstruction(cam.matrix_world.translation, tip, other.frames[at]["bones"])
+                self.strikes[-1]["occluded"] = overlap > .12
+            if aim in ("head", "chest", "guard") and limb in ("lh", "rh", "lf", "rf"):
+                lateral = Vector((0, 0, 1)).cross(actor.heading(self.shot.times[at]))
+                self.strikes[-1]["lateral_gap_mm"] = round((point-tip).dot(lateral)*1000, 1)
         if self.shot.shot["camera"] == "low_side_track" and not self.rescue and not self.shot.frame_fight:
             for j in range(17):
                 rng = random.Random(117+j+n//3)

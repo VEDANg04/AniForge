@@ -12,7 +12,7 @@ import math
 from functools import lru_cache
 
 FPS = 24
-VERSION = 8  # one more whenever the moves look different, so drafts are drawn again
+VERSION = 9  # one more whenever the moves look different, so drafts are drawn again
 REST = {
     "turn": 0, "pitch": 0, "fwd": 0, "up": 0, "side": 0,  # the whole body
     "hips": (0, 0, 0), "hip_yaw": 0, "lean": 2, "twist": 0, "bend": 0, "nod": 0, "look": 0, "tilt": 0,
@@ -159,8 +159,10 @@ MOVES = {
                           (.44, pose(GUARD, hips=(0, -.23, -.37), hip_yaw=-66, twist=-66, lean=4, bend=-15, nod=-4, look=22, rh=(.40, -.70, .02), lh=(-.04, .93, .12), lf=(.12, .52, .02), rf=(.17, -.50, 0), rt=6), .05),
                           (.55, pose(GUARD, hips=(0, .16, -.33), hip_yaw=-4, twist=-58, lean=20, bend=-6, rh=(.44, -.44, -.06), lh=(.10, .62, .0), lf=(.15, .84, .05), rf=(.14, -.60, 0), rt=48), .7),
                           (.62, pose(GUARD, hips=(0, .38, -.29), hip_yaw=42, twist=48, lean=36, bend=14, nod=-10, rh=(-.16, 1.0, .02), lh=(.46, -.62, -.06), lf=(.15, .84, 0), rf=(.11, -.72, 0), rt=64, ry=-30), 1),
-                          (.80, pose(GUARD, hips=(0, .42, -.31), hip_yaw=46, twist=55, lean=39, bend=15, nod=-13, rh=(-.20, .99, .02), lh=(.48, -.66, .0), lf=(.15, .84, 0), rf=(.11, -.72, 0), rt=66, ry=-30), 1),
-                          (1.32, pose(GUARD, hips=(0, .41, -.31), hip_yaw=45, twist=54, lean=38, bend=15, nod=-12, rh=(-.20, .99, .0), lh=(.47, -.65, -.02), lf=(.15, .84, 0), rf=(.11, -.72, 0), rt=66, ry=-30), 1),
+                          (.73, pose(GUARD, hips=(0, .46, -.33), hip_yaw=48, twist=57, lean=41, bend=16, nod=-13, rh=(-.20, 1.0, .08), lh=(.48, -.66, .0), lf=(.15, .84, 0), rf=(.11, -.72, 0), rt=66, ry=-30), 1),
+                          (.90, pose(GUARD, hips=(.04, .46, -.38), hip_yaw=42, twist=35, lean=32, bend=11, nod=-8, rh=(-.06, .84, -.20), lh=(.46, -.34, -.20), lf=(.15, .84, 0), rf=(.19, -.54, .10), rt=56, ry=-23), 1),
+                          (1.08, pose(GUARD, hips=(.03, .34, -.29), hip_yaw=16, twist=2, lean=25, bend=4, nod=-2, rh=(.14, .32, -.46), lh=(.23, .36, -.26), lf=(.15, .84, 0), rf=(.20, -.20, 0), rt=26), 1),
+                          (1.36, pose(GUARD, hips=(0, .14, -.17), hip_yaw=-20, twist=-20, lean=15, nod=12, rh=(.05, .26, -.26), lh=(.04, .56, -.08), lf=(.12, .55, .07), rf=(.20, -.20, 0)), 1),
                           (1.7, GUARD, 1), stop=4),
     "hit_light": {"seconds": .7, "keys": [(0, GUARD), (.06, pose(HURT, nod=-28, look=26, lean=-4, twist=8)), (.17, pose(HURT, fwd=-.07)), (.36, pose(GUARD, fwd=-.12, hips=(0, -.06, -.15), lean=18, nod=16, lh=(.10, .48, -.20), rh=(.06, .34, -.20))), (.7, pose(GUARD, fwd=-.12))], "face": "hurt"},
     "hit_heavy": {"seconds": 1.1, "keys": [(0, GUARD), (.07, pose(HURT, lean=-18, nod=-36, twist=30, look=20, lh=(.44, .52, .06), rh=(.50, .40, .02))),
@@ -174,9 +176,13 @@ MOVES = {
                                              (.60, pose(LYING, pitch=-70, up=-.24, fwd=-1.52, lean=6, nod=30, lh=(.60, .50, .60), rh=(.66, .44, .44), lf=(.15, .24, .24), rf=(.22, .16, .40))),
                                              (.72, pose(LYING, fwd=-1.75)), (.80, pose(LYING, fwd=-1.84, up=-.64, lean=6, nod=26, lf=(.18, .14, .24), rf=(.24, .14, .36))), (.90, pose(LYING, fwd=-1.92)), (1.0, pose(LYING, fwd=-1.95))], "face": "hurt", "stay": True, "lands": .82, "flight": (.07, .72, 0, -.72, .22)},
     "knockdown": {"seconds": 1.3, "keys": [(0, GUARD), (.08, pose(HURT, lean=42, nod=34, look=0, hips=(0, -.36, -.06), lh=(.12, .96, .02), rh=(.14, .96, -.08), fwd=-.10, rf=(.18, -.36, 0), rt=30)),
-                                           (.26, pose(HURT, lean=10, nod=-10, look=0, hips=(0, -.30, -.10), fwd=-.42, lh=(.44, .80, .30), rh=(.52, .70, .20), lf=(.14, .40, .08), lt=-14, rf=(.20, -.40, 0), rt=10)),
-                                           (.56, pose(LYING, pitch=-44, up=.0, fwd=-.92, lean=8, lh=(.50, .72, .52), rh=(.60, .60, .40), lf=(.14, .34, .16), rf=(.22, .26, .06))),
-                                           (.95, pose(LYING, fwd=-1.35)), (1.03, pose(LYING, fwd=-1.39, up=-.66, lean=4, nod=24, lf=(.18, .10, .18), rf=(.24, .14, .30))), (1.14, pose(LYING, fwd=-1.4)), (1.3, pose(LYING, fwd=-1.4))], "face": "hurt", "stay": True, "lands": 1.05},
+                                           (.22, pose(HURT, pitch=-12, lean=25, twist=-21, nod=19, hips=(0, -.21, -.06), fwd=-.42, lh=(.48, .63, .24), rh=(.74, .37, -.16), lf=(.14, .54, .18), lt=-14, rf=(.20, -.19, .04), rt=28)),
+                                           (.46, pose(LYING, pitch=-38, lean=4, twist=-29, nod=-21, hip_yaw=14, fwd=-.86, lh=(.65, .58, .12), rh=(.78, .42, -.32), lf=(.09, .62, .51), lt=14, rf=(.24, .08, .05), rt=41)),
+                                           (.73, pose(LYING, pitch=-66, lean=-8, twist=-15, nod=-6, fwd=-1.15, lh=(.51, .38, .71), rh=(.80, .21, -.36), lf=(.16, .41, .46), rf=(.24, .17, .10), rt=27)),
+                                           (1.05, pose(LYING, fwd=-1.34, nod=6, lh=(.79, .06, .32), lf=(.16, .28, .18), rf=(.24, .09, .12))),
+                                           (1.13, pose(LYING, fwd=-1.38, up=-.61, lean=7, nod=25, lh=(.72, .28, .08), lf=(.18, .30, .28), rf=(.24, .14, .32))),
+                                           (1.24, pose(LYING, fwd=-1.40, nod=9)), (1.3, pose(LYING, fwd=-1.4))],
+                  "face": "hurt", "stay": True, "lands": 1.05, "flight": (.08, 1.05, 0, -.72, .34)},
     "get_up": {"seconds": 3.2, "keys": [(0, pose(KNEEL, lean=52, nod=30, hips=(0, .02, -.50))), (.9, KNEEL), (1.7, pose(KNEEL, lean=26, nod=2)),
                                         (2.4, pose(GUARD, hips=(0, .04, -.24), lean=26, nod=6)), (3.2, GUARD)]},
     "power_up": {"seconds": 1.1, "keys": [(0, GUARD), (.35, pose(hips=(0, 0, -.24), lean=26, nod=22, lh=(.10, .30, -.52), rh=(.10, .30, -.52), lf=(.26, .10, 0), rf=(.26, -.14, 0))),
@@ -482,7 +488,7 @@ def flight_height(age):
     return max(0., 4.905 * (.43**2 - age**2))
 
 
-def fight_pose(pose, age, attacking, blocked, airborne, limb):
+def fight_pose(pose, age, attacking, blocked, airborne, limb, target=None):
     """Shift the pelvis before foot planting and IK. At contact keep the solved reach."""
     def pulse(centre, width):
         return max(0., 1 - ((age-centre)/width)**2)**2
@@ -495,7 +501,13 @@ def fight_pose(pose, age, attacking, blocked, airborne, limb):
         pose["hips"] = x, y-.048*load-.032*recoil, z-.058*load-.035*recoil-.10*landing
         pose["lean"] += 6*load-8*recoil+11*landing
         pose["nod"] -= 10*recoil
-    if not attacking and not blocked and limb in ("lf", "rf"):
+    if not attacking and not blocked and target == "chest" and limb in ("lh", "rh"):
+        # An unsuccessful parry passes the cheek. The other arm trails the ribs.
+        high, low = ("lh", "rh") if limb == "rh" else ("rh", "lh")
+        for hand, goal, offset in ((high, (.59, -.06, .44), -.02), (low, (.68, -.24, -.26), .03)):
+            weight = pulse(offset, .24)
+            pose[hand] = tuple(a+(b-a)*weight for a,b in zip(pose[hand], goal))
+    elif not attacking and not blocked and limb in ("lf", "rf"):
         # A kick catches the defender with the guard open. Keep the forearms
         # out of the boot's path through the hold, then flow into the fall.
         open_guard = pulse(.015, .21)
@@ -510,8 +522,16 @@ def fight_pose(pose, age, attacking, blocked, airborne, limb):
             pose[foot] = x, y+side*.15*tuck, z+(.30 if side>0 else .18)*tuck
 
 
-def fight_face(face, age, attacking, blocked, side):
+def fight_face(face, age, attacking, blocked, side, landing=None):
     """Contact, delayed exhale and recovery. Keep the speaking mouth independent."""
+    if landing is not None and age > .36 and not attacking and not blocked:
+        slam = max(0., 1-abs(age-landing)/.18)
+        breath = math.exp(-max(0., age-landing)*1.8)
+        face.update(face="hurt", strength=.68+.32*slam, blink=max(face["blink"], .68+.32*slam),
+                    brow_bias=-.46*side, tension=.38+.52*slam, compress=.76*slam,
+                    gap=.09+.18*breath+.32*slam, vertical_gaze=-.48,
+                    open_hand=.66*ease((age-.36)/.32) + .2*slam)
+        return
     if not -.28 < age < .72:
         return
     strain = max(0., 1 - abs(age)/(.28 if age < 0 else .72))**2
@@ -779,6 +799,10 @@ class Part:
         if act["back"]:  # out from under a large body, once the blow has landed
             now["fwd"] -= act["back"] * ease((local - move["contact"] - .12) / .45)
         now["up"] += now["aim"] * act["rise"]
+        if act.get("across"):
+            limb = move["limb"]
+            x, y, z = now[limb]
+            now[limb] = (x + now["aim"] * act["across"], y, z)
         now["lean"] += now["step"] * act["bow"]
         if act["dip"]:
             now["hips"] = (*now["hips"][:2], max(-.7, now["hips"][2] - now["aim"] * act["dip"]))
@@ -826,7 +850,9 @@ class Part:
 
     def _join(self, n):
         """Where the body was at the start of action n, and what else was different, with its speed."""
-        key = (n, *((a["start"], a["lunge"], a["rise"], a["bow"], a["back"], a["push"], a["face"], a["metres"]) for a in self.acts[:n + 1]), self.relax, self.start_fwd)
+        key = (n, *((a["start"], a["lunge"], a["rise"], a["dip"], a.get("across", 0.),
+                    a["bow"], a["back"], a["push"], a["face"], a["metres"])
+                   for a in self.acts[:n + 1]), self.relax, self.start_fwd)
         if key not in self._joins:
             start, step, heading = self.acts[n]["start"], 1 / 240, self._heading(n)
             before, earlier, first, second = self.at(start, n), self.at(start - step, n), self._alone(n, start), self._alone(n, start + step)

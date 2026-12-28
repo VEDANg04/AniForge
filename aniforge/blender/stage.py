@@ -695,12 +695,21 @@ class Effects:
             points = []
             far = glass
             if STYLE.get("name") == "impact":
-                centre = view.inverted() @ spot
+                focus = spot
+                timed = self.struck and STYLE.get("directed")
+                if timed:
+                    beat, focus = min(self.hits, key=lambda hit: abs(t-hit[0]))
+                    blow = not impact and -5 <= (t-beat)*FPS <= 4
+                    flick = random.Random(self.seed * 1000 + round(beat*FPS))
+                centre = view.inverted() @ focus
                 cx, cy = centre.x / max(.01, -centre.z) / half, centre.y / max(.01, -centre.z) / half * wide
                 far = max(.5, -.68 * centre.z)
                 for i in range(60):
                     a = math.tau * (i + flick.random()) / 60
-                    w, r = flick.uniform(.001, .008), flick.uniform(.38, 1.04)
+                    if timed:
+                        w, r = flick.uniform(.001, .005), flick.uniform(.52, 1.09) + .058*abs((t-beat)*FPS)
+                    else:
+                        w, r = flick.uniform(.001, .008), flick.uniform(.38, 1.04)
                     points.extend([(cx + math.cos(a + j) * d, cy + math.sin(a + j) * d * wide)
                                    for j, d in ((-w, 2), (w, 2), (0, r))])
             else:

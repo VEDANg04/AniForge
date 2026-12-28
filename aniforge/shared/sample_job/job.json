@@ -87,7 +87,7 @@
       "direction": "whisper",
       "seed": 3125252193,
       "mouth": "mouth/line_02_test_tone-5d1c188ea9.json",
-      "key": "84fadd1c31f764910a1f136c28ca0aca2c211dcf4a1aaac1c6d9fbb001e1bf6f",
+      "key": "c7e5316aff7951955182486b4d2cfe80b598d32cc3a34131e5e5f1926439f0db",
       "first_frame": 0,
       "audio": {
         "file": "audio/line_02_test_tone-50bc97d599.wav",
@@ -122,7 +122,7 @@
       "direction": "shout",
       "seed": 1470937689,
       "mouth": "mouth/line_04_test_tone-1ba53ace49.json",
-      "key": "2ab5d43044ae383f5467653518313aee51a51b7b6e46508348a3932fff717f90",
+      "key": "d42c44e31315ea32b11e81072426e01c193a894735b8a9dba0abc8101a02b97f",
       "first_frame": 72,
       "audio": {
         "file": "audio/line_04_test_tone-348711c861.wav",
@@ -159,7 +159,7 @@
       "direction": null,
       "seed": 4085764772,
       "mouth": null,
-      "key": "450996bac25723bf8462db05d6d6bf0d7a5fe6a2be42d653d265c818da9f4324",
+      "key": "48744cb845e857a87b7e9268a3de2af769f8f5a02f67856acc3aa04c2de7582b",
       "first_frame": 144,
       "audio": null,
       "caption": null

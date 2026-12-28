@@ -189,6 +189,21 @@ def action_stage(place):
         ceiling="none", plants=[] if street else [trees], buildings=[], things=[] if kind=="woods" else [lanterns],
         own=[], far=[dict(what="city" if street else "mountains",colour="#705579",height="high",snow=not street)],
         free=[-4.5,4.5,-1.8,1.8], seed=setting["name"][:160])
+    stage = setting["place"]
+    if kind == "woods":
+        setting.update(sky="#29485e", horizon="#f9d495", ground="#617075")
+        stage.update(time="morning", light="#fff1c5", shadow="#53688b", haze=.28,
+                     clouds="wisps", relief="gentle", second="#364c52",
+                     far=[dict(what="forest", colour="#36555c", height="high", snow=False)])
+        stage["plants"].append(dict(trees, name="Bamboo", form="bamboo", height=5.4, leaf="needle",
+                                    leaf_colour="#366447", leaf_second="#8da753", where="back",
+                                    amount="some", because="Sunlight through the clearing"))
+        stage["things"].append(dict(lanterns, what="rock", colour="#535761", second="#82867a",
+                                    count=7, where="around", because="Edge of the clearing"))
+    elif kind == "ridge":
+        stage.update(edge="parapet", clouds="wisps", haze=.13)
+        stage["far"].append(dict(what="hills", colour="#493f65", height="low", snow=False))
+        stage["things"].append(dict(lanterns, count=3, where="back", size=.84))
 
 
 def direct_reaction(shot, cast):

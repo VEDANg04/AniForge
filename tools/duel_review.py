@@ -36,23 +36,40 @@ def study():
     return direction.plan(brief)
 
 
+def knockout(alternate=False):
+    """A five second regression scene, repeated with different proportions and screen direction."""
+    cast, design, place = (
+        ("Noor, Aki", "tall male short black hair square jaw red belt; auburn curls oval face blue scarf", "Forest")
+        if alternate else
+        ("Kira, Rook", "topknot silver hair angular face scarf gloves green; male broad short black hair square jaw shoulder armour belt red", "Mountain terrace"))
+    a, b = cast.split(", ")
+    if alternate:
+        a, b = b, a
+    last = f"{a} lands a final punch on {b} and the stone floor shatters"
+    brief = direction.interview(f"[5s] {a} glares. {last}.", ["en-IN"]*2, "impact", 5)
+    brief.update(delegated=True, answers=dict(cast=cast, design=design, place=place, feeling="angry", ending=last))
+    return direction.plan(brief)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, help="Dedicated output folder, separate from your projects")
     parser.add_argument("--render", action="store_true")
+    parser.add_argument("--hd", action="store_true", help="Render a 1080p review board")
     parser.add_argument("--shots", nargs="+")
+    parser.add_argument("--scene", choices=("summit","punch","reverse"), default="summit")
     args = parser.parse_args()
     root = args.folder.resolve()
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()) and not (root / ".duel-board").is_file():
         parser.error("Choose a dedicated folder for the review board.")
-    plan = study()
+    plan = study() if args.scene == "summit" else knockout(args.scene == "reverse")
     project, notes = direction.compile_cut(plan)
     (root / ".duel-board").touch()
     config.write_json(root / "plan.json", plan)
     config.write_json(root / "project.json", project)
     folder = root / "job"
-    job = build_job(root, folder, mode="preview", directions=notes, board=True, shots=args.shots)
+    job = build_job(root, folder, mode="preview", directions=notes, board=True, hd_board=args.hd, shots=args.shots)
     for shot in job["shots"]:
         print(shot["id"], shot["frames"], shot.get("view"), [a["move"] for a in shot["actions"]], flush=True)
     if args.render:

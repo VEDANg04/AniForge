@@ -108,6 +108,21 @@ def calm(needs, least=FPS):
     return needs
 
 
+def landing_view(t, when, centre, outlines, aspect):
+    """Reveal the landing site while keeping the cast and broken rim in view."""
+    f = ease((t - when + .25) / 1.8)
+    turn, rise = 13 - 20*f, -17 - 18*f
+    rim = np.array([(centre.x + x, centre.y + y, 0.) for x in (-1.8, 1.8) for y in (-1.6, 1.6)])
+    i = min(len(outlines) - 1, max(0, round(t * FPS)))
+    # The whole fall sets the composition. Do not chase each bounce.
+    first = max(0, round(when * FPS) - 6)
+    stop = min(len(outlines), max(first + 1, round(when * FPS) + 12))
+    points = np.concatenate([rim, *outlines[first:stop], outlines[i]])
+    at = stand(points, turn, rise, 44, .79, 4.2, aspect)
+    _, _, ahead = axes(turn, rise)
+    return Vector(at), Vector(at + ahead * np.linalg.norm(points.mean(0) - at)), 44, 0.
+
+
 class Framing:
     def __init__(self, shot, actors, focus, moment, aspect, kinds):
         """actors: {name: Actor}, whose `points` have been worked out for every frame. kinds: {action: kind}, from shared/motion.py."""
@@ -331,18 +346,7 @@ class Framing:
         return b + (b - a).normalized() * .95 + beside * .52 + Vector((0, 0, .10)), a - Vector((0, 0, .16)) + beside * .08, math.degrees(2 * math.atan(.86 / (gap + .95)))
 
     def landing(self, t, when, centre):
-        """Reveal the landing site while keeping the cast and broken rim in view."""
-        f = ease((t - when + .25) / 1.8)
-        turn, rise = 13 - 20*f, -17 - 18*f
-        rim = np.array([(centre.x + x, centre.y + y, 0.) for x in (-1.8, 1.8) for y in (-1.6, 1.6)])
-        i = min(self.count - 1, max(0, round(t * FPS)))
-        # The whole fall sets the composition. Do not chase each bounce.
-        first = max(0, round(when * FPS) - 6)
-        stop = min(self.count, max(first + 1, round(when * FPS) + 12))
-        points = np.concatenate((rim, self.start[first:stop].reshape(-1, 3), self.start[i]))
-        at = stand(points, turn, rise, 44, .79, 4.2, self.aspect)
-        _, _, ahead = axes(turn, rise)
-        return Vector(at), Vector(at + ahead * np.linalg.norm(points.mean(0) - at)), 44, 0.
+        return landing_view(t, when, centre, self.start, self.aspect)
 
     def __call__(self, t):
         """(place of the camera, the point it looks at, field of view in degrees)"""

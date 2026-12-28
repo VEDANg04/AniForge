@@ -462,6 +462,11 @@ class Person(Body):
             self.outfit.update(skirt=None, sleeve=.96, wide=.011)
         self.male, self.shape = parts["body"] == "male", shape
         self.build = parts.get("build", 1.0)
+        self.impact = STYLE.get("directed") and STYLE.get("name") == "impact" and not self.fit
+        if self.impact:
+            # Use the ribcage section at the chest joint, allowing for cloth compression.
+            self.chest_depth = np.interp(shape["chest"], [row[0] for row in shape["torso"]],
+                                         [depth*self.build-offset for _, _, depth, offset in shape["torso"]]) * .91
         rest = self._joints(shape)
         armature = self._skeleton(rest)
         super().__init__(armature, {name: name for name in rest if name not in ("leftToes", "rightToes")}, rest)
@@ -770,6 +775,15 @@ class Person(Body):
                 panel = np.maximum(panel, np.minimum(waist - z, -boot))
             attributes["panel"] = np.minimum(panel, cloth)
             attributes["piping"] = np.minimum(cloth, .008 - abs(sash))
+            if self.impact:
+                # Rest-space seams and wraps follow exactly the same skinning as the sleeve.
+                forearm = (down_arm-.68) * span*2 + y*.24
+                wraps = np.maximum(.036-abs(forearm), .011-abs(forearm+.067))
+                seam = .010-abs(forearm-.015)
+                chest = (down_arm < 0) & (z > waist+.036) & (z < neck-.05)
+                seam = np.maximum(seam, np.where(chest, .007-abs(x-.69*(z-waist)+.09), -1))
+                attributes["panel"] = np.maximum(attributes["panel"], wraps)
+                attributes["piping"] = np.maximum(attributes["piping"], seam)
         if self.finish:
             # Sculpt compressed cloth near the elbows, underarm and waist in rest space.
             # Skin weights carry the folds through the performance.
@@ -1513,6 +1527,7 @@ class Person(Body):
         back = back * min(1, .10 / max(.10, back.length))
         drop = self.turns["head"].inverted() @ Vector((0, 0, -1)) - Vector((0, 0, -1))
         wave = np.array((math.sin(t * 3.1) * .008, math.sin(t * 2.3 + 1) * .010 + .006, 0)) * (wind / .35)
+        forelock = np.array(back) + wave
         if self.finish:
             # Tips lag the roots. Adjacent clumps respond at different phases.
             phase = self.hair_rest[:, 0] * 29 - self.hair_flex[:, 0] * 2.5
@@ -1526,6 +1541,9 @@ class Person(Body):
             spin = np.asarray(delta.to_exponential_map()) / (t-self.last_head[0])
             drag = np.cross(spin, self.hair_rest-self.head_centre) * .058
             displacement = displacement + np.clip(drag,-.036,.036)
+            forelock += np.clip(np.cross(spin, (0., -.085, -.05))*.045, -.035, .035)
+        if self.impact:
+            self.cel_drift = rotation @ Vector(self.spring("forelock", forelock, t, 23))
         self.last_head = t, rotation
         displacement = np.broadcast_to(displacement, self.hair_rest.shape)
         move_points(self.hair_object, self.hair_rest + self.hair_flex * self.spring(self.hair_object, displacement, t, 24))
@@ -1550,6 +1568,11 @@ class Person(Body):
                 points.append(at + across * (q * half) + behind * ((fold + wrap) * scale))
             swing = math.sin(t * 4.2 - r * .62 + cloth["phase"])
             way = Vector((0, 0, -1)) + behind * ((.10 if broad else .42) + wind * (.30 + .35 * swing) * (.5 + f)) + across * (.10 * math.sin(t * 2.7 - r * .5)) - self.speed * (.13 if broad else .30)
+            if self.impact and not broad:
+                # Keep the root clear of the shoulder. A travelling fold follows the lunge.
+                gust = min(1., self.speed.length*.33)
+                way += behind*(.65*(1-f)**2 + .17*swing) + UP*gust*(.56 + .42*math.sin(t*14-5*f+cloth["phase"]))
+                way -= self.speed * (.22*f)
             at = at + way.normalized() * step
             at.z = max(at.z, .02)
         if self.fitting:

@@ -53,7 +53,9 @@ def review_issues(report):
     for hit in report.get("strikes", ()):
         if not hit["in_frame"]:
             issues.append(dict(frame=hit["frame"], issue="strike or defender's head outside the frame"))
-        if max(abs(hit["axial_gap_mm"]), abs(hit["vertical_gap_mm"])) > 10:
+        elif hit.get("occluded"):
+            issues.append(dict(frame=hit["frame"], issue="defender may obscure the strike"))
+        if max(abs(hit["axial_gap_mm"]), abs(hit["vertical_gap_mm"]), abs(hit.get("lateral_gap_mm", 0))) > 10:
             issues.append(dict(frame=hit["frame"], issue="strike offset exceeds 10 mm"))
     for sample in report.get("contact", []):
         if sample.get("closure", 0) < .94:
@@ -286,7 +288,7 @@ class DirectorDialog(QDialog):
                 if unresolved and QMessageBox.question(self,"Review differences","\n".join(unresolved) + "\nBuild boards with these limitations?") != QMessageBox.StandardButton.Yes:
                     return
                 self.review.approve_plan()
-                self.render()
+                self.render(hd_board=hd.isChecked())
                 return
             self.refresh()
         if getattr(self, "editing_cut", False):
@@ -302,6 +304,9 @@ class DirectorDialog(QDialog):
             content.addWidget(row(self.action("Return without applying",return_to_board),
                                   self.action("Preview revised plan",preview_plan,True)))
             return
+        hd = QCheckBox("Review at 1080p (slower, uses more disk space)")
+        hd.setChecked(data.get("board", {}).get("hd_board", False))
+        content.addWidget(hd)
         def restart():
             if QMessageBox.question(self,"Revise interview?","Return to your answers? New answers replace the working plan. Saved movies stay available.") == QMessageBox.StandardButton.Yes:
                 self.change_answer()
@@ -371,7 +376,7 @@ class DirectorDialog(QDialog):
         display()
         dialog.exec()
 
-    def render(self, final=False, proposal=None):
+    def render(self, final=False, proposal=None, *, hd_board=False):
         blender = self.app.blender()
         self.busy = True
         self.body.setEnabled(False)
@@ -381,7 +386,7 @@ class DirectorDialog(QDialog):
             def report(event):
                 if event["event"]=="shot":
                     tell(self.info.setText, f"{event['shot']}  ·  {event['frame']} / {event['frames']} frames")
-            return self.review.render(blender,final,proposal,report)
+            return self.review.render(blender,final,proposal,report,hd_board=hd_board)
         def failed():
             self.busy = False
             self.body.setEnabled(True)
@@ -543,9 +548,10 @@ class DirectorDialog(QDialog):
             text = ["Projected iris widths in board pixels before occlusion. Hand distances are in millimetres."]
             names = {c["id"]:c["name"] for c in plan["cast"]}
             for hit in report.get("strikes", ()):
+                side = f"· lateral {hit['lateral_gap_mm']} mm " if "lateral_gap_mm" in hit else ""
                 text.append(f"Frame {hit['frame']} · {names[hit['attacker']]} → {names[hit['defender']]} "
                             f"({hit['target']}) · axial {hit['axial_gap_mm']} mm · vertical {hit['vertical_gap_mm']} mm "
-                            f"· {'in frame' if hit['in_frame'] else 'cropped'}")
+                            f"{side}· {'in frame' if hit['in_frame'] else 'cropped'}")
             for entry in report.get("projected",[]):
                 text.append(f"Frame {entry['frame']} · {names[entry['actor']]} · iris {entry['iris_px']}")
             for item in review_issues(report):

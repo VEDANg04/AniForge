@@ -4,11 +4,11 @@ import pytest
 
 from aniforge.app.direction import changes, compile_cut, identity, interview, plan
 from aniforge.shared.formats import CATALOGUE
-from aniforge.shared.job import build_job
+from aniforge.shared.job import JobError, build_job
 from aniforge.config import write_json
 from foley import cues
 from fracture import Fracture
-from moves import GUARD, fight, fight_face, fight_pose, flight_height, freeze
+from moves import GUARD, MOVES, Part, fight, fight_face, fight_pose, flight_height, freeze, sample
 
 REACTIONS = {name: move.get("reaction") for name, move in CATALOGUE["moves"].items()}
 
@@ -172,11 +172,99 @@ def test_full_length_automatic_review_is_offline(tmp_path):
     assert "impact_frame" in job["shots"][10]["effects"]
 
 
-def test_review_reports_crop_and_large_residuals_only():
+@pytest.mark.parametrize("alternate", [False, True])
+def test_punch_board_clock_cast_and_resolution(tmp_path, alternate):
+    from tools.duel_review import knockout
+    project, notes = compile_cut(knockout(alternate))
+    write_json(tmp_path / "project.json", project)
+    def make(**options):
+        return build_job(tmp_path, tmp_path/"job", directions=notes, **options)
+    low = make(board=True)
+    high = make(board=True, hd_board=True)
+    assert high["resolution"] == [1920, 1080] and low["resolution"] == [640, 360]
+    assert high["mode"] == "preview" and high["frames"] == 120
+    assert all(a["key"] != b["key"] and b["board"] for a,b in zip(low["shots"], high["shots"]))
+    assert high["shots"][1]["actions"][0]["who"] == identity("Aki" if alternate else "Kira")
+    assert notes["s02"]["world"]["kind"] == ("woods" if alternate else "ridge")
+    blows, falls = fight(high["shots"][1], REACTIONS)
+    assert len(blows) == len(falls) == 1 and blows[0]["reaction"] == "knockdown"
+    moment = blows[0]["moment"]
+    stop = MOVES["final_blow"]["stop"]/24
+    assert falls[0] == pytest.approx(moment + stop + MOVES["knockdown"]["lands"])
+    with pytest.raises(JobError, match="preview board"):
+        make(hd_board=True)
+    with pytest.raises(JobError, match="preview board"):
+        make(board=True, hd_board=True, mode="final")
+
+
+def test_chest_parry_preserves_blocks_and_releases_after_contact():
+    for blocked, target in ((True, "chest"), (False, "head"), (True, "guard")):
+        pose = dict(GUARD)
+        fight_pose(pose, 0., False, blocked, False, "rh", target)
+        assert pose == GUARD
+    pose = dict(GUARD)
+    fight_pose(pose, 0., False, False, False, "rh", "chest")
+    assert pose["lh"][2] > .3 and pose["rh"][2] < -.15
+    strike = MOVES["final_blow"]
+    assert sample("final_blow", strike["contact"])["rh"][1] > .96
+    assert sample("final_blow", strike["contact"]+.46)["rh"][1] < .5
+    fall = MOVES["knockdown"]
+    assert fall["flight"][1] == fall["lands"]
+    apex = sample("knockdown", .46)
+    assert apex["up"] > .2 and apex["lf"][2] > apex["rf"][2]+.3
+    assert sample("knockdown", 1.13)["up"] > sample("knockdown", fall["lands"])["up"]
+    pain = dict(blink=0)
+    fight_face(pain, fall["lands"], False, False, 1, fall["lands"])
+    assert pain["blink"] == 1 and pain["open_hand"] > .7
+
+
+def test_retargeting_a_strike_rebuilds_the_following_pose_join():
+    actor = Part("guard", .9, 2.)
+    punch = actor.add("punch_cross", 0.)
+    actor.add("punch_jab", .34)
+    before = actor.at(.34)["rh"]
+    punch["across"] = .16
+    joined = actor.at(.34)["rh"]
+    assert joined[0] > before[0]+.05
+    assert joined == pytest.approx(actor.at(.34, 1)["rh"])
+
+
+def test_review_reports_crop_occlusion_and_large_residuals():
     from aniforge.app.review_dialog import review_issues
     hit = dict(frame=20, in_frame=True, axial_gap_mm=-1.2, vertical_gap_mm=1.)
-    report = dict(strikes=[hit, dict(hit, frame=22, in_frame=False), dict(hit, frame=34, axial_gap_mm=-11)])
-    assert [item["frame"] for item in review_issues(report)] == [22,34]
+    report = dict(strikes=[hit, dict(hit, frame=22, in_frame=False), dict(hit, frame=34, axial_gap_mm=-11),
+                           dict(hit, frame=37, occluded=True), dict(hit, frame=42, lateral_gap_mm=-14)])
+    assert [item["frame"] for item in review_issues(report)] == [22,34,37,42]
+
+
+@pytest.mark.blender
+@pytest.mark.parametrize("index,targets", [(1, ["chest"]), (9, ["guard", "head"])])
+def test_directed_strikes_are_aligned_in_blender(tmp_path, index, targets):
+    from pathlib import Path
+    from aniforge import config
+    from aniforge.app.blender import Blender
+    from aniforge.app.review import read
+    from aniforge.app.review_dialog import review_issues
+    from tools.duel_review import knockout, study
+    executable = Path(config.settings()["blender"])
+    if not executable.is_file():
+        pytest.skip("Blender is not installed")
+    project, notes = compile_cut(knockout() if index == 1 else study())
+    write_json(tmp_path / "project.json", project)
+    folder = tmp_path / "job"
+    name = project["shots"][index]["id"]
+    job = build_job(tmp_path, folder, directions=notes, board=True, shots=[name])
+    Blender(executable).run(folder)
+    shot = job["shots"][index]
+    out = folder / "out/preview" / (name + "-" + shot["key"][:10])
+    checks = read(out / "checks.json")
+    assert [hit["target"] for hit in checks["strikes"]] == targets
+    for hit in checks["strikes"]:
+        if hit["target"] == "chest":
+            assert hit["frame"] == 24 and not hit["occluded"]
+        assert max(abs(hit[key]) for key in ("axial_gap_mm", "vertical_gap_mm", "lateral_gap_mm")) <= 4
+    assert not review_issues(checks)
+    assert (out / "take.blend").is_file() and checks["drawings"] == shot["frames"]
 
 
 @pytest.mark.blender
