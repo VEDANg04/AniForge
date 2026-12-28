@@ -517,7 +517,7 @@ def test_the_red_button_leads_from_an_idea_to_the_voices(qt, window, monkeypatch
         window.next_button.click()
         wait(qt, window)
     assert window.store.problems() == []
-    assert seen == ["script", "voices", "settings"] and window.failures == []  # Blender is missing here
+    assert seen == ["script", "voices", "lengthen", "settings"] and window.failures == []  # one line begins with a laugh, which needs room. Blender is missing here
     assert window.next_step().text.startswith("Blender") and window.store.lines_without_voice() == []
     assert window.store.folder.parent == window.home  # not the folder with the real films of this computer
 

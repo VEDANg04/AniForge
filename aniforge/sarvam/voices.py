@@ -49,6 +49,7 @@ FLASH_WOMEN = {"ishita_hi_social", "simran_hi_social_excited", "sanchita_hi_soci
 
 class VoiceModel:
     bodies = {}  # voice: the body from the parts list that it fits. Empty when that is not known.
+    sounds = {}  # what the model can perform by itself, such as a laugh. The app makes the others
     extra_parameters = {}
     private_strings = ()
 

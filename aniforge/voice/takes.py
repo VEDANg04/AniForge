@@ -4,10 +4,11 @@ import uuid
 
 from ..config import write_json
 from ..sarvam.director import cast_voice
-from ..shared.cues import parse, reading
+from ..shared.cues import LOCAL, parse, reading
 from ..shared.formats import FPS
 from ..shared.job import digest
-from .effects import add_effect
+from ..shared.vocal import voice_of
+from .effects import PEOPLE, add_effect
 from .mouth import SHAPES, mouth_track
 from .words import compare
 
@@ -149,9 +150,13 @@ def make_take(sarvam, folder, project, line_id, casts=None):
         used, check = dict(model="Local effect", speaker=""), dict(ok=None, heard=None)
         track = dict(fps=FPS, shapes={s: [] for s in SHAPES})
     if delivery.effect:
-        seed = int(digest([project["seed"], line["who"], line_id])[:8], 16)
         used["effect"] = delivery.effect
-        used["seconds"] = add_effect(path, delivery, strength, seed, track)
+    elif line["sound"] and line["sound"] not in LOCAL and line["sound"] not in sarvam.voice.sounds:
+        delivery = delivery._replace(effect=line["sound"])  # this voice model cannot laugh or cough
+    if delivery.effect:
+        seed = int(digest([project["seed"], line["who"], line_id])[:8], 16)
+        person = next(c for c in project["characters"] if c["id"] == line["who"])
+        used["seconds"] = add_effect(path, delivery, strength, seed, track, voice_of(person.get("source")))
     mouth = f"mouth/{line_id}_{take_id}.json"
     write_json(folder / mouth, track)
     return {"id": take_id, "file": name, "mouth": mouth, **used, "check": check, "said": said(line)}
@@ -160,6 +165,6 @@ def make_take(sarvam, folder, project, line_id, casts=None):
 def said(line):
     """What a take was made from. A take whose value differs belongs to older words or another direction."""
     fields = [line["text"], line["direction"], line["sound"], line["who"]]
-    if reading(line).effect:
-        fields.append("local-effect-v1")
+    if effect := reading(line).effect:
+        fields.append("local-effect-v2" if effect in PEOPLE else "local-effect-v1")
     return digest(fields)[:12]

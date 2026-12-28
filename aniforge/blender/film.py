@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 
 from look import no_notes, render_path
-from sounds import RATE, mix_down, mix_windows, read_voice
+from sounds import RATE, mix_down, mix_windows, read_voice, voices
 from timing import rendered_frames
 
 CATALOGUE = Path(__file__).resolve().parent.parent / "shared" / "catalogue.json"
@@ -60,6 +60,7 @@ def write_sound(job, folder, target, strips):
     """Bound working memory and roll over WAV files before the RIFF size limit."""
     moves = json.loads(CATALOGUE.read_text(encoding="utf-8"))["moves"]
     reactions = {name: move.get("reaction") for name, move in moves.items()}
+    job = {**job, "voices": voices(job, folder)}
     files, tail, stream = [], None, None
     fade = RATE // 20
     blend = np.linspace(0, 1, fade)[:, None]

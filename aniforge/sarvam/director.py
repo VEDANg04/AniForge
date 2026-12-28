@@ -412,7 +412,7 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         shots, problems = [], []
         for number, slot in enumerate(slots, 1):
             line = by_id.get(slot)
-            more = {"seconds": speaking_seconds(line["text"])} if line else {}
+            more = {"seconds": speaking_seconds(line["text"], line["sound"])} if line else {}
             shots.append(_shot(answer[slot], f"shot_{number:02}", people, line and line["id"], **more))
             if line and line["who"] not in shots[-1].get("visible", people):
                 problems.append(f"{slot}: keep the speaker visible.")

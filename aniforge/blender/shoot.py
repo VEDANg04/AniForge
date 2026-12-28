@@ -27,6 +27,7 @@ from scenery import Place
 from set_paint import blow as blow_wind
 from stage import box, FPS, Effects, camera_plan, courtyard, location, look_from, shake
 from view import PARTS
+from vocal import FLUTTER, PANTING
 
 GAP = 1.7  # metres between the two characters
 # How far in front of the bone the surface is: of what gets hit, and of the fist or foot that hits it.
@@ -1602,7 +1603,7 @@ class Shot:
             much = min(1, local / .25, max(0, (entry["seconds"] - local) / .25) if not entry.get("loop") else 1)
             if doing["move"] == "laugh" and much > .5:
                 blink = 1.0  # laughing out loud, the eyes shut
-            gap = much * {"laugh": .66 + .30 * math.sin(2 * math.pi * 5.6 * local), "open": .85, "pant": .30 + .30 * math.sin(2 * math.pi * 1.4 * local), "chew": .16 + .16 * math.sin(2 * math.pi * 2.6 * local)}[entry["mouth"]]
+            gap = much * {"laugh": .66 + .30 * math.sin(2 * math.pi * FLUTTER * local), "open": .85, "pant": .30 + .30 * math.sin(2 * math.pi * PANTING * local), "chew": .16 + .16 * math.sin(2 * math.pi * 2.6 * local)}[entry["mouth"]]
         return {"face": face, "strength": strength, "mouth": mouth, "blink": blink, "look": 0, "gap": gap}
 
     def _strike_angle(self, hit, attacker, defender, point, target, ahead, side, distance, aim, limb):

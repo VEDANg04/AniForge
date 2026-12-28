@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+import vocal
+from formats import speech_frames
 from motion import drawn
 from moves import FPS, Part, entry_of, fight, in_order, slowed
 from sfx import CUES, check_sfx
@@ -13,24 +15,32 @@ from soundbank import RATE, effect, noise
 # A deliberate pause can carry more meaning than an accent on every cut.
 ACCENTS = {"shock":"surprise", "smile":"sparkle", "resolve":"resolve", "tears":"tear", "doubt":"doubt"}
 ACTING = {
-    "clap":"clap", "crawl":"cloth", "look":"cloth", "nod":"cloth", "shake_head":"cloth", "shrug":"cloth", "sigh":"sigh",
-    "laugh":"inhale", "cry":"tear", "wipe_tears":"cloth", "gasp":"inhale", "shout":"rush",
-    "shiver":"rattle", "think":"doubt", "facepalm":"smack", "heart":"heartbeat", "listen":"cloth",
-    "shade_eyes":"cloth", "sniff":"inhale", "cross_arms":"cloth", "hands_on_hips":"smack",
-    "stretch":"cloth", "pant":"inhale", "point":"rush", "wave":"cloth", "beckon":"cloth",
+    "clap":"clap", "crawl":"cloth", "look":"cloth", "nod":"cloth", "shake_head":"cloth", "shrug":"cloth",
+    "wipe_tears":"cloth", "shout":"rush",
+    "think":"doubt", "facepalm":"smack", "heart":"heartbeat", "listen":"cloth",
+    "shade_eyes":"cloth", "cross_arms":"cloth", "hands_on_hips":"smack",
+    "stretch":"cloth", "point":"rush", "wave":"cloth", "beckon":"cloth",
     "pray":"grip", "bow":"cloth", "salute":"snap", "fist_pump":"rush", "celebrate":"sparkle",
     "dance":"cloth", "spin":"rush", "reach":"cloth", "hug":"cloth", "pat":"smack", "hold_hands":"grip",
     "help_up":"grip", "give":"cloth", "take":"grip", "pick_up":"grip", "put_down":"wood",
-    "show":"sparkle", "admire":"blush", "throw":"rush", "lose":"inhale", "catch":"smack", "jump_catch":"smack", "eat":"bite",
+    "show":"sparkle", "admire":"blush", "throw":"rush", "catch":"smack", "jump_catch":"smack", "eat":"bite",
     "drink":"swallow", "play":"rattle", "work":"click", "hammer":"stamp", "stir":"stir",
     "kick_ball":"ball", "overhead_kick":"ball", "bat":"ball", "turn":"cloth", "crouch":"cloth",
     "kneel":"step", "sink_down":"cloth", "sit":"wood", "lie_down":"cloth", "curl_up":"cloth",
-    "rise":"cloth", "relax":"sigh", "guard":"cloth", "cartwheel":"rush", "roll":"tumble",
+    "rise":"cloth", "guard":"cloth", "cartwheel":"rush", "roll":"tumble",
     "slide":"skid", "aim":"click", "duck":"rush", "dodge":"dash", "block":"cloth",
     "parry":"draw", "stumble":"skid", "hit_light":"cloth", "hit_heavy":"cloth", "swept":"rush",
     "thrown_back":"rush", "knockdown":"cloth", "trip":"skid", "collapse":"cloth",
-    "get_up":"cloth", "power_up":"charge", "wonder":"sparkle", "offer":"cloth", "sway":"cloth", "recoil":"inhale",
+    "get_up":"cloth", "power_up":"charge", "wonder":"sparkle", "offer":"cloth", "sway":"cloth",
 }
+# What somebody does with the voice, in seconds after the start of the action. The mouth in the picture sets the beat of a laugh and of a pant.
+VOICED = {
+    "laugh":("laugh",0), "cry":("cry",.25), "gasp":("gasp",.05), "lose":("gasp",.3), "recoil":("gasp",.1),
+    "sigh":("sigh",0), "relax":("sigh",0), "stretch":("sigh",.1), "shout":("shout",0), "power_up":("shout",0),
+    "pant":("pant",0), "shiver":("shiver",.2), "celebrate":("cheer",.3), "fist_pump":("cheer",.3),
+    "facepalm":("groan",.4), "collapse":("groan",.1), "trip":("ouch",.15), "wipe_tears":("sniffle",.75), "sniff":("sniffle",.5),
+}
+HURT = {"hit_light":.7, "stumble":.8, "hit_heavy":1., "swept":1.05, "knockdown":1.15, "thrown_back":1.15}
 GRAPHIC = {"sweat_drop","doubt","tear","sparkle","blush","boing","pop","alarm","surprise","gloom",
            "awkward","zoom","transition","reveal","title","heartbeat","resolve"}
 SWEEP = {"dash","rush","slash","draw","transition","zoom","vanish","beam","traffic","train"}
@@ -44,6 +54,15 @@ class Cue:
     level: float
     pan: float
     source: str
+    who: str | None = None  # whose voice it is, for how many seconds and in which manner
+    seconds: float | None = None
+    how: str | None = None
+
+
+def lines(shots, first=0):
+    """[(who speaks, first frame, frame after the last word)], counted from this frame of the film."""
+    return [(shot.get("speaker") or shot["focus"][0], shot["first_frame"]+round(shot["line_start"]*FPS)-first,
+             shot["first_frame"]+speech_frames(shot,shot["audio"]["seconds"])-first) for shot in shots if shot.get("audio")]
 
 
 def breath(shot):
@@ -63,15 +82,17 @@ def shown_before(shots):
     return out
 
 
-def cues(shot, reactions, setting=None):
-    """Frame offsets are relative to the shot, including continuation and replay shots."""
+def cues(shot, reactions, setting=None, spoken=None):
+    """Frame offsets are relative to the shot, including continuation and replay shots. spoken: the `lines` of the film, counted from this shot."""
     length = shot["frames"]
+    spoken = lines([shot],shot.get("first_frame",0)) if spoken is None else spoken
     settings = shot.get("sfx", {})
     check_sfx(settings,length)
     mode = settings.get("mode","anime")
     if mode == "off" or not settings.get("level",1):
         return []
-    result = [Cue(c["frame"],c["sound"],c.get("level",1),c.get("pan",0),"manual")
+    focus = shot.get("focus_on") or next(iter(shot.get("focus",[])),None)
+    result = [Cue(c["frame"],c["sound"],c.get("level",1),c.get("pan",0),"manual",focus)
               for c in settings.get("cues",[]) if c.get("level",1)]
     if mode == "manual":
         return result
@@ -84,14 +105,15 @@ def cues(shot, reactions, setting=None):
         wet = True
     floor = "wet_step" if wet else surface if surface in ("metal","wood","grass","sand","snow") else "step"
     marks = shot.get("marks",{})
-    focus = shot.get("focus_on") or next(iter(shot.get("focus",[])),None)
     seen = set()
 
     def add(frame, sound, gain=1., who=None, source="acting", pan=None):
         frame = round(frame)
         if not 0 <= frame < length or (mode=="natural" and (sound in GRAPHIC or source=="picture" and sound!="dust")):
             return
-        if sound in ("sigh","inhale") and shot.get("audio") and who == shot.get("speaker",focus):
+        if sound in vocal.SOUNDS:
+            return voice(frame,length,sound,gain,who,source=source)
+        if sound == "inhale" and shot.get("audio") and who == shot.get("speaker",focus):
             return
         if pan is None:
             pan = max(-.72,min(.72,marks.get(who,{}).get("x",0)*.54))
@@ -99,6 +121,21 @@ def cues(shot, reactions, setting=None):
         if key not in seen:
             seen.add(key)
             result.append(Cue(frame,sound,gain,pan,source))
+
+    def voice(start, until, sound, gain=1., who=None, how=None, source="acting"):
+        """Somebody laughs or cries between two frames. Nobody does that and speaks at once, so the own line cuts it short or in two."""
+        lasting, usual = sound in vocal.LASTING, vocal.SOUNDS[sound][1]*FPS
+        parts = []
+        for first,last in sorted((first-2,last+2) for name,first,last in spoken if name==who):
+            if first < until and last > start:
+                parts.append((start,first))
+                start = last
+        parts.append((start,until))
+        for first,last in parts if lasting else parts[:1]:
+            seconds = (last-first if lasting else min(last-first,usual))/FPS
+            if 0 <= first < length and seconds >= (.6 if lasting else .45*usual/FPS) and (first,sound,who) not in seen:
+                seen.add((first,sound,who))
+                result.append(Cue(first,sound,gain,max(-.72,min(.72,marks.get(who,{}).get("x",0)*.54)),source,who,seconds,how))
 
     if shot.get("exchange"):
         for role, moment in (("giver",.42),("receiver",.55)):
@@ -127,11 +164,12 @@ def cues(shot, reactions, setting=None):
         who, mood, frame = cut["subject"],cut["reaction"],cut["start"]
         if mood == "shock":
             add(frame,("surprise","boing","pop","alarm")[shocks%4],.95,who,"reaction")
-            if not shocks:
-                add(frame+2,"inhale",.59,who)
+            voice(frame+1,frame+15,"gasp",1. if not shocks else .7,who)
             shocks += 1
         elif mood in ACCENTS:
             add(frame+round((cut["end"]-frame)*.32),ACCENTS[mood],.92,who,"reaction")
+            if mood == "tears":  # heard a little before it is seen
+                voice(max(0,frame-20),max(length,frame+16),"cry",.9,who)
     rescue = notes.get("rescue",{})
     phase = rescue.get("phase")
     helper, target = rescue.get("actor"),rescue.get("target")
@@ -213,6 +251,15 @@ def cues(shot, reactions, setting=None):
         def at(offset, name, level=1.):
             if start+offset < until:
                 add(screen(start+offset),name,level,actor,"motion")
+        if move in VOICED:
+            sound, late_by = VOICED[move]
+            ends = until if entry.get("stay") or entry.get("loop") else min(until,start+entry["seconds"])
+            if how.get("moving"):  # it goes on from the shot before
+                late_by = 0
+            if start+late_by < ends:
+                voice(screen(start+late_by),screen(ends),sound,1.,actor,how.get("manner"),"motion")
+            if sound == "cheer" and entry.get("mouth") == "laugh":  # after the cheer the mouth in the picture goes on laughing, seven beats later
+                voice(screen(start+7/vocal.FLUTTER),screen(ends),"laugh",.85,actor,how.get("manner"),"motion")
         if "gait" in entry and "footsteps" not in shot:
             # Sample the rig's gait phase so a slower stride also moves the heel sound.
             gait = Part("stand",1,until)
@@ -246,6 +293,12 @@ def cues(shot, reactions, setting=None):
                     at(repeat*entry["seconds"]+t,name,.6 if name in ("cloth","smack","stamp") else .84)
             if move=="power_up":
                 at(0,"electric",.56)
+    for blow in blows:
+        victim = blow["action"].get("target")
+        hurt = blow["reaction"] or next((a["move"] for a in actions if a["who"]==victim and abs(a["start"]-blow["moment"])<.4 and a["move"] in HURT),None)
+        if blow["hit"] and blow["answer"]!="block" and hurt in HURT:
+            frame = round(blow["time"]*FPS)+1
+            voice(frame,frame+14,"ouch",HURT[hurt],victim,source="contact")
     # Tie picture effects to actual hits. A dodge gets air but never a false impact.
     line = round(shot.get("line_start",0)*FPS)
     for anchor in hits or ([] if blows else [0]):
@@ -328,9 +381,10 @@ def ambience(track, shot, rng, setting):
 
 def stereo(job,reactions,count):
     track = np.zeros((count,2))
+    voices = job.get("voices",{})
     for shot, again in zip(job["shots"], shown_before(job["shots"])):
         # What belongs to the new picture and not to the action is heard again.
-        plan = [c for c in cues(shot,reactions,job.get("setting")) if c.frame >= again or c.source in ("manual","camera","title")]
+        plan = [c for c in cues(shot,reactions,job.get("setting"),shot.get("spoken",lines(job["shots"],shot["first_frame"]))) if c.frame >= again or c.source in ("manual","camera","title")]
         settings = shot.get("sfx",{})
         mode, gain = settings.get("mode","anime"),settings.get("level",1)
         if mode=="off" or not gain:
@@ -351,7 +405,7 @@ def stereo(job,reactions,count):
                 continue
             same[key] += 1
             rng = np.random.default_rng([shot["seed"],cue.frame,CUES.index(cue.sound),same[key]])
-            wave = effect(cue.sound,rng)
+            wave = vocal.perform(cue.sound,rng,voices.get(cue.who,vocal.Voice()),cue.seconds,cue.how) if cue.sound in vocal.SOUNDS else effect(cue.sound,rng)
             at = cue.frame*RATE//FPS
             if cue.sound in ("stamp","smack","heartbeat","shockwave","surprise"):
                 edge = max(0,at-4800)
