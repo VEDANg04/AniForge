@@ -1,7 +1,7 @@
 """Sound-only shot controls. Shared by the editor, validator and offline renderer."""
 import math
 
-SOUND_VERSION = 1
+SOUND_VERSION = 2
 MODES = {"anime":"Anime · automatic", "natural":"Natural · automatic", "manual":"Manual cues only", "off":"Off · keep dialogue"}
 GROUPS = {
     "Movement": "cloth rush dash skid step wood gravel grass sand snow metal wet_step splash leap land tumble dust",

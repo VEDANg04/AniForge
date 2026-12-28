@@ -17,10 +17,11 @@ import flying
 import layout
 import lighting
 from camera import NoPlace, View
-from framing import Framing
+from framing import Framing, axes, ease, stand
 import motion
+from moves import fight_face, fight_pose, fight_recovery, flight_height
 from motion import ACTIONS
-from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, exposure_frame, fight, freeze, in_order, mix, tipped
+from moves import ATTACKS, MANNERS, MOVES, Part, entry_of, exposure_frame, fall_events, fight, freeze, in_order, mix, tipped
 from people import FORWARD, LEFT, Person, toward
 from scenery import Place
 from set_paint import blow as blow_wind
@@ -65,6 +66,10 @@ class Actor:
         self.aims = []  # (from, to, limb, height) in body time
         self.crown = .15  # how far the head and its hair stand up above the middle of the head, in the size of the head
         self.gaze = []  # (from this moment on, at what)
+        self.impulses = []
+        self.recover = False
+        self.last_hit = None
+        self.apex = None
 
     def ground(self, pose):
         """The place on the ground below the body, in the world."""
@@ -103,6 +108,12 @@ class Actor:
             return matrix @ (thing.end * .8)
         return self.person.tip(limb)
 
+    def contact_tip(self, body, limb, blunt, target):
+        wrist = self.tip(limb)
+        if self.impulses and target in ("head", "chest", "guard") and limb in ("lh", "rh"):
+            return wrist + (wrist - self.elbow(limb)).normalized() * blunt
+        return wrist + self.heading(body) * blunt
+
     def elbow(self, limb, with_thing=False):
         """The other end of the trail that a blow leaves in the air."""
         if with_thing and self.holder.thing and not self.holder.mouth:
@@ -116,13 +127,22 @@ class Actor:
         aim = next(((limb, height) for start, end, limb, height in self.aims if start <= body <= end), None)
         self.person.clock = body
         self.person.stand(pose or self.pose(body), self.place, self.facing, aim)
+        if self.apex is not None:
+            self.person.world.translation.z += flight_height(body - self.apex)
 
-    def target(self, name):
+    def target(self, name, incoming=None):
         """What a blow goes for, and how far in front of that point the surface is."""
         if hasattr(self.person, "mark"):
             return self.person.mark(name)
+        if name == "chest" and incoming is not None and getattr(self.person, "impact", False):
+            return self.person.point("chest"), self.person.chest_depth(-incoming)
         deep = DEPTH[name] * self.person.scale
         if name == "head":
+            if getattr(self.person, "impact", False):
+                # A cheek hit sits below the eyes, even as the chin tucks or rolls.
+                skull = self.person.shape["skull"] * self.person.scale
+                up = self.person.world.to_quaternion() @ self.person.turns["head"] @ UP
+                return self.person.head_point() - up * (.044 * skull), .096 * skull
             return self.person.head_point(), deep
         if name == "guard":
             if self.holder.thing and self.holder.weapon():  # steel stops steel
@@ -135,6 +155,14 @@ class Actor:
         """Works out the pose of every frame, with what follows late. times: the body time of every frame. blows: the moments at which something touches."""
         self.poses = [self.pose(body) for body in times]
         self._rest(times)
+        for index, (moment, attack, blocked, limb, target) in enumerate(self.impulses):
+            following = self.impulses[index+1] if index+1 < len(self.impulses) else None
+            counter = following[3] if following and following[1] else None
+            for pose, t in zip(self.poses, times):
+                fight_pose(pose, t-moment, attack, blocked, self.apex is not None, limb, target)
+                if self.recover and t > moment and (not following or t < following[0]):
+                    until = following[0]-t if following else math.inf
+                    fight_recovery(pose, t-moment, attack, blocked, limb, until, counter, self.apex is not None)
         drag(self.poses, times, self.person.leg * self.person.scale, blows, arms=self.part.person)
 
     # How thick the body is around its joints: what touches the ground when somebody lies, sits or rolls.
@@ -381,6 +409,9 @@ class Studio:
         approach = next(iter(job.get("shots", [])), {}).get("direction_notes", {}).get("approach")
         use_style(job.get("style", "cel"), scene, art, approach, toned="place" in (job.get("setting") or {}) and not job.get("turntable"))
         STYLE["directed"] = bool(job.get("shots") and job["shots"][0].get("direction_notes"))
+        # EEVEE needs a depth pass to composite mesh hands in front of drawn faces.
+        if STYLE["directed"] and STYLE["name"] == "impact" and approach in ("drawn", "hybrid"):
+            scene.view_layers[0].use_pass_z = True
         STYLE["placed"] = "place" in (job.get("setting") or {}) and not job.get("turntable")  # the actors stand in the light of their place
         self.hold = art["hold"] if art else 1 if STYLE["name"] == "jewel" else 2
         scene.render.resolution_percentage, scene.render.fps = 100, job["fps"]
@@ -474,6 +505,11 @@ class Studio:
             ratio = max(1, self.scene.render.resolution_y / self.scene.render.resolution_x)
             self.camera.data.ortho_scale = max(person.height, person.span * ratio) * 1.16
             middle = Vector((0, 0, person.height / 2))
+            if getattr(person, "new_shell", False):
+                self.camera.data.ortho_scale *= 1.13
+                middle.z += person.height * .045
+            if getattr(person, "floating", False):
+                middle = person.point(person.by_motion.get("focus", person.root))
             self.camera.matrix_world = look_from(middle + Vector((0, -4, .16)), middle)
         else:
             self.camera.matrix_world, self.camera.data.angle = look_from(view, Vector((0, 0, .93 * person.scale))), math.radians(34)
@@ -551,11 +587,17 @@ class Shot:
         self.first, self.whole = (shot["take"]["first"], shot["take"]["frames"]) if shot.get("take") else (0, shot["frames"])
         self.where = bpy.data.collections.new(shot["id"])
         studio.scene.collection.children.link(self.where)
-        fight = any(action["move"] in ATTACKS for action in shot["actions"])
+        attacks = [a for a in shot["actions"] if a["move"] in ATTACKS
+                   or (a.get("target") and ACTIONS.get(a["move"], {}).get("kind") == "attack")]
+        fight = bool(attacks)
         self.performance, self.unseen, self.note = None, None, None  # unseen: who lends the camera the eyes. note: what the app tells the user
         self.actors = {}
         for number, (name, who) in enumerate(studio.people.items()):
             who.restart()
+            if getattr(who, "floating", False):
+                fitting = shot.get("direction_notes", {}).get("wardrobe", {}).get(name, {})
+                who.scatter = fitting.get("scatter", "cycle")
+                who.duration = max(1, self.whole - 1) / FPS
             thing = studio.things.get(shot.get("holds", {}).get(name))
             self.actors[name] = Actor(who, 1 if number % 2 else -1, shot["begins"].get(name, "stand") if "begins" in shot else "guard" if fight else "idle", self.whole / FPS, (shot["seed"] % 97) / 97 + number * .37,
                                       Thing(thing, self.where) if thing else None)
@@ -582,17 +624,32 @@ class Shot:
                     attacker.ahead = delta.normalized()
                     attacker.facing = math.degrees(math.atan2(delta.x, -delta.y))
         self._stage(catalogue)
+        if shot.get("direction_notes", {}).get("aerial"):
+            attack = next(a for a in attacks if a.get("target"))
+            apex = attack["start"] + entry_of(attack)["contact"]
+            for actor in self.actors.values():
+                actor.apex = apex
+            for _, point in self.hits:
+                point.z += flight_height(0)
         self.times = times = [freeze(n / FPS, self.stops) for n in range(self.whole)]
+        directed_fight = fight and "begins" in shot and shot.get("direction_notes")
         for _ in range(3 if "begins" not in shot else 6):
             for actor in self.actors.values():
                 actor.act(times, self.touches)
             self._apart(times)
             for actor in self.actors.values():
                 actor.follow(times)
+            if directed_fight:
+                self._look(times)
             if not self._correct(times):
                 break
-        if "begins" in shot:
+        if "begins" in shot and not directed_fight:
             self._look(times)
+        if directed_fight:
+            for i, (frame, actor, _, target, limb, blunt, _, _, armed) in enumerate(self.aimed):
+                if frame < len(times) and not armed:
+                    actor.stand(times[frame], actor.poses[frame])
+                    self.hits[i] = self.hits[i][0], actor.contact_tip(times[frame], limb, blunt, target)
         for actor in self.actors.values():
             actor.first = self.first
         self.speaker = self.actors[shot.get("speaker", shot["focus"][0])] if shot["line"] else None
@@ -618,7 +675,8 @@ class Shot:
                 self.letters.append(paper)
         moment = self.hits[0][0] if self.hits else shot["line_start"]
         self.jolts = [hit[0] for hit in self.hits] or [moment]
-        if "begins" in shot:
+        self.frame_fight = fight and "contact_cut" in shot["effects"] and shot["camera"] in ("low_side_track", "orbit", "wide_two")
+        if "begins" in shot or self.frame_fight:
             render = studio.scene.render
             words = shot.get("view")
             for actor in self.actors.values():
@@ -635,7 +693,8 @@ class Shot:
                 moment = self.hits[0][0] if self.hits else moment
                 self.jolts = [hit[0] for hit in self.hits] or [moment]
             self.look = self._words(shot, moment, render.resolution_x / render.resolution_y) if words else None
-            self.look = self.look or Framing(shot, self.actors, shot["focus"], moment, render.resolution_x / render.resolution_y, lambda move: ACTIONS[move]["kind"])
+            self.look = self.look or Framing(shot, self.actors, shot["focus"], moment, render.resolution_x / render.resolution_y,
+                                             lambda move: (ACTIONS.get(move) or catalogue["moves"][move])["kind"])
         else:
             self.look = camera_plan(shot["camera"], self.actors, shot["focus"], self.length, moment, bool(studio.setting) or hasattr(self.actors[shot["focus"][0]].person, "span"))
         lead = self.actors[shot["focus"][0]]
@@ -645,15 +704,36 @@ class Shot:
         self.glow = (self.actors[powered["who"]], powered["start"] + .35 - self.first / FPS) if powered else (lead, shot["line_start"] if shot["line"] else 0)
         self.goal = self.softest = None
         self.deep, self.key = 4.0, None  # metres from the camera to the actors, and the way to a light of its own
+        dusty = studio.place and "begins" in shot and "dust" in shot["effects"] and bool(self.hits or self._landings())
+        waves = studio.place and "shock_ring" in shot["effects"]
+        names = [name for name in shot["effects"] if not (name == "dust" and dusty or name == "shock_ring" and waves)]
+        breaks = []
+        if "ground_break" in shot["effects"]:
+            parts = {name: actor.part for name, actor in self.actors.items()}
+            for name, when in fall_events(parts, self.stops, self.whole / FPS):
+                n = math.ceil(round(when * FPS, 4))
+                if self.first <= n < self.first + shot["frames"]:
+                    centre = Vector(self.actors[name].points[n][2].mean(0))
+                    breaks.append(((n - self.first) / FPS, centre))
+        breaks.sort(key=lambda event: event[0])
+        self.debris = [(shot["seed"]+i, centre.x, centre.y) for i, (_, centre) in enumerate(breaks)]
+        ground = studio.setting["ground"] if studio.setting and ("begins" in shot or breaks or shot.get("settled_ground")) else None
+        if ground and studio.setting.get("surface") == "grass" and (breaks or shot.get("settled_ground")):
+            ground = "#836654"  # earth below the turf, including in later shots
+        landings = breaks or (self._landings() if "begins" in shot else ())
+        reveal = isinstance(self.look, Framing) or (directed_fight and isinstance(self.look, View)
+                  and self.look.view["show"] == "all" and self.look.view["size"] == "whole")
+        self.landing = breaks[-1] if breaks and self.frame_fight and reveal and breaks[-1][0] > moment else None
         if studio.place:
             self.moon = self._moon()
             studio.place.dress(*self._for_the_set(), shot["seed"], self.moon)
             self._light()
-        dusty = studio.place and "begins" in shot and "dust" in shot["effects"] and bool(self.hits or self._landings())
-        waves = studio.place and "shock_ring" in shot["effects"]
-        self.effects = Effects({**shot, "effects": [name for name in shot["effects"] if not (name == "dust" and dusty or name == "shock_ring" and waves)]}, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)), self.glow[0].person, studio.camera, studio.setting["ground"] if studio.setting and "begins" in shot else None, self._landings() if "begins" in shot else (), bool(studio.place and studio.place.dark), layout.dry(studio.place.plan) if studio.place else None)
+        dark = bool(studio.place and studio.place.dark)
+        self.effects = Effects({**shot, "effects": names}, self.where, self.hits, lead.root(0) + Vector((0, 0, .9)),
+                               self.glow[0].person, studio.camera, ground, landings, dark=dark,
+                               dry=layout.dry(studio.place.plan) if studio.place else None, breaks=breaks)
         self.swarms = self._swarms(dusty, waves) if studio.place or shot.get("shows") else []
-        set_tone(studio.scene, (shot.get("light") or {}).get("tone", "none"), bool(studio.place and studio.place.dark))
+        set_tone(studio.scene, (shot.get("light") or {}).get("tone", "none"), dark)
         chance = random.Random(shot["seed"])
         self.blinks = {name: [t for t in np.cumsum([chance.uniform(1.2, 3.8) for _ in range(12)])] for name in self.actors}
         for number in range(-min(self.first, 14), 0):  # hair and cloth are already in motion when this shot starts
@@ -779,9 +859,19 @@ class Shot:
         if dusty and not any(one["effect"]["at"] == "hit" and one["effect"]["shape"] in ("puff", "shard") for one in shot.get("shows", [])):
             pale = [.36 * a + .64 * b for a, b in zip(linear(self.studio.setting["ground"]), (.78, .75, .70))]  # the ground, but dry and light: red dust would look like something else
             who = next(iter(self.actors.values()))
-            made.append(({**PLAIN, "name": "dust", "colour": tuple(.68 * c for c in pale), "second": tuple(pale), "amount": "some", "size": "normal"}, {"hits": self._struck("puff", who, 0.0), "scale": max(one.size for one in self.actors.values())}))
+            fractures = self.effects.fractures if STYLE.get("directed") else []
+            dust = dict(PLAIN, name="dust", colour=tuple(.68*c for c in pale), second=tuple(pale),
+                        amount="some", size="normal")
+            hits = self._struck("puff", who, 0.0)
+            if fractures:
+                dust.update(plume=True, colour=tuple(.27*c for c in pale), size="huge")
+                hits = [(time, obj.location.copy()) for time, _, obj in fractures]
+            made.append((dust, {"hits": hits, "scale": max(one.size for one in self.actors.values())}))
         if waves and not any(one["effect"]["shape"] == "ring" for one in shot.get("shows", [])):
-            made.append(({**PLAIN, "name": "shock ring", "shape": "ring", "moves": "waves", "colour": "#e8f0ff", "second": "#ffffff", "glows": True, "size": "large"}, {"hits": self._struck("ring", next(iter(self.actors.values())), 0.0)}))
+            wave = {**PLAIN, "name": "shock ring", "shape": "ring", "moves": "waves",
+                    "colour": "#e8f0ff", "second": "#ffffff", "glows": True, "size": "large",
+                    "broken": bool(shot.get("direction_notes"))}
+            made.append((wave, {"hits": self._struck("ring", next(iter(self.actors.values())), 0.0)}))
         return [flying.Swarm(row, self.where, (shot["seed"] * 31 + n * 7919) % 2 ** 31, self.length, **{**more, **kinds}) for n, (row, kinds) in enumerate(made)]
 
     def _struck(self, shape, who, start):
@@ -913,6 +1003,10 @@ class Shot:
         render = self.studio.scene.render
         for number in sorted({round(f * (count - 1) / 14) for f in range(15)}):
             at, target, fov = self.look(number / FPS)
+            notes = self.shot.get("direction_notes")
+            if (self.frame_fight and notes and "camera" not in notes.get("locks", ())
+                    and not any(cut["start"] <= number < cut["end"] for cut in notes.get("inserts", []))):
+                at, target, fov, _ = self._fight_camera(number, (at, target, fov, 0.))
             turned = look_from(at, target).to_3x3()
             eyes.append(np.array(at)), looks.append(tuple(np.array(turned.col[i]) * (1 if i < 2 else -1) for i in range(3))), fovs.append(fov)
             seen = getattr(self.look, "seen", None) or [actor for name, actor in self.actors.items() if name in self.shot["focus"] or len(self.actors) < 3] or list(self.actors.values())
@@ -1027,7 +1121,24 @@ class Shot:
     def _stage(self, catalogue):
         """Adds every action at its moment. Whoever goes to somebody, touches or strikes them first has to know where they are by then."""
         self.stops, self.hits, self.arcs, self.touches, self.aimed = [], [], [], [], []
+        self.contact_angles = {}
         blows, _ = fight(self.shot, {name: move.get("reaction") for name, move in catalogue["moves"].items()})
+        notes = self.shot.get("direction_notes") or {}
+        if (blows and notes and not self.shot.get("take") and not self.shot.get("holds")
+                and not {"marks", "pose"}.intersection(notes.get("locks", ()))
+                and all(a["move"] in ("block","dodge") or
+                        (ACTIONS.get(a["move"], {}).get("kind") == "attack" and not ACTIONS[a["move"]].get("armed")
+                         and not a.get("how"))
+                        for a in self.shot["actions"])
+                and not any(b["reaction"] in ("thrown_back","knockdown","swept") for b in blows)):
+            # Never layer a recovery over a choreographed fall or a custom move.
+            for actor in self.actors.values():
+                actor.recover = getattr(actor.person, "impact", False)
+            last = blows[-1]
+            receiver = self.actors[last["action"]["target"]]
+            if (receiver.recover and last["reaction"] in ("hit_light", "hit_heavy")
+                    and self.length-last["time"] > 1.28 and not notes.get("aerial")):
+                receiver.last_hit = last["moment"]
         events = [(blow["moment"], 0, n, blow) for n, blow in enumerate(blows)] + [(action["start"], 1, n, action) for n, action in enumerate(self.shot["actions"])]
         for _, kind, _, what in sorted(events, key=lambda event: event[:3]):
             self._begin(what) if kind else self._strike(what, blows)
@@ -1134,6 +1245,9 @@ class Shot:
         spot, deep = defender.target(aimed)
         limb = move["limb"]
         blunt = 0 if armed else TIP.get(limb, 0) * attacker.person.scale
+        if not armed and aimed == "chest" and limb in ("lh","rh") and getattr(attacker.person, "impact", False):
+            # The extended middle knuckle includes the radius of its last joint.
+            blunt = .088 * attacker.person.shape["hand"] * attacker.person.scale
         if armed:
             attacker.holder.marks.append((moment, spot))
         attacker.stand(moment)
@@ -1158,6 +1272,10 @@ class Shot:
         if limb != "jaw":  # teeth leave no trace in the air
             late = .12 if self.studio.place and not blow["hit"] else 0  # whoever misses swings on
             self.arcs.append((moment + late, blow["time"] + late, attacker, limb, armed))
+        if self.shot.get("direction_notes") and "begins" in self.shot:
+            for actor in (attacker, defender):
+                if actor.part.person and (actor is attacker or blow["hit"] or self.shot["direction_notes"].get("aerial")):
+                    actor.impulses.append((moment, actor is attacker, answer=="block" or not blow["hit"], limb, aimed))
         if not blow["hit"]:
             act["missed"] = True
             return
@@ -1275,7 +1393,7 @@ class Shot:
             for actor in (attacker, defender):
                 actor.stand(times[frame], actor.poses[frame])
             ahead = attacker.heading(times[frame])
-            spot, deep = defender.target(aimed)
+            spot, deep = defender.target(aimed, ahead if attacker.impulses and not armed else None)
             if armed:
                 # The wrist turns the blade onto the target, so only the distance of the hand has to be right.
                 spot -= ahead * deep
@@ -1288,8 +1406,17 @@ class Shot:
                     act["lunge"] += short
                     moved = True
                 continue
-            miss = spot - attacker.tip(limb, armed)
-            short = miss.dot(ahead) - deep - blunt
+            miss = spot - attacker.contact_tip(times[frame], limb, blunt, aimed)
+            short = miss.dot(ahead) - deep
+            if (attacker.impulses and aimed in ("head", "chest", "guard") and limb in ("lh", "rh", "lf", "rf")
+                    and isinstance(attacker.person, Person)):
+                across = miss.dot(UP.cross(ahead))
+                if abs(across) > .004:
+                    # Hand offsets are in arm lengths and boot offsets in leg lengths.
+                    span = (attacker.person.arm if limb.endswith("h") else attacker.person.leg) * attacker.person.scale
+                    correction = across / span * (1 if limb.startswith("l") else -1)
+                    act["across"] = max(-.6, min(.6, act.get("across", 0.) + correction))
+                    moved = True
             if abs(short) > .004 or abs(miss.z) > .004:
                 start, end, _, high = attacker.aims[number]
                 if act["own"] and miss.z > .012:  # the arm or leg is too short, so the blow becomes a leap
@@ -1310,6 +1437,9 @@ class Shot:
         for moment, seen, actor, limb, armed in self.arcs:
             if not (moment - .13 < body and t < seen + 3.5 / FPS):
                 continue
+            if (not armed and getattr(actor.person, "impact", False) and self.performance
+                    and self.performance.drawings and self.shot.get("view") and limb in ("lh", "rh", "lf", "rf")):
+                continue  # Grease Pencil already traces this limb on the posed arc.
             end, now = min(body, moment), (actor.person.turns, actor.person.places, actor.person.world)
             path = []
             for age in np.linspace(.17, 0, flying.Slash.STEPS) if new else np.linspace(.15, 0, STEPS):
@@ -1343,6 +1473,17 @@ class Shot:
                 actor.holder.curl(faces[name], body)
         for actor in self.actors.values():
             actor.holder.touch(body, [other for other in self.actors.values() if other is not actor])
+
+    def end_positions(self):
+        """Read solved floor marks, including the slide after a landing, without rendering."""
+        positions = {}
+        if self.fight and self.shot.get("view"):
+            last = self.first + self.shot["frames"] - 1
+            for name, actor in self.actors.items():
+                pose = actor.poses[last]
+                point = actor.frames[last]["hips"] if tipped(pose) > 50 else actor.ground(pose)
+                positions[name] = [float(point[0]), float(point[1])]
+        return positions
 
     def footsteps(self):
         """Keep the staged stride, including travel distance, actor proportions and hit stops."""
@@ -1413,7 +1554,8 @@ class Shot:
         own = MANNERS[actor.person.manner or "steady"].get("face")
         if own and face == "calm":  # nothing happens, so the temperament shows
             face, strength = own
-        face = self.expressions.get(name, face)
+        if not entry.get("face") or talking:
+            face = self.expressions.get(name, face)
         gap = .5 if blow and not talking else .35 if face == "hurt" else 0
         if entry.get("mouth") and not talking:
             much = min(1, local / .25, max(0, (entry["seconds"] - local) / .25) if not entry.get("loop") else 1)
@@ -1421,6 +1563,187 @@ class Shot:
                 blink = 1.0  # laughing out loud, the eyes shut
             gap = much * {"laugh": .66 + .30 * math.sin(2 * math.pi * 5.6 * local), "open": .85, "pant": .30 + .30 * math.sin(2 * math.pi * 1.4 * local), "chew": .16 + .16 * math.sin(2 * math.pi * 2.6 * local)}[entry["mouth"]]
         return {"face": face, "strength": strength, "mouth": mouth, "blink": blink, "look": 0, "gap": gap}
+
+    def _strike_angle(self, hit, attacker, defender, point, target, ahead, side, distance, aim, limb):
+        """Choose once per hold. Read the point of contact, limb and faces on one side of the axis."""
+        from camera import strike_obstruction
+        if hit in self.contact_angles:
+            return self.contact_angles[hit]
+        front, back = attacker.frames[hit], defender.frames[hit]
+        samples = [(np.asarray(point), 5), (np.asarray(point-ahead*.16), 3), (back["eyes"], 1), (front["head"], 1)]
+        if limb in front["limbs"]:
+            samples.append((front["limbs"][limb], 3))
+
+        def score(delta):
+            eye = np.array(target + delta*distance)
+            cost = sum(weight * (sum(strike_obstruction(eye, spot, body["bones"]) for body in (front, back))
+                                  + (8*self.look._wall(eye, spot) if isinstance(self.look, View) else 0.))
+                       for spot, weight in samples)
+            if aim == "head":
+                # Keep the striking hand in front of the cel, but avoid foreshortening
+                # the forearm until the hand covers the eyes.
+                cost += abs(View._away(eye, back)-46) / 12
+                cost += 6 * abs(delta.dot(ahead)+.72) + 2 * abs(delta.z-.10)
+            elif aim == "guard":
+                cost += max(0, View._away(eye, back)-68) / 6
+            return cost
+
+        choices = [(side - ahead*offset + UP*rise).normalized()
+                   for offset in (.32, .65, .04, 1.05, -.28, 1.55) for rise in (.18, .40, .06, .68)]
+        self.contact_angles[hit] = min(choices, key=score)
+        return self.contact_angles[hit]
+
+    def _anticipation(self, subject, frame, age):
+        """Push in on the eyes during the wind-up, staying on the near side of the fight."""
+        now = subject.frames[frame]
+        face, head = Vector(now["face"]), Vector(now["head"])
+        front = subject.heading(self.times[frame])
+        side = front.cross(UP)
+        if side.y > 0:
+            side.negate()
+        push = (age+13)/8
+        size = subject.person.shape["skull"]*subject.size
+        # Follow the head through the turn without orbiting across the line of action.
+        way = (front*.60 + face*.40 + side*(.62-.21*push) + UP*.10).normalized()
+        target = head + (front*.021-UP*.014)*size
+        return target + way*(.72*size), target, 22-6*push, math.radians(front.x*(5+4*push))
+
+    def _reaction_camera(self, actor, frame, kick):
+        """Let the audience see the defender catch their breath before the next exchange."""
+        turn = ease((self.times[frame]-actor.last_hit-.61)/1.18)
+        front = actor.heading(actor.last_hit)
+        size = actor.person.shape["skull"]*actor.size
+        head = Vector(actor.frames[frame]["head"])
+        target = head + (front*.079-UP*(.113-.069*turn))*size
+        side = front.cross(UP)
+        if side.y > 0:
+            side.negate()
+        if kick:
+            # Rise from a low angle with the defender after the deeper crouch.
+            at = target + (front*.85 + side*.54 - UP*(.32-.34*turn)).normalized()*(1.22*size)
+            return at, target, 55-15*turn, math.radians(front.x*(-12+13*turn))
+        at = target + (front*(.63+.17*turn) + side*.75 + UP*(.17-.19*turn)).normalized()*(1.13*size)
+        return at, target, 52-16*turn, math.radians(front.x*(8-12*turn))
+
+    def _flight_camera(self, frame, first, last, attacker, defender):
+        """Track the launch from below, widening to show the distance travelled."""
+        progress = ease((frame-first)/max(1, last-first))
+        sign = attacker.heading(self.times[first]).x
+        turn, rise = -sign*(22-19*progress), 10-8*progress
+        roll = math.radians(sign*(-13+18*progress))
+        # Let the attacker fall behind for the first few frames. Bring the
+        # feet and both shadows into the composition as the victim falls.
+        points = []
+        for n in range(max(first, frame-2), min(self.whole, last, frame+3)):
+            body = defender.points[n][2]
+            origin = body.mean(0)
+            reveal = .28+.72*progress
+            points.extend((body, origin + (attacker.points[n][2]-origin)*reveal))
+        points = np.concatenate(points)
+        lens = 64-12*progress
+        return self._air_view(points, turn, rise, roll, lens, .84)
+
+    def _air_view(self, points, turn, rise, roll, lens, fill):
+        """Fit the silhouettes inside the set, including a parapet on the near side."""
+        for fov in (lens, max(lens, 80), max(lens, 94)):
+            eye = stand(points, turn, rise, fov, fill, 1.35, self.look.aspect, roll=roll)
+            if eye[2] < .15:
+                rise -= math.degrees(math.atan2(.15-eye[2], np.linalg.norm(points.mean(0)-eye)))
+                eye = stand(points, turn, rise, fov, fill, 1.35, self.look.aspect, roll=roll)
+            if not any(self.look._wall(eye, point) for point in points[::6]):
+                break
+        _, _, ahead = axes(turn,rise)
+        eye[2] = max(.15,eye[2])
+        return Vector(eye), Vector(eye+ahead*np.linalg.norm(points.mean(0)-eye)), fov, roll
+
+    def _aerial_camera(self, frame, hit, attacker, defender):
+        """Start wide, rush in at the apex and ease back as the feet touch down."""
+        age = self.times[frame]-attacker.apex
+        push = ease((age+.42)/.39) * (1-ease((age-.04)/.46))
+        sign = attacker.heading(self.times[hit]).x
+        swing = ease((age+.43)/.92)
+        turn, rise = sign*(18-44*swing), 5+12*push
+        roll = math.radians(sign*(9-19*swing+6*push))
+        # Keep both bodies in view even on an asymmetric guard.
+        points = np.concatenate([actor.points[n][2] for actor in (attacker,defender)
+                                 for n in range(max(0,frame-2),min(self.whole,frame+3))])
+        return self._air_view(points, turn, rise, roll, 71-4*push, .58+.28*push)
+
+    def _fight_camera(self, number, wide):
+        """Use the same angles for stage dressing and the rendered shot."""
+        t = number / FPS
+        if self.landing and t >= self.landing[0] - .25:
+            wide = self.look.landing(t, *self.landing)
+        frame = self.first + number
+        # Cut along the line of attack, keeping the defender and striking limb in shot.
+        for aim, (_, point) in zip(self.aimed, self.hits):
+            hit, attacker, defender, aimed, limb, _, act, _, armed = aim
+            counter = len(self.aimed) > 2 and aim is not self.aimed[-1] and aim is not self.aimed[0]
+            staged = self.shot.get("view") and not armed
+            directed = self.shot.get("direction_notes") and staged
+            if hit >= self.whole:
+                continue
+            if (directed and defender.last_hit is not None and aim is self.aimed[-1]
+                    and self.times[frame]-defender.last_hit >= .61
+                    and isinstance(self.look, View) and self.look.view["show"] == "all"
+                    and self.look.view["size"] == "whole"):
+                return self._reaction_camera(defender, frame, limb in ("lf","rf"))
+            if (attacker.apex is not None and directed and isinstance(self.look, View)
+                    and self.look.view["show"] == "all" and self.look.view["size"] == "whole"
+                    and getattr(attacker.person, "impact", False)):
+                return self._aerial_camera(frame, hit, attacker, defender)
+            if attacker.apex is not None or (counter and (aimed != "head" or not directed)):
+                continue  # read the leap and the middle of a quick exchange in the wide shot
+            age = frame - hit
+            if (directed and self.landing and aim is self.aimed[-1] and isinstance(self.look, View)
+                    and getattr(defender.person, "impact", False)):
+                first = hit + act["entry"]["stop"] + 3
+                last = self.first + round((self.landing[0]-.25)*FPS)
+                if first <= frame < last:
+                    return self._flight_camera(frame, first, last, attacker, defender)
+            if (directed and -13 <= age < -4 and act["move"] in ("final_blow", "kick_spin")
+                    and "impact_frame" in self.shot["effects"] and aim is self.aimed[-1]):
+                subject = attacker if act["move"] == "final_blow" else defender
+                if getattr(subject.person, "impact", False):
+                    return self._anticipation(subject, frame, age)
+            if not -4 <= age <= act["entry"]["stop"] + 2 or aimed in ("ankle", "knee"):
+                continue
+            ahead = attacker.heading(self.times[hit])
+            side = ahead.cross(UP)
+            if side.y > 0:
+                side.negate()
+            face = Vector(defender.points[hit][0].mean(0))
+            target = point.lerp(face, .53) - ahead * .12
+            size = max(defender.size, (face - point).length * 1.95)
+            delta = (side * .92 - ahead * .39 + UP * .06).normalized()
+            if staged and (aimed == "chest" or directed and aimed in ("head", "guard")):
+                if aimed == "chest":
+                    target = point.lerp(face, .41) - ahead * .29
+                    size *= 1.49
+                elif aimed == "head":
+                    if counter:
+                        # Keep both fighters in a counter. Their head separation sets
+                        # the field of view with the striking arm between them.
+                        partner = Vector(attacker.frames[hit]["head"])
+                        target = partner.lerp(face, .51) - UP*(.12*size)
+                        size = max(1.16*size, (partner-face).length*1.29)
+                    else:
+                        target = point.lerp(face, .46) - ahead * .086
+                        size *= .70
+                delta = self._strike_angle(hit, attacker, defender, point, target, ahead, side, size*1.29, aimed, limb)
+                if directed and aimed == "chest" and age < 0:
+                    # Catch the retreating shoulder on the cut back from the eyes.
+                    partner = Vector(attacker.frames[frame]["head"])
+                    target = target.lerp(partner, .28*ease(-age/4))
+                if aimed == "head":
+                    # Use the actual recoil to follow the cheek after the hold.
+                    shift = Vector(defender.frames[frame]["head"])-Vector(defender.frames[hit]["head"])
+                    target += shift * (.56 if age > 0 else .28)
+            elif not self.shot.get("view"):
+                return target + delta * size * (1.58+.055*max(0,-age)), target, 50, math.radians(-7*ahead.x)
+            at = target + delta * size * (1.29 + .076 * max(0, -age))
+            return at, target, 49, math.radians(-5 * ahead.x)
+        return wide
 
     def frame(self, number):
         """Sets up one frame, counted from 0. The camera moves every frame, and so does everybody who acts.
@@ -1431,6 +1754,12 @@ class Shot:
         if self.performance and not self.fight and not (self.studio.setting or {}).get("art"):
             old = exposure_frame(number, self.shot["frames"], self.performance.cue)
             drawn = self.first + self.performance.sample(number, old)
+            # A tracking camera sees even a one-frame slip at a running foot.
+            # Honour explicit timing sheets, otherwise sample a fast stride on ones.
+            if busy and not self.performance.notes.get("timing") and any(
+                    actor.person.manner == "theropod" and (actor.part.doing(self.times[here]) or {}).get("move") == "run"
+                    for actor in self.actors.values()):
+                drawn = here
         t, held = number / FPS, (drawn - self.first) / FPS
         body = self.times[drawn]
         if self.studio.place:
@@ -1461,6 +1790,12 @@ class Shot:
             self._direct(name, actor, pose, face, held)
             if self.performance:
                 self.performance.act(name, pose, face, held, number)
+                if actor.impulses and actor is not self.speaker and number not in self.performance.inserts:
+                    at, attacking, blocked, limb, _ = min(actor.impulses, key=lambda hit: abs(body-hit[0]))
+                    current = actor.part.act_at(body)
+                    lands = current["entry"].get("lands") if current and abs(current["start"]-at)<1e-4 else None
+                    fight_face(face, body-at, attacking, blocked, 1 if limb[0]=="r" else -1, lands,
+                               actor.heading(body).x, recovering=actor.last_hit==at)
             poses[name], faces[name] = pose, face
             strong = self.glow[0] is actor and "energy_glow" in self.effects.names and t >= self.glow[1]
             wind = .35
@@ -1469,7 +1804,7 @@ class Shot:
             performances.append((actor.person, face, 1.1 if strong else wind))
         self._stand(body, poses, faces)
         for person, face, wind in performances:
-            person.show(face, t, wind)
+            person.show(face, body if self.performance and self.fight else t, wind)
         for actor in self.actors.values():
             actor.holder.place(body)
         if self.performance:
@@ -1479,7 +1814,7 @@ class Shot:
         if self.trail:
             self._arc(t, body)
         at, target, fov = self.look(t)
-        if "begins" not in self.shot:
+        if "begins" not in self.shot and not self.frame_fight:
             at, target = self._decent(t, at, target)
         roll = getattr(self.look, "roll", 0.0)
         if self.performance:
@@ -1492,6 +1827,9 @@ class Shot:
             target = target.lerp(hit, .37 * push)
             fov *= 1 - .23 * push
             roll = math.radians(-3 - 6 * push)
+        if "contact_cut" in self.effects.names and not (self.performance and
+                (number in self.performance.inserts or "camera" in self.performance.notes.get("locks", ()))):
+            at, target, fov, roll = self._fight_camera(number, (at, target, fov, roll))
         if self.exchange:
             self._letters(held)
             if self.shot.get("focus_on") == "@letter":
@@ -1499,6 +1837,9 @@ class Shot:
                 at, fov = target + Vector((0, -1.6, .17)), 42
         power = .013 if "shake_strong" in self.effects.names else .005 if "shake_light" in self.effects.names else 0
         x, y = shake(t, self.jolts, power, self.shot["seed"]) if power else (0, 0)
+        if self.effects.fractures:
+            dx, dy = shake(t, (time for time, _, _ in self.effects.fractures), .018, self.shot["seed"])
+            x, y = x + dx, y + dy
         view = look_from(at, target) @ Matrix.Rotation(x, 4, "Y") @ Matrix.Rotation(y, 4, "X")
         if roll:
             view @= Matrix.Rotation(roll, 4, "Z")
@@ -1533,6 +1874,10 @@ class Shot:
         impact = self.effects.show(t, (view, fov, wide), (who.person.point("spine"), getattr(who.person, "height", 1.75 * who.size)) if t >= since else None, 1.0 if fast else 0.0,
                                                                [actor.person.head_point() for actor in self.actors.values()] if "view" in self.shot else (), camera.data.dof.focus_distance * .97 if self.studio.place and camera.data.dof.use_dof else .5)
         self.studio.scenery.hide_render = impact
+        if impact and self.performance:
+            for person, face, wind in performances:
+                if hasattr(person, "expression"):
+                    person.expression["flash"] = 1 if min(abs(t-hit) for hit,_ in self.hits) < .5/FPS else -1
         if impact and self.studio.place:  # black and white, and every line sharp
             camera.data.dof.use_dof = False
 

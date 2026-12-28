@@ -31,11 +31,12 @@ class SettingsPage(Page):
         self.billing = label("", "warning")
         fields = form()
         fields.addRow("API key", row(self.key, button("Save key", self.save_key), stretch=self.key))
-        self.studio = QCheckBox("Use Token Factory for art and shots")
+        self.studio = QCheckBox("Use Token Factory for art, shots and optional tools")
         self.studio.clicked.connect(self.choose_studio)
         fields.addRow("Director", self.studio)
         fields.addRow("", label("Sarvam 105B writes and casts. GLM-5.3 Flash designs sets and characters. "
-                                "DeepSeek V4.1 Flash plans and edits shots. Turn off to use 105B alone.", "soft"))
+                                "DeepSeek V4.1 Flash plans and edits shots. Turn off to use 105B alone for planning. "
+                                "Optional interviews, checks, searches and video reviews use credits only when sent.", "soft"))
         fields.addRow("Voice model", self.voice)
         self.rate = QLineEdit()
         self.rate.setPlaceholderText("Credits per 1,000 characters")
@@ -45,7 +46,9 @@ class SettingsPage(Page):
         sarvam.box.addLayout(fields)
         sarvam.add(self.key_state)
         sarvam.add(label("What is sent to Sarvam: your recordings, your ideas and scripts, character descriptions, and the made voices when their words are checked. "
-                         "Review still and the character workshop send confirmed images to GLM. The workshop also sends generated views for review. Videos and 3D files stay local. All voices in your films are AI-generated.", "soft"))
+                         "Review still sends confirmed images to your chosen reviewer. The workshop sends references and generated views to GLM. "
+                         "Online interviews, checks and searches send the text shown, which may include private memories. "
+                         "Only the confirmed Kimi review sends an entire selected MP4, including audio and metadata. 3D files stay local.", "soft"))
 
         blender = Panel("Blender")
         self.path = QLineEdit()

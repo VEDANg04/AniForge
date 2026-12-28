@@ -5,12 +5,12 @@ from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QIODevice, QSaveFile, Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QVBoxLayout)
 
 from .. import config
 from ..shared import formats
-from ..shared.design import check_design
+from . import casting
 from .build import Workshop, reference_png, render_source
 from .ui import TextBox, button, choose, combo, label, row
 
@@ -27,6 +27,7 @@ class Brief(QDialog):
         self.setWindowTitle("Build a rigged character")
         self.setMinimumWidth(510)
         self.reference = None
+        self.variation = None
         layout = QVBoxLayout(self)
         self.name = QLineEdit(character.get("name", ""))
         self.name.setPlaceholderText("Character name")
@@ -44,26 +45,58 @@ class Brief(QDialog):
         self.rounds = combo([(0, "No second look"), (1, "Up to one correction"), (2, "Up to two corrections")])
         choose(self.rounds, 1)
         self.rounds.setAccessibleName("Automatic correction limit")
-        self.builder = combo([(False, "Detailed body with fingers, fur, wings and expressions"), (True, "Free shapes, for things without a body, such as a walking teapot")])
+        self.builder = combo([(False, "Automatic · local assemblies or Sarvam character design"),
+                              (True, "Free shapes · design custom geometry and joints with Sarvam")])
         self.builder.setAccessibleName("How the character is built")
+        self.builder.addItem("Local Blender · text only, no credits", "local")
+        self.share = QCheckBox("Also send this reference to DeepSeek for Free shapes")
+        self.redesign = QCheckBox("Allow one extra redesign and review if corrections fail (uses credits)")
         layout.addWidget(label("Character workshop", "heading"))
         layout.addWidget(self.name)
         layout.addWidget(self.prompt)
         layout.addWidget(row(button("Choose reference…", self.choose), self.remove, self.rounds))
         layout.addWidget(self.builder)
+        layout.addWidget(self.share)
+        layout.addWidget(self.redesign)
         layout.addWidget(self.preview)
-        layout.addWidget(label("Use an original design or a reference you may use. GLM receives this brief, the selected image "
-                               "and rendered views for each review. With free shapes, DeepSeek also receives design text and geometry. "
-                               "Each request uses Sarvam credits. You choose which version to keep.", "soft"))
+        self.notice = label("", "soft")
+        layout.addWidget(self.notice)
         layout.addWidget(self.problem)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.addButton("Send and build", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.submit = self.buttons.addButton("Send and build", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.resume = self.buttons.addButton("Review drafts locally", QDialogButtonBox.ButtonRole.ActionRole)
+        self.resume.clicked.connect(lambda: self.done(2))
+        self.resume.hide()
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
+        self.builder.currentIndexChanged.connect(self.controls)
+        self.prompt.textChanged.connect(self.controls)
+        self.name.textChanged.connect(self.controls)
+        self.builder.setCurrentIndex(0 if config.settings().get("studio_models", True) else 2)
+        self.controls()
+
+    def local(self):
+        choice = self.builder.currentData()
+        return choice == "local" or (choice is False and not self.reference and
+                                     bool(casting.kind(self.name.text() + " " + self.prompt.toPlainText())))
+
+    def controls(self):
+        local = self.local()
+        self.rounds.setEnabled(not local)
+        self.redesign.setEnabled(not local)
+        self.share.setEnabled(self.builder.currentData() is True and bool(self.reference))
+        if not self.share.isEnabled():
+            self.share.setChecked(False)
+        self.submit.setText("Build locally" if local else "Send and build")
+        self.notice.setText("Local Blender uses the brief on this device. For portraits use Fit portrait locally."
+                            if local else "Use an original design or a reference you may use. GLM receives the brief, "
+                            "selected image and previews for review. Free shapes sends design text and geometry to "
+                            "DeepSeek. Each request uses Sarvam credits. Only your chosen version is applied.")
 
     def clear(self):
         self.reference = None
+        self.controls()
         self.preview.hide()
         self.remove.hide()
         self.problem.clear()
@@ -83,13 +116,24 @@ class Brief(QDialog):
             self.preview.setPixmap(thumbnail(self.reference, 150))
             self.preview.show()
             self.remove.show()
+            self.controls()
 
     def accept(self):
         if not self.name.text().strip():
             self.problem.setText("Give the character a name.")
         elif not self.reference and not self.prompt.toPlainText().strip():
             self.problem.setText("Describe a character or choose a reference.")
+        elif self.builder.currentData() == "local" and self.reference:
+            self.problem.setText("Remove the image to build locally, or use Fit portrait locally.")
+        elif not self.local() and not config.settings().get("studio_models", True):
+            self.problem.setText("Choose Local Blender or enable Token Factory in Settings.")
         else:
+            if self.local():
+                try:
+                    casting.special(self.name.text() + " " + self.prompt.toPlainText(), 0, offline=True)
+                except ValueError as exc:
+                    self.problem.setText(str(exc))
+                    return
             super().accept()
 
 
@@ -119,6 +163,8 @@ class Results(QDialog):
         both.addLayout(detail, 1)
         layout.addLayout(both)
         actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        revise = actions.addButton("Edit brief…", QDialogButtonBox.ButtonRole.ActionRole)
+        revise.clicked.connect(lambda: self.done(2))
         actions.addButton("Use this version", QDialogButtonBox.ButtonRole.AcceptRole)
         actions.accepted.connect(self.accept)
         actions.rejected.connect(self.reject)
@@ -139,6 +185,8 @@ class Results(QDialog):
 
 
 def in_short(source):
+    if source["type"] == "maker":
+        return " · ".join(source["parts"][k].replace("_", " ") for k in ("body", "hair", "outfit"))
     if source["type"] == "build":
         return f"{len(source['plan']['bones'])} bones · {len(source['plan']['forms'])} forms"
     chosen = source["design"]
@@ -146,7 +194,7 @@ def in_short(source):
 
 
 def with_character(project, actor_id, name, description, source):
-    errors = check_design(source.get("design")) if source["type"] == "design" else formats.check_build(source.get("plan"))
+    errors = formats.check_generated(source)
     if errors:
         raise ValueError(errors[0])
     return with_source(project, actor_id, name, description, source)
@@ -168,32 +216,62 @@ def with_source(project, actor_id, name, description, source):
 
 def start(page, actor=None):
     app, store = page.app, page.app.store
-    if not config.settings().get("studio_models", True):
-        return app.fail("Enable Token Factory in Settings to use the workshop.")
     if not app.has_blender():
         return app.fail("Choose Blender in Settings first.")
     project = store.project
-    dialog = Brief(page, actor or {})
-    if dialog.exec() != QDialog.DialogCode.Accepted:
+    # Drafts and reference pixels live only in this window, bound to the current project.
+    draft = getattr(page, "workshop_draft", None)
+    if draft and draft[0] is project and draft[1] is actor:
+        dialog, earlier = draft[2:]
+    else:
+        if draft:
+            draft[2].deleteLater()
+        dialog, earlier = Brief(page, actor or {}), []
+        page.workshop_draft = project, actor, dialog, earlier
+    dialog.resume.setVisible(bool(earlier))
+    action = dialog.exec()
+    if action != QDialog.DialogCode.Accepted and not (action == 2 and earlier):
         return
     name, text = dialog.name.text().strip(), dialog.prompt.toPlainText().strip()
     reference, corrections, free = dialog.reference, dialog.rounds.currentData(), dialog.builder.currentData()
+    local_name = name if dialog.local() else None
+    variation = dialog.variation
+    dialog.variation = None
+    if not local_name and not reference and casting.unfamiliar(text):
+        free = True
+    share, redesign = dialog.share.isChecked(), dialog.redesign.isChecked()
     style = project.get("style", formats.DEFAULT_STYLE)
     workshop = Workshop(app.blender())
 
     def work(tell):
-        return workshop.run(app.sarvam(), text, reference, style, corrections, lambda msg: tell(app.progress, msg), free)
+        return workshop.run(None if local_name else app.sarvam(), text, reference, style, corrections,
+                            lambda msg: tell(app.progress, msg), free is True, local_name=local_name,
+                            share_picture=share, redesign=redesign, variation=variation)
 
     def done(answer):
         if app.store is not store or store.project is not project:
             return app.fail("The project changed. No character was replaced.")
         versions, warning = answer
-        result = Results(page, versions, warning)
-        if result.exec() != QDialog.DialogCode.Accepted:
+        for version in versions:
+            version.description = text or version.description
+            version.name = name
+        earlier.extend(versions)
+        result = Results(page, earlier, warning)
+        decision = result.exec()
+        version = earlier[result.choices.currentIndex()]
+        result.deleteLater()
+        if decision == 2:
+            dialog.variation = version.variation
+            dialog.name.setText(version.name)
+            dialog.prompt.setPlainText(version.description)
+            dialog.problem.setText("Keep the required features. Describe what may change or be simplified.")
+            return start(page, actor)
+        if decision != QDialog.DialogCode.Accepted:
             return
-        version = versions[result.choices.currentIndex()]
         actor_id = actor["id"] if actor else None
-        store.apply(with_character(project, actor_id, name, text or version.description, version.source))
+        store.apply(with_character(project, actor_id, version.name, version.description, version.source))
+        page.workshop_draft = None
+        dialog.deleteLater()
         store.name_folder()
         key = actor_id or store.project["characters"][-1]["id"]
         page.missing[key] = version.missing
@@ -210,6 +288,8 @@ def start(page, actor=None):
         app.refresh()
         app.say("Character applied. Use Save Blender rig to edit it in Blender, or Undo to restore the previous design.")
 
+    if action == 2:
+        return done(([], None))
     app.run("Designing the character", work, done, stop=workshop.stop)
 
 

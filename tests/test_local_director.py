@@ -148,6 +148,29 @@ def test_reviews_timing_reuse_and_approval(tmp_path,monkeypatch):
     assert list(timeline(e["shots"]))[1][0] == p["shots"][0]["frames"]+12
 
 
+def test_hd_board_uses_separate_cut_and_preserves_approval_gates(tmp_path, monkeypatch):
+    monkeypatch.setattr("aniforge.app.review.draw_captions", lambda *a: None)
+    review = start(tmp_path)
+    plan = review.prepare()
+    review.approve_plan()
+    small = review.render(Offline())
+    review.approve_cut()
+    large = review.render(Offline(), hd_board=True)
+    assert large != small and small.is_file()
+    assert read(large.with_suffix(".json"))["resolution"] == [1920, 1080]
+    assert "cut_ok" not in review.data
+    with pytest.raises(ValueError, match="Approve the storyboard"):
+        review.render(Offline(), True)
+    edit = deepcopy(plan)
+    edit["shots"][0]["frames"] += 4
+    candidate = review.render(Offline(), proposal=edit)
+    assert read(candidate.with_suffix(".json"))["resolution"] == [1920, 1080]
+    review.confirm(False)
+    review.approve_cut()
+    final = reopen(review).render(Offline(), True)
+    assert read(final.with_suffix(".json"))["mode"] == "final"
+
+
 def test_stale_review_and_legacy(tmp_path):
     r = start(tmp_path)
     old = reopen(r)

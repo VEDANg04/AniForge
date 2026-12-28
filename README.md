@@ -103,7 +103,24 @@ Free shapes use rigid skinning, up to 24 bones and 48 geometry instructions with
 | DeepSeek V4.1 Flash | Plans mesh geometry, joints and corrections, stages actions and camera moves, proposes edits |
 | Bulbul v4 Flash, or Sarvam's latest TTS model | Speaks the lines |
 
-The Token Factory option in **Settings** is on by default. Turn it off to use 105B alone for text planning and hide image review. Each request reserves credits at that model's input and output rates. A retry makes a separate reservation.
+The Token Factory option in **Settings** is on by default. Turn it off to use 105B alone for text planning and hide the optional tools below. Each request reserves credits at that model's input and output rates. A retry makes a separate reservation.
+
+### Optional Token Factory tools
+
+These tools run only when you send a request. Opening a dialog, rendering a film or using **Direct locally** does not trigger them. Reviews, searches and conversations never approve an event, change a shot or replace a take.
+
+| Where | Model | What to expect |
+|---|---|---|
+| Idea → Director interview online | `sarvam-105b-conversations` | Edit the initial idea before sending it. Continue the interview or ask for a brief to copy back. Closing the dialog ends the session. |
+| Shots → Story continuity → Rehearse dialogue | `sarvam-105b-conversations` | Send the shown character perspective and your messages to rehearse lines. Each turn includes earlier turns in the dialog. |
+| Shots → Story continuity → Check continuity | `sarvam-prism` | Select the actor performing in the shot. Preview their line, moves and perspective. Review estimated risks of hidden knowledge, disclosure and conflicting motives. |
+| Shots → Story continuity → Search memory | `embeddinggemma-2` | Rank the selected actor’s approved history up to the shot’s story time, including earlier beliefs. Changing actors restores the normal perspective list. |
+| Shots → Search techniques online | `embeddinggemma-2` | Rank saved techniques by the meaning of a query. Only generic action, camera and effect labels accompany the query. Pick a technique, assign actors and choose Apply to use it. **Use technique** still works offline. |
+| Shots → Review still | `gemma4`, `qwen38-27b`, `deepseekv4.1-flash-1214` or the default `glm5.3-flash` | Choose a reviewer, confirm a current picture, then decide whether to copy its suggested edit. This does not change which model designs characters. |
+| Shots → Review still → Clef options | `clef` | Check a frame for anatomy, contact and framing issues, or compare two consecutive frames for changes in appearance. Draw both shots first. Scores are estimates. Verify physical contact in Blender. |
+| Export → Review MP4 with Kimi | `kimi-k3.1-pro` | Choose an MP4 up to 28 MiB. Confirm the upload for time-coded feedback on visible motion. Requires Provisioned Throughput. The app checks the authenticated model catalogue before uploading and stops if video input is unavailable. |
+
+Kimi reserves up to 213.61 credits locally because compressed file size cannot predict the number of video tokens. The app settles against reported usage. An interrupted request with unknown usage can retain the reservation. Check your Sarvam dashboard. No tool automatically switches to another reviewer on failure.
 
 The 700-credit local limit covers priced requests. Public installs use Flash. Preview access needs a private local configuration. Enter its credits per 1,000 characters in Settings. If the account owner explicitly enables account billing without a rate, speech is billed by Sarvam and counted separately in characters. The local limit cannot include those charges until you enter the rate. Check the Sarvam dashboard.
 
@@ -111,7 +128,9 @@ The 700-credit local limit covers priced requests. Public installs use Flash. Pr
 
 - Online requests can send recordings, ideas, scripts, character descriptions and generated voices for verification to Sarvam. Writing, editing and dubbing can include the current speaker’s private story perspective. Event suggestions send the idea and scene beats. Local portrait fitting, library storage and rendering do not require these calls.
 - Workshop runs send the confirmed brief and optional reference to GLM. Each visual review sends a sheet of views, including the reference when supplied. DeepSeek gets text and construction data. Images are reduced to at most 768 pixels per side and re-encoded without the original metadata. The project stores the chosen plan and portrait without the reference file. A stop cannot reverse requests already sent.
-- Blender files, textures, videos and project files stay local. **Review still** sends the single confirmed image to GLM. The app copies the pixels into a new PNG up to 768 pixels per side and omits the project text, file path, audio and original metadata. You can cancel before upload.
+- Blender files, textures and project files stay local. **Review still** sends the confirmed picture or pair to your chosen reviewer. The app copies the pixels into new PNGs up to 768 pixels per side and omits the project text, file paths, audio and original metadata.
+- Only **Review MP4 with Kimi** uploads video. The whole selected file goes to Sarvam, including any audio and metadata. Choose a clip you have permission to share. Cancel before sending to keep it local.
+- Online story checks and rehearsals can include the selected actor’s private knowledge from approved episodes. Memory search sends the query and the entries shown, excluding future events and draft proposals. Search vectors are temporary. No private history goes into the shared techniques library.
 - All voices are AI-generated.
 - The app never runs code written by a model. The app checks model answers against catalogues and numeric bounds before rendering.
 - Blender always starts with automatic scripts disabled. `.blend` imports are refused because they can contain scripts. Workshop exports are built from a fresh scene.

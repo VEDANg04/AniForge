@@ -2,6 +2,8 @@
 
 import re
 
+from ..shared import motion
+
 CATCH = r"(?:catch(?:es|ing)?|caught|grab(?:s|bed|bing)?|grasp(?:s|ed|ing)?|clasp(?:s|ed|ing)?)"
 SLIP = r"(?:slip(?:s|ped|ping)?|fall(?:s|ing)?|fell|los(?:e|es|t) (?:his|her|their) balance)"
 RECOVER = r"(?:stead(?:y|ies|ied)|exhal(?:es?|ed)|relax(?:es|ed)?|breath(?:e|es|ed) calmly)"
@@ -53,6 +55,91 @@ def roles(cast):
     names = {person["name"].casefold(): person["id"] for person in cast}
     pattern = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
     return names, re.compile(r"(?<!\w)(?:" + pattern + r")(?!\w)", re.I)
+
+
+STRIKES = {
+    "jab": "punch_jab", "punch": "punch_cross", "heavy punch": "punch_heavy",
+    "kick": "kick_high", "spin kick": "kick_spin", "spinning kick": "kick_spin",
+    "final punch": "final_blow", "flying kick": "kick_jump", "jump kick": "kick_jump",
+    "front kick": "kick_front", "sweep": "sweep", "uppercut": "uppercut",
+}
+
+
+def fight_beat(beat, cast):
+    """A short exchange in body time. Hit holds are added by the shared fight clock."""
+    text = re.sub(r'["“][^"”]*["”]', " ", beat).casefold()
+    clauses = re.split(r"\s*,?\s+(?:and\s+)?then\s+", text)
+    parts = [_strike(clause, cast) for clause in clauses]
+    if not all(parts):
+        return None
+    first = parts[0]
+    if len(parts) > 4 or any(p["visible"] != first["visible"] for p in parts):
+        raise ValueError("Use up to four attacks by the same pair per exchange. Start the next exchange with a period.")
+    actions, offset, effects = [], 0., []
+    for index, part in enumerate(parts):
+        down = part.pop("knockdown")
+        if index < len(parts)-1 and down:
+            raise ValueError("End the exchange after a knockdown. Give the fallen fighter time to rise.")
+        for action in part["actions"]:
+            actions.append(dict(action, start=round(action["start"] + offset, 4)))
+        effects.extend(part["effects"])
+        if index < len(parts)-1:
+            # Leave a short recovery, overlapping the return to guard on the next anticipation.
+            move = motion.ACTIONS[part["actions"][0]["move"]]
+            offset += max(.68, move["contact"] + (.62 if len(part["actions"]) > 1 else .46))
+    airborne = bool(re.search(r"\b(?:in mid[- ]?air|midair|airborne)\b", text))
+    if airborne and len(parts) > 1:
+        raise ValueError("Give each midair exchange its own sentence so the fighters can land.")
+    frames = parts[-1]["frames"] + round(offset*24) + 4*(len(parts)-1)
+    level = airborne or any(a["move"] in ("kick_front", "kick_spin") for a in actions)
+    return dict(first, actions=actions, frames=frames, effects=list(dict.fromkeys(effects)),
+                begins=dict.fromkeys(first["visible"], "guard"), aerial=airborne,
+                view=dict(show="all", size="whole", side="side", height="level" if level else "low",
+                          move="orbit" if len(parts)>1 or airborne else "follow",
+                          lens="normal" if level and not airborne else "wide", tilt="slight"),
+                light={"from": "front", "focus": "deep"})
+
+
+def _strike(text, cast):
+    """Cast order fixes the screen axis on a counter."""
+    names, name = roles(cast)
+    pair = list(name.finditer(text))
+    if len(pair) < 2 or len({item.group() for item in pair}) != 2:
+        return None
+    left, right = pair[:2]
+    actor, target = (names[item.group()] for item in (left, right))
+    if actor == target:
+        return None
+    verb = text[left.end():right.start()].strip().replace("-", " ")
+    phrase = re.fullmatch(r"(?:throws?|lands?) (?:a |an )?(.+) (?:at|on)", verb)
+    verb = phrase[1] if phrase else re.sub(r"(?<=ch)es$|s$", "", verb)
+    move = STRIKES.get(verb)
+    if not move or re.search(r"\b(?:if|unless|never|not|no|imagine|imagines)\b", text[:left.start()]):
+        return None
+    tail = text[right.end():]
+    receiver = re.escape(right.group())
+    defense = re.match(rf"\s*,?\s*(?:who|(?:but|and)\s+{receiver})\s+(blocks?|dodges?)\b", tail)
+    fracture = not defense and re.search(
+        r"\b(?:ground|floor|stone|pavement)\s+(?:cracks|shatters|breaks|splits)\b", tail)
+    if fracture and move not in ("kick_spin", "kick_jump", "sweep"):
+        move = "kick_spin" if move.startswith("kick") else "final_blow"
+    actions = [dict(who=actor, target=target, move=move, start=.32)]
+    if move in ("kick_jump", "kick_front", "uppercut", "sweep"):
+        actions[0]["how"] = {}
+    if defense:
+        start = .32 + motion.ACTIONS[move]["contact"] - .25
+        actions.append(dict(who=target, move=defense[1].removesuffix("s"), start=round(start, 4)))
+    down = not defense and motion.ACTIONS[move]["reaction"] in ("thrown_back", "knockdown", "swept")
+    effects = ["contact_cut", "shock_ring", "shake_light"]
+    if defense and defense[1].startswith("dodge"):
+        effects = ["contact_cut"]
+    elif down:
+        effects = ["contact_cut", "shock_ring", "dust", "impact_frame", "ground_break" if fracture else "shake_strong"]
+    pair = [key for key in names.values() if key in (actor, target)]
+    marks = {key: dict(x=.79*sign, y=0, yaw=-90*sign) for key, sign in zip(pair, (-1, 1))}
+    return dict(actions=actions, visible=pair, marks=marks, focus_on=actor, performance="rest", knockdown=down,
+                camera="low_side_track", effects=effects, gaze=0, turn=0, frames=88 if down else 48,
+                expressions={actor: "angry", target: "neutral"})
 
 
 def subject(text, verb, name, names):

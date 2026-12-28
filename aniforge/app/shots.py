@@ -1,12 +1,13 @@
 """Screen 3: the storyboard. Every line and every shot can be changed here."""
 
 from PySide6.QtCore import QSignalBlocker, Qt, QUrl
-from PySide6.QtGui import QIcon, QImage, QPixmap
+from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from .. import config
-from ..sarvam import director
+from ..sarvam import consult, director
+from ..sarvam.client import ARTIST, CLEF, STILL_MODELS
 from ..shared import effect, formats, light, motion
 from ..shared.cues import LOCAL, reading
 from ..shared.formats import CATALOGUE, full_shot
@@ -14,6 +15,7 @@ from ..shared.job import focus, takes, together
 from ..shared.view import TITLES, in_words as camera_in_words, nearest, possible, settle, tidy
 from ..voice.takes import make_take, said
 from .build import image_png
+from .consult import scores
 from .idea import SpeakButton
 from .scene import Theatre
 from .steps import in_words
@@ -181,41 +183,70 @@ class ShotsPage(Page):
         self.speak = SpeakButton(self.app, self.wish.setText, "Speak")
         self.propose = button("Propose", self.ask)
         panel.add(label("You see the change before anything happens.", "soft"), row(self.wish, self.speak.button, self.propose, stretch=self.wish), self.speak.meter)
-        self.review = button("Review still", self.review_still, tip="Send one current picture to GLM after confirmation")
-        panel.add(row(self.review))
+        self.reviewer = combo([*STILL_MODELS.items(), (CLEF, "Clef · frame checks"), ("compare", "Clef · compare previous")])
+        self.reviewer.setAccessibleName("Still reviewer")
+        self.review = button("Review still", self.review_still, tip="Preview and confirm the frames to send")
+        panel.add(row(self.reviewer, self.review, stretch=self.reviewer))
         self.column.addWidget(panel)
 
     def review_still(self):
         self.commit()
         store, shot_id = self.app.store, self.selected
         project = store.project
+        model, title = self.reviewer.currentData(), self.reviewer.currentText()
         try:
             image = review_image(store, shot_id)
+            pictures = [image]
+            if model == "compare":
+                index = [s["id"] for s in project["shots"]].index(shot_id)
+                if not index:
+                    raise ValueError("Choose a shot with a previous picture to compare.")
+                pictures.insert(0, review_image(store, project["shots"][index - 1]["id"]))
         except (ValueError, OSError) as error:
             return self.app.fail(str(error))
         dialog = QMessageBox(self)
         dialog.setWindowTitle("Review still")
-        dialog.setText("Send this picture to Sarvam GLM for feedback? This uses credits. No script or audio is sent.")
-        preview = QPixmap()
-        preview.loadFromData(image)
-        dialog.setIconPixmap(preview.scaledToWidth(280, Qt.TransformationMode.SmoothTransformation))
+        subject = "the previous and current frames" if len(pictures) == 2 else "this frame"
+        dialog.setText(f"Send {subject} to Sarvam ({title})? This uses credits. No script or audio is sent.")
+        if len(pictures) == 2:
+            preview = QPixmap(480, 160)
+            preview.fill(Qt.GlobalColor.black)
+            painter = QPainter(preview)
+            for n, data in enumerate(pictures):
+                frame = QPixmap.fromImage(QImage.fromData(data)).scaled(240, 160, Qt.AspectRatioMode.KeepAspectRatio)
+                painter.drawPixmap(n * 240, 0, frame)
+            painter.end()
+        else:
+            preview = QPixmap.fromImage(QImage.fromData(image)).scaled(280, 280, Qt.AspectRatioMode.KeepAspectRatio,
+                                                                      Qt.TransformationMode.SmoothTransformation)
+        dialog.setIconPixmap(preview)
         dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
         dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
         if dialog.exec() != QMessageBox.StandardButton.Yes:
             return
 
+        def ask(tell):
+            api = self.app.sarvam()
+            if model in (CLEF, "compare"):
+                return consult.check_still(api, pictures)
+            if model == ARTIST:
+                return director.review_still(api, image)
+            return director.review_still(api, image, model)
+
         def done(review):
             if self.app.store.project is not project or self.selected != shot_id:
                 return self.app.say("Shot changed. The review was discarded.")
+            if model in (CLEF, "compare"):
+                return scores(self, title, review)
             message = QMessageBox(self)
-            message.setWindowTitle("GLM still review")
+            message.setWindowTitle(f"{title} still review")
             message.setTextFormat(Qt.TextFormat.PlainText)
             message.setText(f"{review['observation']}\n\n{review['suggestion']}\n\nCopy the suggestion into the change field?")
             message.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
             if message.exec() == QMessageBox.StandardButton.Yes:
                 self.wish.setText(review["suggestion"])
 
-        self.app.run("Reviewing the still", lambda tell: director.review_still(self.app.sarvam(), image), done)
+        self.app.run("Reviewing the still", ask, done)
 
     def _camera_panel(self):
         """A directed shot is filmed as words say. Blender looks for the best place that fits them."""
@@ -247,6 +278,8 @@ class ShotsPage(Page):
         panel = Panel("Picture")
         panel.add(row(button("Save technique…", lambda: techniques.library(self, True)),
                       button("Use technique…", lambda: techniques.library(self, False))))
+        self.search_moves = button("Search techniques online…", lambda: techniques.library(self, False, search=True))
+        panel.add(row(self.search_moves))
         self.camera = combo(names("cameras"), self.push_shot)
         self.seconds = spin(formats.SHORTEST, formats.MAX_SHOT, self.push_shot)
         self.line_start = spin(0, formats.MAX_SHOT, self.push_shot)
@@ -631,7 +664,11 @@ class ShotsPage(Page):
         self.draw_one.setText("Draw it again" if picture else "Draw this shot")
         self.draw_one.setVisible(not fresh)
         self.draw_one.setEnabled(not self.app.worker.busy)
-        self.review.setVisible(config.settings().get("studio_models", True))
+        enabled = config.settings().get("studio_models", True)
+        self.reviewer.setVisible(enabled)
+        self.review.setVisible(enabled)
+        self.search_moves.setVisible(enabled)
+        self.search_moves.setEnabled(not self.app.worker.busy)
         self.review.setEnabled(bool(picture and fresh and not self.app.worker.busy))
         self.old.setText("" if fresh or not picture else "This picture is older than your last change.")
 

@@ -95,6 +95,13 @@ def form(shape):
         return _join((_hoop(16, .88), 0.0), (_band([(-.62, .30), (-.46, .52), (-.24, .66)], [.02, .06, .02]), 1.0))
     if shape == "shard":
         return one([(-.55, -.80), (.35, -1), (.75, .10), (.10, 1), (-.70, .35)])
+    if shape == "plume":
+        # A scalloped leading edge and two bands of reflected light.
+        points, faces, tones, solid = _cloud(((.58, 1.), (.68, .99), (.94, .93), (1., .02)), 36)
+        angle = np.arctan2(points[:,1], points[:,0])
+        points *= (1 + .10*np.sin(5*angle) + .055*np.cos(9*angle))[:,None]
+        tones = np.where(tones > .62, .92, np.where(tones > .49, .38, .05))
+        return points, faces, tones, solid
     if shape == "puff":  # smoke and dust: soft at the edge, lighter above than below, and never quite round
         points, faces, tones, solid = _cloud(((.45, .90), (.74, .48), (1.0, 0.0)), 18)
         a = np.arctan2(points[:, 1], points[:, 0])
@@ -115,6 +122,8 @@ def form(shape):
         return one(np.stack([16 * np.sin(a) ** 3, 13 * np.cos(a) - 5 * np.cos(2 * a) - 2 * np.cos(3 * a) - np.cos(4 * a)], 1) / 16)
     if shape == "ring":
         return _join((_hoop(40, .90), 0.0))
+    if shape == "pressure":
+        return _join((_hoop(144, .90), 0.0))
     return one(_round(12))  # flake, ember
 
 
@@ -147,6 +156,10 @@ class Swarm:
         self.plan, self.length, self.start, self.track, self.dry, self.floor, self.scale = plan, length, start, track, dry, floor, scale
         shape, self.moves = plan["shape"], plan["moves"]
         self.half, self.fall, self.pull, self.life, self.sheet = FORM[shape]
+        self.broken = shape == "ring" and plan.get("broken", False)
+        self.plume = shape == "puff" and plan.get("plume", False)
+        if self.broken:
+            self.life = .34
         self.half *= SIZE[plan["size"]] * (scale if track or hits else 1.0)
         self.quick, self.airy = SPEED[plan["speed"]], plan["at"] in ("air", "ground")
         self.tears = shape == "drop" and plan["at"] == "eyes"
@@ -155,6 +168,9 @@ class Swarm:
         self.soft = shape == "puff" and (self.airy or clear < 1)  # mist and breath have no edge
         if self.airy and self.soft:
             clear = .17 if plan["at"] == "ground" else .12
+        elif self.plume:
+            clear = .85
+            self.life = 1.16
         elif shape == "puff" and clear == 1:
             clear = {"bursts": .50, "hangs": .34, "swirls": .34}.get(self.moves, .50)
         self.stage = stage or ((0.0, 1.0), 60.0, 90.0)
@@ -197,7 +213,8 @@ class Swarm:
             share = np.tile(np.repeat(np.linspace(1, 0, self.steps), 2), n)
             alpha, clear = .92 * share ** 1.1, min(clear, .999)  # it fades away behind what moves
         else:
-            self.points, own, tones, solid = form("cloud" if self.soft else shape)
+            form_name = "cloud" if self.soft else "pressure" if self.broken else shape
+            self.points, own, tones, solid = form("plume" if self.plume else form_name)
             self.lift = tones if shape in ("flame", "bolt") else None
             k = len(self.points)
             points, faces = np.zeros((n * k, 3)), [tuple(i + o for i in face) for o in range(0, n * k, k) for face in own]
@@ -301,6 +318,10 @@ class Swarm:
             heaps = max(3, len(c) // 5)
             angle = (np.floor(c[:, 0] * heaps) + .5 + .55 * (c[:, 5] - .5)) / heaps * TAU
             way, begin = np.stack([np.cos(angle), np.sin(angle), .10 + .30 * up], 1), 1.9 * self.quick ** .5 * (.25 + .85 * c[:, 4])
+            if self.plume:
+                # Roll out over the shattered rim, then curl up behind the fallen actor.
+                begin = 4.6 + 3.2*c[:,4]
+                way[:,2] = (.05+.27*up) * np.clip(.75 + way[:,1], .18, 1.)
         begin = begin * max(.45, self.scale) * (.12 if self.tears else 1)
         run = (1 - np.exp(-drag * age)) / drag
         at = self.origins + (way * begin[:, None] + self.push) * run[:, None]
@@ -328,6 +349,9 @@ class Swarm:
         speed = way * (begin * np.exp(-drag * age))[:, None] - np.array((0, 0, 1.0)) * (pull * age)[:, None]
         if cloud:  # near the lens it would be a wall
             size = size * (.62 + .38 * c[:, 7])
+            if self.plume:
+                size *= np.clip(.85 + .74*way[:,1], .34, 1.26)
+                at[:,2] += .23*share**2
         return at, size, speed
 
     def _waves(self, t):
@@ -392,7 +416,10 @@ class Swarm:
             a, b = np.where(low, (1.0, 0, 0), a), np.where(low, (0, 1.0, 0), b)
             at = np.where(low, at * (1, 1, 0) + (0, 0, .03), at)
         if self.plan["shape"] == "puff" and not self.airy:  # wisps, wider than they are high
-            a, b = a * (1.0 + .9 * c[:, 6])[:, None], b * (.95 - .30 * c[:, 6])[:, None]
+            if self.plume:
+                a, b = a * (1.18+.26*c[:,6])[:,None], b * (1.11+.19*c[:,6])[:,None]
+            else:
+                a, b = a * (1.0 + .9 * c[:, 6])[:, None], b * (.95 - .30 * c[:, 6])[:, None]
         if self.airy and self.soft:  # banks of mist
             a, b = a * 9, b * (2.6 if self.plan["at"] == "ground" else 5)
             at = at + up * (half * (2.4 if self.plan["at"] == "ground" else 0))[:, None]  # it lies on the ground and does not stick in it
@@ -400,9 +427,30 @@ class Swarm:
         if self.plan["shape"] == "flame" and self.births is not None:  # the bright core burns out first
             core = np.clip(1.15 - 1.9 * np.clip((t - self.births) / self.life, 0, 1), 0, 1)
             points *= 1 - self.lift[None, :, None] * (1 - core[:, None, None])
-        if self.plan["shape"] == "ring":
+        if self.plume:
+            angle = np.arctan2(self.points[:,1], self.points[:,0])
+            age = np.clip(t-self.births, 0, self.life)[:,None]
+            points *= (1+.12*np.sin(4*angle+age*8+TAU*c[:,4:5]))[...,None]
+        if self.broken:
+            # Two staggered sweeps peel away from the contact. A gap at either
+            # side keeps the line of the arm readable through the impact hold.
+            n = len(self.points)//2
+            angle = np.linspace(0, TAU, n, endpoint=False)
+            phase = np.clip((t-self.births)/self.life, 0, 1)[:,None]
+            turn = angle + .27*phase + .68*c[:, 2:3]
+            radius = 1 + .045*np.sin(5*turn) + .016*np.cos(13*turn)
+            taper = np.maximum(0, np.sin(4*turn+.82) + .38*np.sin(9*turn))
+            taper *= np.sin(angle)**2
+            width = self.wall[:,None]*taper*.67
+            points[:, :n] *= radius[...,None]
+            points[:, n:] *= ((radius-width)/.90)[...,None]
+        elif self.plan["shape"] == "ring":
             points[:, len(self.points) // 2:] *= ((1 - self.wall) / .90)[:, None, None]
         where = at[:, None] + a[:, None] * (points[..., 0] * half[:, None])[..., None] + b[:, None] * (points[..., 1] * half[:, None])[..., None]
+        if self.broken:
+            # Keep the pressure wave behind the fighters, even when a long
+            # lens brings the foreground cheek across its widening rim.
+            where += (where-eye)*(.34/np.maximum(away,.1))[:,None,None]
         if self.plan["shape"] == "puff" and not self.airy:  # a cloud lies in front of a leg, and is not cut by it
             where = where + back * np.minimum(.36, away * .16)[:, None, None]
         if self.lift is not None:  # all bright cores lie in front of all dark edges
