@@ -28,7 +28,8 @@ def voice_for(sarvam, character):
             return chosen
     if not choices:
         raise ValueError(f"There is no voice for {character['name']}'s language yet.")
-    body = (character.get("source") or {}).get("parts", {}).get("body")
+    source = character.get("source") or {}
+    body = source.get("parts", {}).get("body") or {"woman": "female", "girl": "female", "man": "male", "boy": "male"}.get(source.get("design", {}).get("body"))
     return next((voice for voice in choices if body and sarvam.voice.bodies.get(voice) == body), choices[0])
 
 
