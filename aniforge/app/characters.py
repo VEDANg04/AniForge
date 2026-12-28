@@ -5,15 +5,15 @@ import shutil
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import QCheckBox, QColorDialog, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QColorDialog, QFileDialog, QGridLayout, QInputDialog, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from ..config import write_json
-from ..sarvam import designer, director
+from ..sarvam import director
 from ..shared.cues import translation_source
 from ..shared.formats import CATALOGUE, DEFAULT_STYLE, LANGUAGES, chosen_take
 from ..shared.job import design_inputs, digest
 from ..voice.takes import audition, saved_voice, resolve_sample, make_take
-from . import vrm, workshop, portrait
+from . import vrm, workshop, portrait, casting
 from .design_form import DesignForm
 from .scene import Poster, colour_of
 from .steps import without_look
@@ -70,7 +70,9 @@ class Card(Panel):
         self.description = TextBox(76, "A young guard with short silver hair, red scarf, serious eyes.")
         self.description.setAccessibleName("Description of the character")
         self.description.left.connect(lambda: self.change(description=self.description.toPlainText().strip()))
-        self.make = button("Make from the description", self.create, main=True, tip="Any person, animal, dragon, robot or spirit. One request to Sarvam")
+        self.make = button("Make from the description", self.create, main=True,
+                           tip="Use local assemblies for supported shapes. Other designs use Sarvam credits. "
+                               "Choose Build with review for an offline preview or custom rig.")
         self.choose = button("Use humanoid maker", self.ask, tip="The simpler parts of the first version")
         self.load = button("Import...", self.import_file, tip="A character from a .vrm file whose licence allows your film")
         self.missing = label("", "soft")
@@ -108,7 +110,7 @@ class Card(Panel):
             self.colours[name] = button("", lambda name=name: self.pick_colour(name))
             parts.addRow(item["label"], self.colours[name])
         self.add(self.maker)
-        self.form = DesignForm(lambda design: self.change(source={"type": "design", "design": design}))
+        self.form = DesignForm(lambda design: self.change(source={**self.character["source"], "design": design}))
         self.add(self.form)
         self.box.addStretch(1)
 
@@ -121,19 +123,19 @@ class Card(Panel):
             self.app.refresh()
 
     def set_parts(self, parts):
-        self.change(source={"type": "maker", "parts": parts})
+        self.change(source={"type": "maker", "parts": parts, "shape_seed": casting.fresh_seed()})
 
     def push(self):
         source = self.character.get("source") or {}
         parts = {**default_parts(), **source.get("parts", {}), **{slot: box.currentData() for slot, box in self.slots.items()},
                  "pieces": [p for p, box in self.pieces.items() if box.isChecked()], **{n: w.value() / 100 for n, w in self.sliders.items()}}
-        self.set_parts(parts)
+        self.change(source={**source,"type":"maker","parts":parts})
 
     def pick_colour(self, name):
         parts = {**default_parts(), **(self.character.get("source") or {}).get("parts", {})}
         colour = QColorDialog.getColor(QColor(parts[name]), self, MENU["colours"][name]["label"])
         if colour.isValid():
-            self.set_parts({**parts, name: colour.name()})
+            self.change(source={**self.character["source"],"parts":{**parts, name: colour.name()}})
 
     def translate(self):
         store = self.app.store
@@ -195,13 +197,15 @@ class Card(Panel):
             return self.app.fail("Describe the character first.")
         self.change(description=text)
 
+        name, style = self.character["name"], self.app.store.project.get("style", DEFAULT_STYLE)
         def done(answer):
-            self.page.missing[self.id] = answer["not_available"]
-            self.change(source={"type": "design", "design": answer["design"]})
+            source, self.page.missing[self.id] = answer
+            self.change(source=source)
             self.app.refresh()
             self.page.draw([self.id])
 
-        self.app.run("Designing the character", lambda tell: designer.design_character(self.app.sarvam(), text), done)
+        self.app.run("Designing the character", lambda tell: casting.from_brief(
+            None if casting.kind(name+" "+text) else self.app.sarvam(), text, style, name), done)
 
     def ask(self):
         text = self.description.toPlainText().strip()
@@ -364,7 +368,10 @@ class CharactersPage(Page):
         if not ok or not name.strip():
             return
         store = self.app.store
-        source = {"type": "maker", "parts": default_parts()}
+        seed = casting.fresh_seed()
+        parts = default_parts()
+        casting.proportions(parts, "", store.project.get("style", DEFAULT_STYLE), seed)
+        source = {"type": "maker", "parts": parts, "shape_seed": seed}
         store.apply(workshop.with_source(store.project, None, name.strip(), "", source))
         store.name_folder()
         self.app.refresh()
@@ -384,15 +391,19 @@ class CharactersPage(Page):
             return self.app.fail(f"Describe {empty['name']} first.")
 
         def made(character_id, answer):
-            self.missing[character_id] = answer["not_available"]
-            store.change_character(character_id, source={"type": "design", "design": answer["design"]})
+            source, self.missing[character_id] = answer
+            store.change_character(character_id, source=source)
             self.app.refresh()
 
         def work(tell):
-            sarvam = self.app.sarvam()
+            sarvam = None
             for character in todo:
                 tell(self.app.progress, f"Designing the look of {character['name']}")
-                tell(lambda pair: made(*pair), (character["id"], designer.design_character(sarvam, character["description"])))
+                if sarvam is None and not casting.kind(character["name"]+" "+character["description"]):
+                    sarvam = self.app.sarvam()
+                answer = casting.from_brief(sarvam, character["description"],
+                                            store.project.get("style",DEFAULT_STYLE), character["name"])
+                tell(lambda pair: made(*pair), (character["id"], answer))
 
         self.app.run("Designing the look", work, lambda _: (self.app.refresh(), self.draw([c["id"] for c in todo])))
 

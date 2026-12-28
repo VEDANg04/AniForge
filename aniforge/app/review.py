@@ -20,6 +20,7 @@ from .captions import draw_captions
 from .direction import RENDER_VERSION, changes, compile_cut, designs, identity, plan
 from .series import database
 from .drawing_library import stamp
+from . import casting
 from .store import Store
 
 VIEWS = ("front", "side", "back", "reverse", "angle", "face", "turn", "profile", "high", "low", "fear", "resolve", "relief")
@@ -225,6 +226,10 @@ class Review:
                 if visible != {c["id"] for c in plan["cast"]} or set(plan["places"]) != {s["place"] for s in plan["shots"]}:
                     raise ValueError("Show each asset in a shot before approving reuse.")
                 state["library"].update({identity(c["name"]): c for c in plan["cast"]})
+                for c in plan["cast"]:
+                    family = c["source"].get("assembly")
+                    if part := casting.recipe(family,c["source"]):
+                        state["library"]["rig/"+family] = part
                 state["library"].update({"place/" + key: value for key, value in plan["places"].items()})
                 for shot in plan["shots"]:
                     if "drawing_art" in shot:

@@ -173,7 +173,7 @@ class Sarvam:
         if model == ARTIST:
             max_tokens += 1600  # GLM bills its reasoning from the same output allowance.
         if picture is not None:
-            if model not in STILL_MODELS or name not in ("review", "design", "inspect", "character"):
+            if model not in STILL_MODELS or name not in ("review", "design", "inspect", "character", "construct"):
                 raise ValueError("Still review requires the studio models and a PNG.")
         content = self._complete(model, name, messages, max_tokens, purpose, schema=schema, picture=picture)
         try:

@@ -717,29 +717,52 @@ def _far(place):
         if what in ("mountains", "cliffs"):
             for layer in range(3 if what == "mountains" else 2):
                 far, high = (125, 100, 82)[layer], big * (34, 24, 14)[layer] * (1 if what == "mountains" else .62)
-                steps = 74 - 8 * layer
+                steps = (74 - 8 * layer) * (7 if what == "mountains" else 1)
                 angle = np.linspace(-2.2, 2.2, steps)
                 jag = sum(np.abs(np.sin(angle * k + rng.uniform(0, 6))) * m for k, m in ((2.3, .42), (5.1, .27), (11.3, .15), (23, .08))) + rng.uniform(-.03, .05, steps)
                 if what == "cliffs":
                     jag = np.round(jag * 4) / 4 + rng.uniform(-.02, .02, steps)
+                else:
+                    jag += .019*np.sin(59*angle+layer) + .009*np.sin(112*angle)
+                    jag = np.convolve(np.pad(jag, 1, mode="edge"), [.2,.6,.2], mode="valid")
                 high = high * (.35 + jag)
+                if what == "mountains":
+                    high *= .64
                 rows = []
                 for share, out in ((1.0, 0), (.66, -5), (.30, -13), (0, -24)):
                     z = base + high * share * (1 + (rng.uniform(-.12, .12, steps) if 0 < share < 1 else 0))
                     r = far + out + (rng.uniform(-2.5, 2.5, steps) if 0 < share < 1 else 0)
-                    rows.append(np.stack([np.sin(angle) * r, np.cos(angle) * r, z], 1))
+                    fold = angle
+                    if what == "mountains":
+                        fold = angle + (1-share)*(.084*np.sin(5*angle+layer) + .027*np.cos(13*angle))
+                    rows.append(np.stack([np.sin(fold) * r, np.cos(fold) * r, z], 1))
                 points, faces = sheet(rows)
                 tones = rng.uniform(.88, 1.08, len(faces))
+                if what == "mountains":
+                    # Group the crags into broad planes of light rather than colouring
+                    # individual triangles all the way from summit to base.
+                    slope = np.gradient(jag)
+                    groups = np.hanning(23)
+                    ridge = np.convolve(slope, groups/groups.sum(), mode="same")
+                    sun = np.clip(.93 + 2.6*ridge[:-1], .83, 1.04)
+                    tones = np.concatenate([sun, .53*sun+.45, .12*sun+.91])
                 air = np.array([*place.mood.air[:3], 0]) * (.50 - .15 * layer)
                 paint = tone * (.50 + .15 * layer) + air
                 tris = np.concatenate([faces[:, [0, 1, 2]], faces[:, [0, 2, 3]]])
-                kit.add((points, tris[:, ::-1], np.concatenate([tones, tones * .90])), paint)
+                surface = "ridge" if what == "mountains" else "matte"
+                if what == "mountains":
+                    mist = .34*np.clip(1-points[:,2:3]/(high.mean()*.83), 0, 1)**2
+                    paint = paint*(1-mist) + np.array([*place.mood.air[:3],0])*mist
+                kit.add((points, tris[:, ::-1], np.concatenate([tones, tones * (.98 if what=="mountains" else .90)])), paint, surface)
                 if row["snow"]:
-                    cap = [rows[0] + (0, 0, .05), rows[0] * .42 + rows[1] * .58 + (0, 0, .25)]
-                    cap[1][:, 2] += rng.uniform(-1.6, 1.6, steps) * big
+                    snow = rng.uniform(.08, .62, (steps,1))
+                    snow *= np.clip((jag[:,None]-.47)*2, .04, 1.)
+                    if what == "mountains":
+                        snow *= np.clip(.48 + 12*ridge[:,None] + .28*np.sin(43*angle[:,None]), .03, 1.36)
+                    cap = [rows[0] + (0, 0, .05), rows[0]*(1-snow) + rows[1]*snow + (0, 0, .12)]
                     cap = [c * (.996, .996, 1) for c in cap]
                     p, q = sheet(cap)
-                    kit.add((p, q[:, ::-1]), blend("#f4f8ff", place.mood.air[:3] + (0,), .22 - .05 * layer))
+                    kit.add((p, q[:, ::-1]), blend("#f4f8ff", place.mood.air[:3] + (0,), .22 - .05 * layer), surface)
         elif what in ("hills", "dunes", "fields"):
             for layer in range(3):
                 far, high = (96, 72, 52)[layer], big * (13, 9, 5)[layer] * (.7 if what != "hills" else 1)

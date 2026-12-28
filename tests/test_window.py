@@ -502,7 +502,7 @@ def test_the_red_button_leads_from_an_idea_to_the_voices(qt, window, monkeypatch
     script = {"title": film["title"], "shots": film["shots"], "lines": [{**line, "take": None, "takes": []} for line in film["lines"]],
               "characters": [{**c, "description": "A guard", "source": None} for c in film["characters"]]}
     monkeypatch.setattr(director, "write_script", lambda *a, **kw: script)
-    monkeypatch.setattr(designer, "design_character", lambda *a: {"design": design.blank(stance="person", like="human", covering="skin"), "not_available": []})
+    monkeypatch.setattr(designer, "design_character", lambda *a, style: {"design": design.blank(stance="person", like="human", covering="skin"), "not_available": []})
     window.new_project()
     window.do_next()
     assert "Describe the scene" in window.message.text() and not window.worker.busy  # nothing written yet
@@ -879,11 +879,13 @@ def test_words_become_a_creature_that_can_be_changed_by_hand(qt, window, monkeyp
     window.show_page("Characters")
     card = window.pages["Characters"].cards["tara"]
     dragon = design.blank(like="dragon", covering="scales", wings="leather")
-    monkeypatch.setattr(designer, "design_character", lambda *a: {"design": dragon, "not_available": [{"asked": "a hat", "nearest": "horns"}]})
+    monkeypatch.setattr(designer, "design_character", lambda *a, style: {"design": dragon, "not_available": [{"asked": "a hat", "nearest": "horns"}]})
     card.description.setPlainText("A shy dragon with a hat")
     card.make.click()
     wait(qt, window)
-    assert card.character["source"] == {"type": "design", "design": dragon} and card.missing.text().endswith("a hat (nearest: horns)")
+    seed = card.character["source"]["shape_seed"]
+    assert card.character["source"] == {"type": "design", "design": dragon, "shape_seed": seed}
+    assert card.missing.text().endswith("a hat (nearest: horns)")
     assert card.character["description"] == "A shy dragon with a hat" and window.store.problems() == [] and window.store.build("preview")
     fields, rows = card.form.fields, card.form.rows
     assert not card.form.isHidden() and not rows.isRowVisible(fields["outfit"]) and rows.isRowVisible(fields["muzzle"])
@@ -893,6 +895,7 @@ def test_words_become_a_creature_that_can_be_changed_by_hand(qt, window, monkeyp
     choose(fields["stance"], "bird")  # the head of a dragon does not go with it, so the first bird is taken
     card.form.push()
     now = card.character["source"]["design"]
+    assert card.character["source"]["shape_seed"] == seed
     assert (now["manner"], now["size"], now["stance"], now["like"]) == ("shy", 2.2, "bird", "eagle") and window.store.problems() == []
     choose(fields["stance"], "person")
     card.form.push()
@@ -946,6 +949,33 @@ def test_workshop_preview_cancel_apply_and_undo(qt, window, monkeypatch, tmp_pat
     assert window.pages["Idea"].keep_builds.isChecked()
     window.undo_action.trigger()
     assert not window.store.project["characters"]
+
+
+def test_cancel_and_reopen_workshop_draft_without_charges(window, monkeypatch, qt):
+    from PySide6.QtWidgets import QDialog
+    from aniforge.app import workshop
+    from test_workshop import Renderer
+    window.new_project()
+    window.show_page("Characters")
+    page = window.pages["Characters"]
+    monkeypatch.setattr(window, "has_blender", lambda: True)
+    monkeypatch.setattr(window, "blender", Renderer)
+    monkeypatch.setattr(window, "sarvam", lambda: pytest.fail("Local mode opened a service"))
+    def fill(dialog):
+        dialog.name.setText("Koru")
+        dialog.prompt.setPlainText("walking teapot")
+        assert dialog.local() and not dialog.share.isChecked()
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(workshop.Brief, "exec", fill)
+    replies = iter((QDialog.DialogCode.Rejected, QDialog.DialogCode.Accepted))
+    monkeypatch.setattr(workshop.Results, "exec", lambda _: next(replies))
+    page.build.click()
+    wait(qt, window)
+    assert not window.store.project["characters"]
+    monkeypatch.setattr(workshop.Brief, "exec", lambda _: 2)
+    page.build.click()
+    assert not window.failures
+    assert window.store.project["characters"][0]["source"]["assembly"] == "vessel"
 
 
 def test_local_ensemble_and_blocking_ui(window, monkeypatch):

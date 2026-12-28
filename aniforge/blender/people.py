@@ -186,6 +186,13 @@ class Body:
                     turns[bone], places[bone] = carried, begin
                 places[end] = tip
                 turns[end] = carried
+                if parent == "chest" and getattr(self, "impact", False) and pose.get(hand+"_roll"):
+                    # The palm normal in _hands is perpendicular to the rest forearm.
+                    # Rotate about the solved forearm so the wrist does not leave its target.
+                    axis = (tip-joint).normalized()
+                    palm = carried @ ((rest[end]-rest[lower]).cross(FORWARD).normalized()*sign)
+                    angle = math.atan2(axis.dot(palm.cross(-UP)), palm.dot(-UP))
+                    turns[end] = Quaternion(axis, angle*pose[hand+"_roll"]) @ carried
                 if parent == "hips":
                     # On the ground the sole decides how the foot stands. In the air the foot belongs to the shin.
                     free = min(1, max(0, (spot[2] - .03) / .22, tipped(pose) / 40))
@@ -238,7 +245,9 @@ class Body:
         self.apply()
         now = self.point("chest")
         moved = (now - self.last[0]) / max(1e-3, t - self.last[1]) if self.last and t > self.last[1] else Vector((0, 0, 0))
-        self.last, self.speed = (now, t), self.speed.lerp(moved, .6) if moved.length < 12 else self.speed
+        if not self.last or t != self.last[1]:
+            self.speed = self.speed.lerp(moved, .6) if moved.length < 12 else self.speed
+        self.last = (now, t)
         self.express(face)
         self.flow(t, self.facing, wind)
 
@@ -441,6 +450,7 @@ class Person(Body):
         self.finish = STYLE.get("name") if not self.light else None
         self.cinematic = character.get("cinematic", False) or "portrait" in character["source"]["parts"]
         self.parts = parts = character["source"]["parts"]
+        self.fresh_drawing = type(character["source"].get("shape_seed")) is int
         self.fit = parts.get("portrait", {})
         self.id, self.where = character["id"], collection
         # Old projects keep their original strand pattern. A new design carries its own geometry.
@@ -463,20 +473,29 @@ class Person(Body):
         self.male, self.shape = parts["body"] == "male", shape
         self.build = parts.get("build", 1.0)
         self.impact = STYLE.get("directed") and STYLE.get("name") == "impact" and not self.fit
-        if self.impact:
-            # Use the ribcage section at the chest joint, allowing for cloth compression.
-            self.chest_depth = np.interp(shape["chest"], [row[0] for row in shape["torso"]],
-                                         [depth*self.build-offset for _, _, depth, offset in shape["torso"]]) * .91
         rest = self._joints(shape)
         armature = self._skeleton(rest)
         super().__init__(armature, {name: name for name in rest if name not in ("leftToes", "rightToes")}, rest)
         self.scale = parts.get("height", 1.0)
         armature.scale = (self.scale,) * 3
         self._colours()
+        self.hem = None
         self._body()
         self._head()
         self._hair()
         self._pieces()
+        if character["source"].get("scabbard") is True:
+            # A sheathed sword follows the belt through a turn. Keep the hands free.
+            hip = np.array(self.rest["hips"])
+            for name, colour, width, path in (
+                ("scabbard", "#212744", .024, [(.17, -.09, .03), (.28, .16, -.22), (.46, .43, -.47)]),
+                ("grip", "#41344c", .019, [(.115, -.22, .16), (.17, -.09, .03)]),
+                ("guard", "#fbc367", .016, [(.11, -.095, .004), (.225, -.095, .065)]),
+                ("cap", "#fbc367", .021, [(.11, -.23, .17), (.119, -.212, .152)]),
+            ):
+                shape = tube(hip + np.array(path), [width] * len(path), 10)
+                obj = mesh_object(self.id + " " + name, *shape, toon(name, linear(colour)), where=self.where)
+                self.dress(obj, {"hips": 1.0})
         if self.fit:
             self._portrait_details()
         if character.get("eye_patch"):
@@ -553,7 +572,10 @@ class Person(Body):
         if "gloves" in self.parts["pieces"]:
             zones.append(("glove", colour["piece_colour"], CLOTH_SHADE, None))
         self.skin = toon(f"{self.id} skin", colour["skin_colour"], SKIN_SHADE, .25, zones, skin=True)
-        self.cloth = toon(f"{self.id} cloth", cloth, zones=[("trim", trim, CLOTH_SHADE, None)])
+        bands = [("trim", trim, CLOTH_SHADE, None)]
+        if self.impact:
+            bands.insert(0, ("pleat", tint(cloth, .58), CLOTH_SHADE, None))
+        self.cloth = toon(f"{self.id} cloth", cloth, zones=bands)
         self.piece = toon(f"{self.id} pieces", colour["piece_colour"])
         hair = colour["hair_colour"]
         shine = tuple(min(1, c * 1.25 + .10) for c in hair[:3]) + (1,)
@@ -597,7 +619,15 @@ class Person(Body):
             length = (.074, .082, .075, .061)[i]
             relaxed.append(tube([spot(.04 + length * t, y * (1 + .48 * t), -.005 + .015 * t * t)
                                  for t in np.linspace(0, 1, 6)], [size, size, size, size * .94, size * .8, size * .45], 10))
-            shapes.append(tube([spot(*p) for p in ((.040, y, -.008), (.066, y, -.009), (.080, y, .004), (.078, y, .020), (.060, y, .028), (.046, y, .022))], [size] * 6, 10))
+            if self.impact:
+                # Fold the middle phalanges against the palm. Stagger the
+                # knuckles, with the little finger tucked below the index.
+                end = (.078, .079, .074, .067)[i]
+                path = [(.04,-.008), (end-.012,-.010), (end,.002),
+                        (end-.003,.018), (end-.016,.021), (.051,.011)]
+                shapes.append(tube([spot(d,y,h) for d,h in path], [size*1.11]*6, 10))
+            else:
+                shapes.append(tube([spot(*p) for p in ((.040, y, -.008), (.066, y, -.009), (.080, y, .004), (.078, y, .020), (.060, y, .028), (.046, y, .022))], [size] * 6, 10))
         shapes.append(tube([spot(*p) for p in ((.012, .026, .006), (.034, .040, .016), (.056, .034, .032), (.066, .012, .036))], [.013 * big, .0125 * big, .0115 * big, .0095 * big], 10))
         relaxed.append(tube([spot(*p) for p in ((.012, .026, .006), (.032, .045, .015), (.047, .055, .02), (.062, .061, .024))],
                             [.013 * big, .0125 * big, .0115 * big, .008 * big], 10))
@@ -799,9 +829,23 @@ class Person(Body):
             attributes["panel"] = attributes["piping"] = np.full(len(points), -1.)
             attributes["cloth"] = np.maximum(cloth, neck + .015 - points[:, 2])
         skin = mesh_object(f"{self.id} body", points, faces, self.skin, attributes=attributes, where=self.where)
-        self.dress(skin, self.weights(points))
+        self.body_mesh = self.dress(skin, self.weights(points))
         if o["skirt"] and not self.fitting.get("coat"):
             self._skirt(*o["skirt"])
+
+    def chest_depth(self, toward):
+        """Measure the posed ribcage from inside, before the outer ink shell."""
+        self.apply()
+        bpy.context.view_layer.update()
+        body = self.body_mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        local = body.matrix_world.inverted_safe()
+        origin = local @ self.point("chest")
+        hit, point, _, _ = body.ray_cast(origin, local.to_3x3() @ toward)
+        if hit:
+            return (body.matrix_world.to_3x3() @ (point-origin)).length
+        # Use the ribcage section at the chest joint, allowing for cloth compression.
+        return np.interp(self.shape["chest"], [row[0] for row in self.shape["torso"]],
+                         [d*self.build-offset for _, _, d, offset in self.shape["torso"]]) * self.scale
 
     def _skirt(self, length, flare):
         rows, n, b = 9, 40, self.build
@@ -816,7 +860,15 @@ class Person(Body):
             trim.append(np.maximum(.018 - (1 - f) * (length + .06), np.array([.01 if i in (0, n - 1) else -.012 for i in range(n)])))
         faces = [(r * n + i, (r + 1) * n + i, (r + 1) * n + i + 1, r * n + i + 1) for r in range(rows - 1) for i in range(n - 1)]
         points = np.concatenate(points)
-        skirt = mesh_object(f"{self.id} skirt", points, faces, self.cloth, attributes={"trim": np.concatenate(trim)}, where=self.where)
+        attributes = {"trim": np.concatenate(trim)}
+        if self.impact:
+            fall = np.repeat(np.linspace(0, 1, rows), n)
+            phase = np.tile(angle, rows)
+            # Fan the shadow wedges toward the loose edge.
+            attributes["pleat"] = np.cos(phase*8 + .65*fall) - 1.15 + fall*.64
+        skirt = mesh_object(f"{self.id} skirt", points, faces, self.cloth, attributes=attributes, where=self.where)
+        if self.impact:
+            self.hem = skirt, points, fall, phase
         f = np.clip((top - points[:, 2] - .05) / .40, 0, 1) ** .8 * .82
         left = np.clip(.5 + points[:, 0] / .16, 0, 1)
         self.dress(skirt, {"hips": 1 - f, "leftUpperLeg": f * left, "rightUpperLeg": f * (1 - left)}, open_edge=True)
@@ -1475,7 +1527,8 @@ class Person(Body):
                     rings.append(tube(path, [(thick * .75, thick)] * 41, 12, False))
                 self.dress(mesh_object(f"{self.id} scarf", *join(rings), self.piece, where=self.where), {"chest": .6, "neck": .4})
             for offset, length, width in ((.030, .62, .052), (-.012, .50, .045)):
-                self.tails.append(self._cloth(f"{self.id} tail", (offset, .085, neck + .004), length, width, 12, 3))
+                self.tails.append(self._cloth(f"{self.id} tail", (offset, .085, neck + .004), length,
+                                              width*(1.45 if self.impact else 1), 12, 3))
         if "cape" in pieces:
             self.cape = self._cloth(f"{self.id} cape", (0, .085, neck - .035), .98, .40, 12, 13)
             angle = np.linspace(0, 2 * np.pi, 41)
@@ -1544,11 +1597,33 @@ class Person(Body):
             forelock += np.clip(np.cross(spin, (0., -.085, -.05))*.045, -.035, .035)
         if self.impact:
             self.cel_drift = rotation @ Vector(self.spring("forelock", forelock, t, 23))
+            if self.hem:
+                self._flare(t)
         self.last_head = t, rotation
         displacement = np.broadcast_to(displacement, self.hair_rest.shape)
         move_points(self.hair_object, self.hair_rest + self.hair_flex * self.spring(self.hair_object, displacement, t, 24))
         for cloth in [*self.tails, *([self.cape] if self.cape else [])]:
             self._hang(cloth, t, wind)
+
+    def _flare(self, t):
+        """Follow the hips in rest space, so the leg weights still lift each panel."""
+        skirt, rest, fall, phase = self.hem
+        hips = self.world.to_quaternion() @ self.turns["hips"]
+        local = hips.inverted() @ self.speed / self.scale
+        # The lag of the hip axis gives a signed rotation without a wrap at 360 degrees.
+        front = np.array(hips @ FORWARD)
+        spin = np.clip(np.cross(front, self.spring("hip axis", front, t, 19))[2], -.9, .9)
+        drag = self.spring("hem drag", np.clip(-.027*np.asarray(local)[:2], -.081, .081), t, 19)
+        flex = fall**1.65
+        a = phase + spin*flex*.55
+        radial = np.stack((np.cos(a), np.sin(a)), axis=1)
+        spread = flex*(.036*abs(spin)+.014*np.sin(phase*8+.65*fall) + .007*np.sin(phase*3+t*5))
+        trail = np.maximum(-.01, radial @ drag)
+        points = rest.copy()
+        points[:,:2] += (spread+flex*trail)[:,None]*radial
+        points[:,:2] += .084*(a-phase)[:,None]*np.stack((-radial[:,1], radial[:,0]), axis=1)
+        points[:,2] += flex*(.032*abs(spin)+.39*trail+.007*np.sin(5*phase+6*t))
+        move_points(skirt, points)
 
     def _hang(self, cloth, t, wind):
         rows, columns, scale = cloth["rows"], cloth["columns"], self.scale
@@ -1558,6 +1633,9 @@ class Person(Body):
         at = self.world @ (self.places["chest"] + self.turns["chest"] @ (cloth["anchor"] - rest))
         broad = cloth is self.cape
         step, points = cloth["length"] * scale / (rows - 1), []
+        if self.impact and not broad:
+            self._scarf(cloth, at, across, behind, t, wind, step)
+            return
         for r in range(rows):
             f = r / (rows - 1)
             half = cloth["width"] * scale * ((.36 + .30 * f ** .7) if broad else .5 * (1 - .25 * f))
@@ -1568,14 +1646,39 @@ class Person(Body):
                 points.append(at + across * (q * half) + behind * ((fold + wrap) * scale))
             swing = math.sin(t * 4.2 - r * .62 + cloth["phase"])
             way = Vector((0, 0, -1)) + behind * ((.10 if broad else .42) + wind * (.30 + .35 * swing) * (.5 + f)) + across * (.10 * math.sin(t * 2.7 - r * .5)) - self.speed * (.13 if broad else .30)
-            if self.impact and not broad:
-                # Keep the root clear of the shoulder. A travelling fold follows the lunge.
-                gust = min(1., self.speed.length*.33)
-                way += behind*(.65*(1-f)**2 + .17*swing) + UP*gust*(.56 + .42*math.sin(t*14-5*f+cloth["phase"]))
-                way -= self.speed * (.22*f)
             at = at + way.normalized() * step
             at.z = max(at.z, .02)
         if self.fitting:
             points = np.asarray(points).reshape(rows, columns, 3)
             points = (points[0] + self.spring(cloth["thing"], points-points[0], t, 18)).reshape(-1, 3)
+        move_points(cloth["thing"], points)
+
+    def _scarf(self, cloth, at, across, behind, t, wind, step):
+        """Keep the root clear of the shoulder. A travelling fold follows the lunge."""
+        rows, phase = cloth["rows"], cloth["phase"]
+        # Delay the direction at each joint instead of springing vertex positions.
+        # Even a sharp reversal then preserves the fabric length and width.
+        gust = min(1., self.speed.length*.33)
+        f = np.linspace(0., 1., rows)[:, None]
+        wave = np.sin(t*9-6*f+phase)
+        way = (np.array(behind)*(1.55*(1-f)**2 + .36 + wind + .24*wave)
+               + np.array(across)*(.35*np.sin(t*5-3*f+phase))
+               + np.array(UP)*(-.85 + (.24+.61*gust)*wave + .64*gust)
+               - np.array(self.speed)*(.07+.47*f))
+        way = self.spring(cloth["thing"], way, t, 32-20*f)
+        points = []
+        width = across
+        for i, direction in enumerate(way):
+            tangent = Vector(direction).normalized()
+            # Parallel transport the ribbon across each bend, then twist its free end.
+            normal = tangent.cross(width).normalized()
+            if normal.length < .01:
+                normal = tangent.orthogonal().normalized()
+            width = normal.cross(tangent)
+            turn = (.45+.37*math.sin(phase+5*t-i*.57))*i/(rows-1)
+            edge = Quaternion(tangent, turn) @ width
+            half = cloth["width"]*self.scale*(.50-.09*i/(rows-1))
+            points.extend((at-edge*half, at+normal*(half*.23), at+edge*half))
+            at = at + tangent*step
+            at.z = max(at.z, half+.004)
         move_points(cloth["thing"], points)

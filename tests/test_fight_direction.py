@@ -19,6 +19,16 @@ def draft(*beats):
     return plan(data)
 
 
+def test_raise_guard_is_distinct_from_offering_to_a_guard():
+    from aniforge.app.direction import MOVES as verbs, match
+    assert match("Tara raises her guard",verbs) == "guard"
+    assert match("Tara is raising a lantern",verbs) == "offer"
+    assert match("Tara bracing for a blow",verbs) == "guard"
+    assert match("Tara offers the guard a map",verbs) == "offer"
+    assert match("Tara lifts a lantern for the guard",verbs) == "offer"
+    assert match("Tara wears a bracelet",verbs) is None
+
+
 def test_standalone_fight_needs_no_extra_beats_or_style_prompt():
     data = interview("Kira lands a spinning kick on Rook and the ground splits.", ["en-IN"])
     cut = plan(dict(data, delegated=True))
@@ -73,6 +83,8 @@ def test_no_break_for_block_dodge_or_interrupted_fall():
 
 def test_fracture_geometry_is_seekable_and_settles():
     stone = Fracture(72)
+    assert len({len(corners) for corners, _, _ in stone.slabs}) >= 3
+    assert all(delay > 0 and len(corners) >= 3 for corners, _, delay in stone.slabs)
     assert len(stone.shades) == len(stone.faces)
     assert min(map(min, stone.faces)) == 0 and max(map(max, stone.faces)) == stone.count-1
     airborne = stone.points(.35)
@@ -81,6 +93,55 @@ def test_fracture_geometry_is_seekable_and_settles():
     assert np.allclose(stone.points(2), stone.points(4))
     assert np.array_equal(airborne, Fracture(72).points(.35))
     assert not np.allclose(stone.points(0), stone.points(2))
+    assert not np.array_equal(stone.points(2), Fracture(73).points(2))
+
+
+def test_punch_tracks_before_contact_and_releases():
+    from moves import mix, speak
+    for limb in ("rh", "lh"):
+        poses = [dict(GUARD) for _ in range(4)]
+        for pose, age in zip(poses, (-.4, -.08, 0., .4)):
+            fight_pose(pose, age, True, False, False, limb, "head")
+        roll = limb + "_roll"
+        assert roll not in poses[0] and roll not in poses[-1]
+        assert 0 < poses[1][roll] < poses[2][roll] <= 1
+        speaking = speak(poses[2], "still", .9, .8)
+        assert mix(poses[2], speaking, .6)[roll] == poses[2][roll]
+    for heading in (-1, 1):
+        face = dict(blink=1.)
+        fight_face(face, -.22, True, False, 1, heading=heading)
+        assert face["look"]*heading > 0 and face["blink"] == 0
+        startled = dict(blink=.5)
+        fight_face(startled, -.32, False, False, -1, heading=heading)
+        assert startled["face"] == "wide_eyes" and startled["blink"] == 0
+        fight_face(startled, 0, False, False, -1)
+        assert startled["blink"] == 1 and startled["shock"] == 0
+    impact = MOVES["final_blow"]["contact"]
+    assert .45 < sample("final_blow", impact-1/24)["rh"][1] < .8
+    assert sample("final_blow", impact)["lh"][2] < -.30
+
+
+def test_recovery_transfers_weight_without_moving_either_contact():
+    from moves import fight_recovery
+    for attack in (False, True):
+        for t in (0., .1, .62):
+            pose = dict(GUARD)
+            fight_recovery(pose,t,attack,False,"rh",.72-t,"lh")
+            assert pose == GUARD
+    counter = dict(GUARD)
+    fight_recovery(counter,.43,False,False,"rh",.54,"lh")
+    assert counter["lh"][1] < GUARD["lh"][1] and counter["rh"][2] > GUARD["rh"][2]
+    assert counter["hips"][2] < GUARD["hips"][2] and counter["fwd"] == GUARD["fwd"]
+    hurt, block = dict(GUARD), dict(GUARD)
+    for pose, stopped in ((hurt, False), (block, True)):
+        fight_recovery(pose,.82,False,stopped,"rh",float("inf"),None)
+    assert hurt["fwd"] < block["fwd"] < GUARD["fwd"]
+    assert hurt["rh"][1] > GUARD["rh"][1]
+    face = dict(blink=0.)
+    fight_face(face,.9,False,False,1,heading=-1,recovering=True)
+    assert face["blink"] > .8 and face["vertical_gaze"] < 0
+    fight_face(face,1.18,False,False,1,heading=-1,recovering=True)
+    assert face["blink"] == 0 and face["look"] < 0 and face["vertical_gaze"] > 0
 
 
 def test_fight_schedules_block_counter_and_evasion_on_body_clock():
@@ -120,6 +181,13 @@ def test_held_airborne_contact_and_stagger():
     pose = dict(GUARD)
     fight_pose(pose, 0, True, False, True, "lf")
     assert pose["lf"] == GUARD["lf"] and pose["rf"][2] > GUARD["rf"][2]
+    defender = dict(GUARD)
+    fight_pose(defender, .33, False, False, True, "rh", "head")
+    assert defender["fwd"] < GUARD["fwd"]-.3
+    assert defender["lf"][2] > defender["rf"][2] > 0 and defender["lf"][1] < GUARD["lf"][1]
+    brace = dict(GUARD)
+    fight_pose(brace, .51, False, True, True, "rh", "guard")
+    assert brace["fwd"] == GUARD["fwd"] and brace["hips"][2] < GUARD["hips"][2]-.16
     pain, guard = dict(blink=0), dict(blink=0)
     fight_face(pain, 0, False, False, 1)
     fight_face(guard, 0, False, True, 1)
@@ -162,6 +230,7 @@ def test_aftermath_tracks_location_and_time_including_flashbacks(tmp_path):
 def test_full_length_automatic_review_is_offline(tmp_path):
     from tools.duel_review import study
     cut = study()
+    assert cut["cast"] == study()["cast"]
     project, notes = compile_cut(cut)
     write_json(tmp_path / "project.json", project)
     job = build_job(tmp_path, tmp_path / "job", directions=notes, board=True)
@@ -170,6 +239,27 @@ def test_full_length_automatic_review_is_offline(tmp_path):
     assert len([a for s in job["shots"] for a in s["actions"] if a.get("target")]) >= 16
     assert notes["s12"]["rubble_from"] == ["s11"] and notes["s08"]["aerial"]
     assert "impact_frame" in job["shots"][10]["effects"]
+
+
+@pytest.mark.parametrize("name,seconds", [("resolve",3),("exchange",10),("fracture",20)])
+def test_action_boards_use_director_and_preserve_timing(tmp_path, name, seconds):
+    from tools.duel_review import SCENES
+    project, notes = compile_cut(SCENES[name]())
+    write_json(tmp_path / "project.json", project)
+    job = build_job(tmp_path, tmp_path / "job", directions=notes, board=True)
+    assert job["frames"] == seconds*24
+    assert all(s["board"] and s["motion"] for s in job["shots"])
+    if name == "resolve":
+        shot, = job["shots"]
+        assert shot["view"]["size"] == "face" and shot["actions"][0]["move"] == "guard"
+        assert notes["s01"]["performance"] == "turn"
+    elif name == "exchange":
+        assert notes["s01"]["world"]["set"]["surface"] == "grass"
+        assert job["shots"][1]["actions"][0]["move"] == "kick_front"
+        assert job["shots"][1]["actions"][1]["move"] == "block"
+    else:
+        assert notes["s05"]["world"]["kind"] == "street"
+        assert notes["s06"]["rubble_from"] == ["s05"]
 
 
 @pytest.mark.parametrize("alternate", [False, True])
@@ -186,6 +276,7 @@ def test_punch_board_clock_cast_and_resolution(tmp_path, alternate):
     assert all(a["key"] != b["key"] and b["board"] for a,b in zip(low["shots"], high["shots"]))
     assert high["shots"][1]["actions"][0]["who"] == identity("Aki" if alternate else "Kira")
     assert notes["s02"]["world"]["kind"] == ("woods" if alternate else "ridge")
+    assert notes["s02"]["world"]["set"]["surface"] == "stone"
     blows, falls = fight(high["shots"][1], REACTIONS)
     assert len(blows) == len(falls) == 1 and blows[0]["reaction"] == "knockdown"
     moment = blows[0]["moment"]
@@ -238,18 +329,20 @@ def test_review_reports_crop_occlusion_and_large_residuals():
 
 
 @pytest.mark.blender
-@pytest.mark.parametrize("index,targets", [(1, ["chest"]), (9, ["guard", "head"])])
-def test_directed_strikes_are_aligned_in_blender(tmp_path, index, targets):
+@pytest.mark.parametrize("scene,index,targets", [
+    ("punch", 1, ["chest"]), ("summit", 9, ["guard", "head"]),
+    ("exchange", 1, ["guard", "head", "chest"])])
+def test_directed_strikes_are_aligned_in_blender(tmp_path, scene, index, targets):
     from pathlib import Path
     from aniforge import config
     from aniforge.app.blender import Blender
     from aniforge.app.review import read
     from aniforge.app.review_dialog import review_issues
-    from tools.duel_review import knockout, study
+    from tools.duel_review import SCENES
     executable = Path(config.settings()["blender"])
     if not executable.is_file():
         pytest.skip("Blender is not installed")
-    project, notes = compile_cut(knockout() if index == 1 else study())
+    project, notes = compile_cut(SCENES[scene]())
     write_json(tmp_path / "project.json", project)
     folder = tmp_path / "job"
     name = project["shots"][index]["id"]
@@ -260,11 +353,25 @@ def test_directed_strikes_are_aligned_in_blender(tmp_path, index, targets):
     checks = read(out / "checks.json")
     assert [hit["target"] for hit in checks["strikes"]] == targets
     for hit in checks["strikes"]:
-        if hit["target"] == "chest":
-            assert hit["frame"] == 24 and not hit["occluded"]
+        assert hit["in_frame"] and not hit["occluded"]
+        if scene == "punch":
+            assert hit["frame"] == 24
+        if scene == "summit" and hit["target"] == "head":
+            # The bone test passed even when the drawn bangs hid the entire
+            # red glove. Inspect the rendered pixels around the actual knuckle.
+            from PySide6.QtGui import QImage
+            picture = QImage(str(out / f"{hit['frame']:04d}.png")).convertToFormat(QImage.Format_RGB888)
+            w,h = picture.width(),picture.height()
+            assert (w,h) == (640,360)
+            x,y = (round(v*dim) for v, dim in zip(hit["contact_uv"], (w,h)))
+            rgb = np.frombuffer(picture.constBits(), np.uint8).reshape(h,w,3)
+            r,g,b = rgb[y-15:y+16,x-15:x+16].astype(float).T
+            assert np.count_nonzero((r>115) & (r>2.5*g) & (r>2*b)) > 60
         assert max(abs(hit[key]) for key in ("axial_gap_mm", "vertical_gap_mm", "lateral_gap_mm")) <= 4
     assert not review_issues(checks)
     assert (out / "take.blend").is_file() and checks["drawings"] == shot["frames"]
+    if scene == "punch":
+        Blender(executable, Path(__file__).with_name("verify_impact_take.py")).run(out)
 
 
 @pytest.mark.blender

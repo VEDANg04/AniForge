@@ -12,6 +12,25 @@ from aniforge.app.blender import Blender
 from aniforge.shared.job import build_job
 
 
+TERRACE = ("Kira, Rook", "topknot silver hair angular face scarf gloves green; male broad short black hair square jaw shoulder armour belt red", "Mountain terrace")
+WOODS = ("Noor, Aki", "tall male short black hair square jaw red belt; auburn curls oval face blue scarf", "Forest")
+
+
+def board(seconds, beats, setting):
+    cast, design, place = setting
+    brief = direction.interview(f"[{seconds}s] " + ". ".join(beats) + ".", ["en-IN"]*2, "impact", seconds)
+    # Keep the original name-seeded cast across revisions and review sizes.
+    # Fresh interviews in the app still get their own variations.
+    brief.pop("variation", None)
+    brief.update(delegated=True, answers=dict(cast=cast, place=place, feeling="angry", ending=beats[-1], design=design))
+    return direction.plan(brief)
+
+
+def resolve():
+    """A single performance from the first glance through the closed fist."""
+    return board(3, ["Kira turns in anger and raises her guard"], TERRACE)
+
+
 def study():
     beats = [
         "Kira and Rook guard the terrace",
@@ -29,26 +48,43 @@ def study():
         "Rook turns in surprise",
         "Kira and Rook smile",
     ]
-    brief = direction.interview("[45s] " + ". ".join(beats) + ".", ["en-IN"]*2, "impact", 45)
-    brief.update(delegated=True, answers=dict(
-        cast="Kira, Rook", place="Mountain terrace", feeling="angry", ending=beats[-1],
-        design="topknot silver hair angular face scarf gloves green; male broad short black hair square jaw shoulder armour belt red"))
-    return direction.plan(brief)
+    return board(45, beats, TERRACE)
 
 
 def knockout(alternate=False):
     """A five second regression scene, repeated with different proportions and screen direction."""
-    cast, design, place = (
-        ("Noor, Aki", "tall male short black hair square jaw red belt; auburn curls oval face blue scarf", "Forest")
-        if alternate else
-        ("Kira, Rook", "topknot silver hair angular face scarf gloves green; male broad short black hair square jaw shoulder armour belt red", "Mountain terrace"))
+    cast, design, place = WOODS if alternate else TERRACE
     a, b = cast.split(", ")
     if alternate:
         a, b = b, a
     last = f"{a} lands a final punch on {b} and the stone floor shatters"
-    brief = direction.interview(f"[5s] {a} glares. {last}.", ["en-IN"]*2, "impact", 5)
-    brief.update(delegated=True, answers=dict(cast=cast, design=design, place=place, feeling="angry", ending=last))
-    return direction.plan(brief)
+    return board(5, [f"{a} glares", last], (cast, design, place))
+
+
+def exchange():
+    """Ten seconds of counters with a taller opponent and reversed screen direction."""
+    beats = [
+        "Noor punches Aki, who blocks then Aki jabs Noor then Noor jabs Aki, who dodges",
+        "Aki throws a front kick at Noor, who blocks then Noor punches Aki then Aki lands a final punch on Noor and the ground breaks",
+    ]
+    cast, design, place = WOODS
+    return board(10, beats, (cast, design+" gloves", place))
+
+
+def fracture():
+    """Street fight with a change of scale and a return to the damaged set."""
+    return board(20, [
+        "Mira turns in anger",
+        "Dev jabs Mira, who dodges then Mira lands a heavy punch on Dev then Dev jabs Mira",
+        "Dev punches Mira in midair",
+        "Mira glares in anger",
+        "Dev throws a front kick at Mira, who blocks then Mira jabs Dev then Mira lands a final punch on Dev and the pavement breaks",
+        "Dev gets up",
+    ], ("Mira, Dev", "twin buns black hair round face yellow scarf gloves; tall male short silver hair angular face blue belt", "City street"))
+
+
+SCENES = {"summit": study, "exchange": exchange, "punch": knockout, "reverse": lambda: knockout(True),
+          "resolve": resolve, "fracture": fracture}
 
 
 def main():
@@ -57,13 +93,13 @@ def main():
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--hd", action="store_true", help="Render a 1080p review board")
     parser.add_argument("--shots", nargs="+")
-    parser.add_argument("--scene", choices=("summit","punch","reverse"), default="summit")
+    parser.add_argument("--scene", choices=SCENES, default="summit")
     args = parser.parse_args()
     root = args.folder.resolve()
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()) and not (root / ".duel-board").is_file():
         parser.error("Choose a dedicated folder for the review board.")
-    plan = study() if args.scene == "summit" else knockout(args.scene == "reverse")
+    plan = SCENES[args.scene]()
     project, notes = direction.compile_cut(plan)
     (root / ".duel-board").touch()
     config.write_json(root / "plan.json", plan)

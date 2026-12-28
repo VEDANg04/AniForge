@@ -12,7 +12,7 @@ import math
 from functools import lru_cache
 
 FPS = 24
-VERSION = 9  # one more whenever the moves look different, so drafts are drawn again
+VERSION = 11  # one more whenever the moves look different, so drafts are drawn again
 REST = {
     "turn": 0, "pitch": 0, "fwd": 0, "up": 0, "side": 0,  # the whole body
     "hips": (0, 0, 0), "hip_yaw": 0, "lean": 2, "twist": 0, "bend": 0, "nod": 0, "look": 0, "tilt": 0,
@@ -158,8 +158,9 @@ MOVES = {
                           (.15, CROUCH, 0), (.33, pose(GUARD, hips=(0, -.20, -.35), hip_yaw=-62, twist=-62, lean=6, bend=-14, nod=-2, look=20, rh=(.40, -.66, -.02), lh=(-.04, .92, .10), lf=(.12, .52, 0), rf=(.17, -.50, 0), rt=10), 0),
                           (.44, pose(GUARD, hips=(0, -.23, -.37), hip_yaw=-66, twist=-66, lean=4, bend=-15, nod=-4, look=22, rh=(.40, -.70, .02), lh=(-.04, .93, .12), lf=(.12, .52, .02), rf=(.17, -.50, 0), rt=6), .05),
                           (.55, pose(GUARD, hips=(0, .16, -.33), hip_yaw=-4, twist=-58, lean=20, bend=-6, rh=(.44, -.44, -.06), lh=(.10, .62, .0), lf=(.15, .84, .05), rf=(.14, -.60, 0), rt=48), .7),
-                          (.62, pose(GUARD, hips=(0, .38, -.29), hip_yaw=42, twist=48, lean=36, bend=14, nod=-10, rh=(-.16, 1.0, .02), lh=(.46, -.62, -.06), lf=(.15, .84, 0), rf=(.11, -.72, 0), rt=64, ry=-30), 1),
-                          (.73, pose(GUARD, hips=(0, .46, -.33), hip_yaw=48, twist=57, lean=41, bend=16, nod=-13, rh=(-.20, 1.0, .08), lh=(.48, -.66, .0), lf=(.15, .84, 0), rf=(.11, -.72, 0), rt=66, ry=-30), 1),
+                          (.58, pose(GUARD, hips=(0, .29, -.31), hip_yaw=19, twist=8, lean=29, bend=4, nod=-5, rh=(.19, .60, -.08), lh=(.31, -.26, -.32), lf=(.15, .84, .01), rf=(.13, -.68, 0), rt=59, ry=-19), .91),
+                          (.62, pose(GUARD, hips=(0, .38, -.29), hip_yaw=42, twist=48, lean=36, bend=14, nod=-10, rh=(-.16, 1.0, .02), lh=(.33, -.48, -.42), lf=(.15, .84, 0), rf=(.11, -.72, 0), rt=64, ry=-30), 1),
+                          (.73, pose(GUARD, hips=(0, .46, -.33), hip_yaw=48, twist=57, lean=41, bend=16, nod=-13, rh=(-.20, 1.0, .08), lh=(.37, -.56, -.39), lf=(.15, .84, 0), rf=(.11, -.72, 0), rt=66, ry=-30), 1),
                           (.90, pose(GUARD, hips=(.04, .46, -.38), hip_yaw=42, twist=35, lean=32, bend=11, nod=-8, rh=(-.06, .84, -.20), lh=(.46, -.34, -.20), lf=(.15, .84, 0), rf=(.19, -.54, .10), rt=56, ry=-23), 1),
                           (1.08, pose(GUARD, hips=(.03, .34, -.29), hip_yaw=16, twist=2, lean=25, bend=4, nod=-2, rh=(.14, .32, -.46), lh=(.23, .36, -.26), lf=(.15, .84, 0), rf=(.20, -.20, 0), rt=26), 1),
                           (1.36, pose(GUARD, hips=(0, .14, -.17), hip_yaw=-20, twist=-20, lean=15, nod=12, rh=(.05, .26, -.26), lh=(.04, .56, -.08), lf=(.12, .55, .07), rf=(.20, -.20, 0)), 1),
@@ -226,6 +227,8 @@ _MACHINE = pose(lean=0, nod=0, lh=(.24, .10, -.90), rh=(.24, .10, -.90), lf=(.15
 # face: what the face does when nothing else happens. add: what stays of the posture while walking, gesturing or on guard.
 MANNERS = {
     "steady": {},
+    # Internal locomotion profile of the long-bodied two-legged rig.
+    "theropod": dict(tempo=.82, gait=(.78, 1, 1, 1, 1), big=1),
     "proud": dict(tempo=.88, gait=(1.12, 1.0, .8, 1.1, 1.15), big=1.05, face=("narrow_eyes_small_mouth", .30), add=dict(lean=-6, nod=-7), idle=_acts(
         5.2, (0, _PROUD), (1.6, pose(_PROUD, look=-26, nod=-9, twist=-6)), (2.7, pose(_PROUD, look=-24, nod=-6)), (3.5, pose(_PROUD, hips=(-.02, 0, -.01), hip_roll=4, look=8, nod=-10)))),
     "fierce": dict(tempo=1.12, gait=(1.08, .9, 1.2, 1.2, 1.1), big=1.12, face=("hard_brows_tight_mouth", .55), add=dict(lean=8, nod=5), idle=_acts(
@@ -374,10 +377,42 @@ def _swung(places, s):
     return tuple(m + (f - b) / 2 * s + ((f + b) / 2 - m) * s * s for m, f, b in zip(middle, front, back))
 
 
+def _theropod_stride(name, phase, much):
+    """Keep the supporting toes fixed, recover low and let the hips lead the head."""
+    running = name == "run"
+    duty = .40 if running else GAITS[name]["duty"]
+    distance = cycle(name, 1., "theropod", much)
+    reach = distance * duty * .5
+
+    def foot(p):
+        p %= 1
+        if p <= duty:
+            return (.0, reach - p * distance, .0), 0.
+        u = (p - duty) / (1 - duty)
+        # Match ground velocity at toe-off and touchdown. The claws clear the
+        # ground before pitching down, then flatten ahead of the next plant.
+        velocity = -distance * (1 - duty)
+        forward = _hermite(-reach, reach, velocity, velocity, u)
+        lift = math.sin(math.pi * u) ** 1.35 * (.3 + .7 * much)
+        return (0., forward, (.215 if running else .12) * lift), (14 - 10 * u) * lift
+
+    lf, lt = foot(phase)
+    rf, rt = foot(phase + .5)
+    angle = math.tau * (phase - duty / 2)
+    load = math.cos(angle) * much
+    swing = math.sin(angle) * much
+    sink = (.036 if running else .021) * much * math.cos(2 * angle)
+    return pose(hips=(.044 * load, 0, -.068 - sink), hip_yaw=4 * swing,
+                lean=3 + 1.4 * load, look=-3 * swing, nod=-1.4 * load, bend=-1.6 * load,
+                lf=lf, rf=rf, lt=lt, rt=rt)
+
+
 def stride(name, phase, manner=None, much=1.0):
     """One moment of a walk or a run. phase: 0 to 1 for two steps. A foot on the ground moves back exactly as fast as the body goes on.
 
     much: how fast somebody is compared with full speed. Who starts or stops takes small steps."""
+    if manner == "theropod" and name in ("walk", "run"):
+        return _theropod_stride(name, phase, much)
     kind, own = GAITS[name], MANNERS[manner or "steady"]
     longer, higher, bounce, roll, arms = own.get("gait", (1, 1, 1, 1, 1))
     size = longer * (.30 + .70 * much)
@@ -494,6 +529,11 @@ def fight_pose(pose, age, attacking, blocked, airborne, limb, target=None):
         return max(0., 1 - ((age-centre)/width)**2)**2
 
     load = pulse(-.18, .18) if attacking else 0.
+    if attacking and limb in ("rh", "lh") and target in ("head", "guard", "chest"):
+        # Roll onto the first two knuckles through the last part of the extension.
+        turn = pulse(.016, .18)
+        if turn:
+            pose[limb+"_roll"] = turn
     recoil = pulse(.12, .12) * (.45 if blocked else 1.) if not attacking else 0.
     landing = pulse(.51, .15) + pulse(-.50, .12) if airborne else 0.
     if load or recoil or landing:
@@ -515,15 +555,105 @@ def fight_pose(pose, age, attacking, blocked, airborne, limb, target=None):
             pose[hand] = tuple(a+(b-a)*open_guard for a,b in zip(pose[hand],goal))
     if airborne:
         tuck = flight_height(age)
+        # The planted leg takes the load first. The free knee trails at
+        # takeoff, folds under the trunk, then opens ahead of the landing.
+        compression = pulse(-.49,.12) + pulse(.51,.19)
+        pose["lean"] += 12*compression
+        x,y,z = pose["hips"]
+        pose["hips"] = x,y-.055*compression,z-.10*compression
+        if not blocked and not attacking and target == "head":
+            # Carry the struck body away from the fist until the feet brake.
+            recoil = ease(age/.35)
+            pose["fwd"] -= .33*recoil
+            pose["bend"] += 14*pulse(.21,.21)
+            pose["lean"] -= 15*pulse(.23,.23)
+            pose["rh"] = tuple(v+d*pulse(.26,.26) for v,d in zip(pose["rh"],(.22,-.39,.13)))
+        folding = pulse(-.08 if attacking else .16,.30)
         for foot, side in (("lf", 1), ("rf", -1)):
             if attacking and foot == limb:
                 continue
             x, y, z = pose[foot]
-            pose[foot] = x, y+side*.15*tuck, z+(.30 if side>0 else .18)*tuck
+            front = side == 1
+            # The defender folds the leading knee back, clear of the other
+            # fighter's boot. The trailing leg extends below the hips.
+            reach = .10 if attacking and front else -.24 if front else -.13
+            pose[foot] = (x, y+reach*tuck,
+                          z+(.31 if front else .13)*tuck + (.27 if front else .08)*folding*tuck)
 
 
-def fight_face(face, age, attacking, blocked, side, landing=None):
+def fight_recovery(pose, age, attacking, blocked, limb, until, counter, airborne=False):
+    """Lead with the hips into a counter or catch the weight on the trailing foot.
+
+    Work in body time, ahead of foot planting. Release all offsets before
+    the next contact so that its target and the impact hold stay exact.
+    """
+    kick = limb in ("lf","rf")
+    start = .44 if airborne else .32 if kick else .14
+    if age <= start or until <= .24:
+        return
+    free = ease((until-.24)/.29)
+    step = ease((age-start)/.29)
+    load = free*step*(1-ease((age-start-.36)/.68))
+    settle = free*ease((age-start-.29)/.43)
+    left = limb.startswith("l")
+    direction = (1 if left else -1) * (1 if attacking else -1)
+    x,y,z = pose["hips"]
+    if attacking:
+        # The shoulder follows through less on a block or a failed attack.
+        weight = .58 if blocked else 1.
+        pose["hips"] = x+.046*direction*load, y+.086*load*weight, z-.084*load
+        pose["lean"] += 12*load*weight - 4*settle
+        pose["twist"] += direction*(18*load+7*settle)
+        pose["bend"] += 8*direction*load
+        low = "lh" if left else "rh"
+    else:
+        # A braced guard absorbs less distance. The released arm covers the
+        # face while the opposite shoulder winds up for the reply.
+        weight = .46 if blocked else 1.
+        pose["hips"] = x-.07*direction*load, y-.10*load*weight, z-.13*load*weight
+        pose["lean"] += (17 if counter else 9)*load*weight
+        pose["bend"] -= 13*direction*load
+        pose["nod"] += 11*load*weight
+        pose["twist"] -= direction*(19*load+8*settle)
+        low = "rh" if left else "lh"
+        if math.isinf(until):
+            # The rear foot plants before the leading foot gathers back in.
+            pose["fwd"] -= .21*weight*step*free
+    if counter in ("lh","rh"):
+        low = counter
+    for hand in ("lh","rh"):
+        a,b,c = pose[hand]
+        if hand == low:
+            pose[hand] = a+.18*load, b-.34*load-.16*settle, c-.28*load-.18*settle
+        else:
+            pose[hand] = a-.09*load, b-.17*load, c+.21*load+.08*settle
+    if not attacking and not blocked and math.isinf(until) and not airborne:
+        # Fold over the hit. The chin lifts after the eyes have found the
+        # opponent, and the leading glove comes back up alongside the jaw.
+        fold = ease((age-.42)/.37)*(1-ease((age-1.02)/.59))
+        guard = ease((age-.73)/.48)*(1-ease((age-1.41)/.55))
+        pose["lean"] += 14*fold
+        pose["nod"] += 19*fold-6*guard
+        pose["tilt"] -= direction*(9*fold-5*guard)
+        pose["twist"] += 19*guard
+        # Keep the knuckles in front of the collar as the chest turns.
+        cover = ease((age-.28)/.30)
+        for hand, goal in (("lh",(.045,.58,.026 if kick else .13)), ("rh",(.18,.49,-.12 if kick else -.06))):
+            weight = guard if hand == "lh" else cover
+            pose[hand] = tuple(a+(b-a)*weight for a,b in zip(pose[hand],goal))
+
+
+def fight_face(face, age, attacking, blocked, side, landing=None, heading=0., recovering=False):
     """Contact, delayed exhale and recovery. Keep the speaking mouth independent."""
+    if recovering and age >= .56:
+        catch = ease((age-.56)/.29)
+        focus = ease((age-.91)/.21)
+        breath = math.sin(math.pi*ease((age-.56)/.89))
+        face.update(face="fight", strength=.35+.58*focus, tension=.28+.42*focus,
+                    blink=.82*catch*(1-focus), brow_bias=side*(.52-.74*focus),
+                    look=heading*(.09+.47*focus), vertical_gaze=-.5+.94*focus,
+                    gap=.06+.44*breath+.08*focus)
+        return
     if landing is not None and age > .36 and not attacking and not blocked:
         slam = max(0., 1-abs(age-landing)/.18)
         breath = math.exp(-max(0., age-landing)*1.8)
@@ -532,18 +662,37 @@ def fight_face(face, age, attacking, blocked, side, landing=None):
                     gap=.09+.18*breath+.32*slam, vertical_gaze=-.48,
                     open_hand=.66*ease((age-.36)/.32) + .2*slam)
         return
+    if -.60 < age <= 0:
+        # Keep the target in sight through the wind-up. The eyes lead the
+        # head, then narrow as the body commits. A hit can still close them.
+        lock = ease((age+.60)/.18)
+        brace = ease((age+.42)/.23)
+        face.update(blink=0., look=heading*(.77*lock-.41*brace),
+                    vertical_gaze=.28*brace, brow_bias=.38*side*lock)
+        if attacking:
+            face.update(face="fight", strength=.57+.30*brace, tension=.36*brace,
+                        gap=.06+.22*lock-.20*brace)
+        elif not blocked:
+            face.update(face="wide_eyes", strength=.32+.53*lock, shock=.56*lock, gap=.16*lock)
     if not -.28 < age < .72:
         return
     strain = max(0., 1 - abs(age)/(.28 if age < 0 else .72))**2
     if attacking:
+        if age > 0:
+            face.update(blink=0., look=heading*.36*strain, vertical_gaze=.28*strain)
         face.update(face="fight", strength=.72+.28*strain, brow_bias=side*.45*strain,
-                    follow=-side*strain, tension=.69*strain)
+                    follow=-side*strain, tension=.36+.33*strain)
         face["gap"] = .08+.51*strain
     else:
         flinch = strain*(.39 if blocked else 1.)
+        # The eyes track the incoming fist until the last two frames.
+        squeeze = ease((age+.09)/.09) * (1-ease((age-.04)/.22))
         breath = max(0., 1-abs(age-.15)/.24)
+        if not blocked and age < -.09:
+            return
         face.update(face="fight" if blocked else "hurt", strength=.55+.45*flinch if blocked else flinch,
-                    blink=max(face["blink"], flinch**2), brow_bias=-side*flinch, tension=flinch,
+                    shock=0.,
+                    blink=max(face["blink"], squeeze*(.17 if blocked else 1.)), brow_bias=-side*flinch, tension=flinch,
                     follow=side*1.7*flinch, compress=flinch, vertical_gaze=-.52*flinch,
                     gap=.27*flinch+(.06 if blocked else .52)*breath)
 

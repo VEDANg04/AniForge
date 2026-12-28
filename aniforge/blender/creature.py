@@ -54,7 +54,8 @@ class Creature(Features, Plates, Body):
         self.design = d = character["source"]["design"]
         self.id, self.where = character["id"], collection
         self.stance, self.manner, self.cover = d["stance"], d["manner"], d["covering"]
-        self.random = random.Random(repr(sorted((k, str(v)) for k, v in d.items())))
+        seed = character["source"].get("shape_seed")
+        self.random = random.Random(seed if type(seed) is int else repr(sorted((k, str(v)) for k, v in d.items())))
         self.frame = f = Frame(d)
         self.upright = self.stance == "upright"
         self.metal = self.cover in ("metal", "stone")  # built from separate pieces
@@ -78,6 +79,14 @@ class Creature(Features, Plates, Body):
         armature.scale = (self.scale,) * 3
         self.outlined = []
         self._build()
+        self.new_shell = self.upright and self.cover == "metal" and type(seed) is int
+        if self.new_shell:
+            # The decorative rings do not extend into the breastplate at full neck extension.
+            chest, neck, head = (np.array(f.joints[key]) for key in ("chest", "neck", "head"))
+            self._plate("neck post", chest, neck, (.052, .038), (.052, .038), "chest", "dark", 2.5)
+            self._joint("neck bearing", neck, .045, "neck")
+            self._plate("neck shaft", neck, head, (.034, .034), (.034, .034), "neck", "dark", 2.5)
+            self._joint("head socket", head, .044, "head")
         self._measure(tall)
 
     def _depth(self, name):

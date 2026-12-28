@@ -412,8 +412,16 @@ class Performance:
         details(studio.scenery, self.notes["world"])
         self.panels, self.bakes, self.metrics = [], {}, []
         self.strikes = []
-        for _, _, rubble in shot.effects.fractures:
-            self.bakes[rubble] = []
+        self.flashes = {}
+        self.effects = [obj for _, _, obj in shot.effects.fractures]
+        if shot.fight:
+            self.effects.extend(getattr(shot.effects, key) for key in ("streaks","burst","dome","rays")
+                                if hasattr(shot.effects, key))
+        for effect in self.effects:
+            self.bakes[effect] = []
+        for swarm in shot.swarms:
+            if swarm.plume or swarm.broken:
+                self.bakes[swarm.thing] = []
         from drawings import Drawings
         self.drawings = [Drawings(p, self.approach, studio.scene.collection) for p in self.cast
                          if self.approach in ("drawn","hybrid")]
@@ -427,6 +435,8 @@ class Performance:
             if hasattr(person, "cheeks"):
                 self.bakes[person.drawing] = []
             if hasattr(person, "face"):
+                if getattr(person, "hem", None):
+                    self.bakes[person.hem[0]] = []
                 for obj in person.coat_parts:
                     self.bakes[obj] = []
                 for obj in [person.hair_object,*[c["thing"] for c in person.tails+([person.cape] if person.cape else [])]]:
@@ -520,6 +530,23 @@ class Performance:
                     face.update(look=self.notes["gaze"]*(lock-.62*brace), vertical_gaze=.35*brace,
                                 brow_bias=.48*lock, tension=.84*brace, gap=.12*(lock-brace),
                                 left_curl=self.curls(f,.36,.90), right_curl=self.curls(f,.48,.94))
+                    if (len(self.cast) == 1 and getattr(self.cast[0], "impact", False)
+                            and not self.shot.shot.get("holds") and "pose" not in self.notes.get("locks", ())):
+                        # Draw the glove up into the close shot. Wrist and shoulder
+                        # lead the last squeeze, then drop a little on the exhale.
+                        raising = any(a["move"] == "guard" for a in self.shot.shot["actions"])
+                        rise = ease((f-.18)/.39) if raising else .53+.26*ease((f-.42)/.33)
+                        settle = ease((f-.62)/.30)
+                        near = "lh" if self.notes["gaze"] >= 0 else "rh"
+                        pose[near] = (.13-.095*rise, .47-.15*rise+.05*settle, -.21+.44*rise-.062*settle)
+                        if not raising:
+                            face.update(left_curl=self.curls(f,-.18,.91), right_curl=self.curls(f,-.18,.91))
+                        pose["shrug"] += .82*rise-.61*settle
+                        pose["lean"] += 6*rise-3*settle
+                        pose["twist"] += (9*rise-6*settle)*(1 if near=="rh" else -1)
+                        pose["nod"] += 4.5*rise-8*settle
+                        face["gap"] += .24*math.sin(math.pi*ease((f-.44)/.39))
+                        face["vertical_gaze"] += .18*ease((f-.54)/.10)
                 if face["face"] in ("wide_eyes", "raised_brows"):
                     face["gap"] = .37*ease(f/.24)-.23*ease((f-.43)/.5)
             if self.cue == "turn":
@@ -652,7 +679,8 @@ class Performance:
         if self.notes.get("establish") and self.shot.shot["camera"] == "wide_two":
             target = Vector((.29-.41*f,.92,1.03))
             return target+Vector((.64-.35*f,-5.65,.60-.24*f)), target, 49, 0.
-        if not self.door and any(action["move"] in ("walk","recoil") for action in self.shot.shot["actions"]):
+        if not self.door and not hasattr(self.studio.people[self.lead], "span") and any(
+                action["move"] in ("walk", "recoil") for action in self.shot.shot["actions"]):
             face = self.studio.people[self.lead].head_point()
             at, target, fov = face+Vector((.14,-1.66,.035)), face-Vector((0,0,.07)), 36
         if self.cue in ("pin","catch"):
@@ -803,29 +831,33 @@ class Performance:
                                        for t in np.linspace(max(0.,age-.18),age,5)])
         for drawing in self.drawings:
             sweep = []
+            hand = False
             for _, seen, actor, limb, armed in self.shot.arcs:
                 if actor.person is drawing.person and not armed and -4 <= n-round(seen*24) < 0:
                     end = self.shot.first+n
+                    hand = limb in ("lh", "rh")
                     sweep = [Vector(sample["limbs"][limb]) for sample in getattr(actor,"frames",())[max(0,end-3):end+1]
                              if limb in sample["limbs"]]
-            drawing.frame(n+1,cam.location,self.rescue,sweep)
+            drawing.frame(n+1,cam.location,self.rescue,sweep,hand)
         for at, actor, other, aim, limb, blunt, _, _, armed in self.shot.aimed:
             if at != n + self.shot.first or armed:
                 continue
             from bpy_extras.object_utils import world_to_camera_view
             tip = actor.contact_tip(self.shot.times[at], limb, blunt, aim)
-            point, depth = other.target(aim)
+            ahead = actor.heading(self.shot.times[at])
+            point, depth = other.target(aim, ahead if actor.impulses else None)
             projected = [world_to_camera_view(studio.scene,cam,v) for v in (tip, other.person.head_point())]
             self.strikes.append(dict(frame=n+1, target=aim, attacker=actor.person.id, defender=other.person.id,
                                      in_frame=all(v.z>0 and 0<v.x<1 and 0<v.y<1 for v in projected),
-                                     axial_gap_mm=round(((point-tip).dot(actor.heading(self.shot.times[at]))-depth)*1000,1),
+                                     contact_uv=[round(projected[0].x,5), round(1-projected[0].y,5)],
+                                     axial_gap_mm=round(((point-tip).dot(ahead)-depth)*1000,1),
                                      vertical_gap_mm=round((point.z-tip.z)*1000,1)))
-            if aim == "chest" and self.shot.shot.get("view"):
+            if aim in ("chest", "head", "guard") and self.shot.shot.get("view"):
                 from camera import strike_obstruction
                 overlap = strike_obstruction(cam.matrix_world.translation, tip, other.frames[at]["bones"])
                 self.strikes[-1]["occluded"] = overlap > .12
             if aim in ("head", "chest", "guard") and limb in ("lh", "rh", "lf", "rf"):
-                lateral = Vector((0, 0, 1)).cross(actor.heading(self.shot.times[at]))
+                lateral = Vector((0, 0, 1)).cross(ahead)
                 self.strikes[-1]["lateral_gap_mm"] = round((point-tip).dot(lateral)*1000, 1)
         if self.shot.shot["camera"] == "low_side_track" and not self.rescue and not self.shot.frame_fight:
             for j in range(17):
@@ -843,18 +875,37 @@ class Performance:
             key_transform(p.armature,n+1)
             for bone in p.armature.pose.bones:
                 key_transform(bone,n+1)
+            if getattr(p, "impact", False):
+                for obj in p.outlined:
+                    obj.modifiers["outline"].keyframe_insert("thickness",frame=n+1)
         key_transform(cam,n+1)
         cam.data.keyframe_insert("lens",frame=n+1)
         cam.data.dof.keyframe_insert("focus_distance",frame=n+1)
-        for _, _, rubble in self.shot.effects.fractures:
-            rubble.hide_viewport = rubble.hide_render
-            rubble.keyframe_insert("hide_render", frame=n+1)
-            rubble.keyframe_insert("hide_viewport", frame=n+1)
+        cam.data.dof.keyframe_insert("aperture_fstop",frame=n+1)
+        cam.data.dof.keyframe_insert("use_dof",frame=n+1)
+        if studio.scenery.hide_render and hasattr(self.shot.effects, "inverted"):
+            self.flashes[n+1] = self.shot.effects.inverted
+        for effect in self.effects:
+            effect.hide_viewport = effect.hide_render
+            effect.keyframe_insert("hide_render", frame=n+1)
+            effect.keyframe_insert("hide_viewport", frame=n+1)
         for obj, samples in self.bakes.items():
             samples.append(points_of(obj.data).astype("f"))
 
     def save(self, folder):
         scene = self.studio.scene
+        if self.flashes:
+            # Collection visibility is not animatable in Blender. Key the visible
+            # set objects only after rendering, leaving hidden set pieces alone.
+            scenery = self.studio.scenery
+            scenery.hide_render = False
+            visible = [obj for obj in scenery.all_objects if not obj.hide_render]
+            for frame in sorted({f+d for f in self.flashes for d in (-1,0,1)}):
+                flash = frame in self.flashes
+                self.shot.effects.flash(flash, self.flashes.get(frame, False), frame)
+                for obj in visible:
+                    obj.hide_render = flash
+                    obj.keyframe_insert("hide_render",frame=frame)
         for obj, samples in self.bakes.items():
             corrected = len(samples)==2*self.length
             if corrected:

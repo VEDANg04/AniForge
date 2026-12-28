@@ -33,6 +33,9 @@ class Drawings:
         self.material(4, "Sidelight", linear("#e2bdae"), alpha=.48)
         self.material(5, "Moving cloth", cloth, fill=True, alpha=.65)
         self.material(6, "Crease", tint(cloth,.48), fill=True, alpha=.9)
+        if getattr(person, "impact", False):
+            fist = palette["piece_colour"] if "gloves" in person.parts["pieces"] else skin
+            self.material(7, "Knuckle trail", fist, fill=True, alpha=.52)
 
     def layer(self, name):
         layer = self.geometry.layers.new(name, set_active=True)
@@ -73,10 +76,41 @@ class Drawings:
                          for path,w,fill in zip(paths,widths,fills) for j in range(len(path))])
         drawing.tag_positions_changed()
 
-    def frame(self, frame, camera, rescue, sweep=()):
+    def _smear(self, sweep, camera, hand, shade, detail):
+        """Short overlapping wedges along the last continuous part of the arc."""
+        scale = self.person.scale
+        tip = sweep[-1]
+        along = tip-sweep[-2]
+        sight = (camera-tip).normalized()
+        normal = along.cross(sight)
+        if normal.length < .035*scale:
+            return
+        normal.normalize()
+        tail = sweep[-2]
+        for a, b in reversed(list(zip(sweep[:-2], sweep[1:-1]))):
+            if (b-a).dot(along) <= 0:
+                break
+            tail = a
+        # Retain the bend through the penultimate pose. Foreshortened arcs are
+        # shorter on screen. Stop behind the leading edge of the real fist.
+        tail = tip.lerp(tail, min(1., .51*scale/max(.001, (tail-tip).length)))
+        control = tail.lerp(tip,.5).lerp(sweep[-2],.35)
+        def point(t, width):
+            path = tail.lerp(control,t).lerp(control.lerp(tip,t),t)
+            return path + (normal*width-sight*.038)*scale
+        for start, offset, size, tone in ((0.,0.,.033,7 if hand else 5),
+                                          (.25,-.034,.009,5),(.14,.041,.005,5)):
+            wedge = [point(start+(1-start)*u, offset*(1.6-u)+size*r)
+                     for u,r in ((0,0),(.4,-.45),(.8,-1),(.96,-.67),(.99,0),(.85,.76),(.56,.44))]
+            shade.append((wedge,tone,.001,True))
+        detail.append(([point(t,.027) for t in (.34,.48,.66,.82,.93)],2,.0014,False))
+
+    def frame(self, frame, camera, rescue, sweep=(), hand=False):
         p = self.person
         line, shade, detail = [], [], []
-        if len(sweep) >= 2:
+        if len(sweep) >= 2 and getattr(p, "impact", False):
+            self._smear(sweep, camera, hand, shade, detail)
+        elif len(sweep) >= 2:
             # A smear spans the actual arc, behind the glove or boot. Taper back to a point.
             along = sweep[-1]-sweep[-2]
             normal = along.cross(camera-sweep[-1]).normalized()

@@ -475,6 +475,17 @@ def camera_plan(kind, people, focus, length, moment, directed=False):
     def front(t, far, turn, height, fov, drop, follow=False):
         """Three quarters from the front, `far` metres from the face."""
         at = who.head(t) if follow else who.still(t)
+        body = getattr(who, "person", None)
+        if getattr(body, "floating", False):
+            # Empty space is the focal point. Leave room for the outer orbit.
+            radius = max(body.height, body.span)*.76
+            distance = radius*1.95/math.tan(math.radians(fov*.5))
+            return at+Vector((.14,-distance,.04)), at, fov
+        if getattr(body, "head", None) == getattr(body, "by_motion", {}).get("focus", ""):
+            distance = max(body.height, body.span)*1.12/math.tan(math.radians(fov*.5))
+            return at+Vector((.24,-distance,.28)), at-Vector((0,0,.19)), fov
+        if getattr(body, "stepping", False):
+            far = max(far, body.span*1.32)
         way = who.ahead * math.cos(math.radians(turn)) + beside * math.sin(math.radians(turn))
         if directed and abs(who.ahead.y) > .01:
             way = (who.ahead * .52 + beside * .48).normalized()
@@ -643,6 +654,16 @@ class Effects:
             return t
         return t - .86 * t * t / (2 * self.length)
 
+    def flash(self, impact, dark, frame=None):
+        """Share the two ink states between the live render and the editable take."""
+        set_impact(impact, invert=dark, frame=frame)
+        for thing, shade in ((self.dome, 0 if dark else 1), (self.rays, 1 if dark else 0)):
+            thing.hide_render = not impact
+            node = next(n for n in thing.data.materials[0].node_tree.nodes if n.type == "EMISSION")
+            node.inputs[0].default_value = (shade, shade, shade, 1)
+            if frame is not None:
+                node.inputs[0].keyframe_insert("default_value", frame=frame)
+
     def show(self, t, camera, glowing=None, blow=0.0, faces=(), glass=.5):
         """camera: its world matrix and field of view. glowing: (world middle, height) of the character with the aura. faces: where heads are, no speed line crosses them.
         glass: how far from the camera speed lines are, which is where the picture is sharp."""
@@ -691,6 +712,24 @@ class Effects:
             if self.dry:
                 outer, inner = (np.where(self._sheltered(place), 0, r) for r in (outer, inner))
             move_points(self.rings, np.concatenate([place[:, None] + unit * outer[:, None, None], place[:, None] + unit * inner[:, None, None]], 1))
+        # Test in the camera plane. A fragment behind a tilted cel can still
+        # cross the eyes when the head recoils away from the impact point.
+        if STYLE.get("directed") and (hasattr(self, "burst") or hasattr(self, "streaks")):
+            inverse = view.inverted()
+            guards = []
+            for face in faces:
+                head = inverse @ face
+                if head.z < -.1:
+                    guards.append((head.xy / -head.z, .103 / -head.z))
+
+            def crosses_face(a, b):
+                line = b-a
+                for centre, radius in guards:
+                    u = max(0., min(1., (centre-a).dot(line)/max(1e-8, line.length_squared)))
+                    if (centre-a-line*u).length < radius:
+                        return True
+                return False
+
         if hasattr(self, "streaks"):
             points = []
             far = glass
@@ -708,6 +747,11 @@ class Effects:
                     a = math.tau * (i + flick.random()) / 60
                     if timed:
                         w, r = flick.uniform(.001, .005), flick.uniform(.52, 1.09) + .058*abs((t-beat)*FPS)
+                        origin = Vector((cx, cy/wide))*half
+                        axis = Vector((math.cos(a), math.sin(a)))*half
+                        if crosses_face(origin+axis*r, origin+axis*2):
+                            w = 0.
+                            r = 2.
                     else:
                         w, r = flick.uniform(.001, .008), flick.uniform(.38, 1.04)
                     points.extend([(cx + math.cos(a + j) * d, cy + math.sin(a + j) * d * wide)
@@ -732,23 +776,27 @@ class Effects:
             self.burst.hide_render = impact or not 0 <= age < 1
             if not self.burst.hide_render:
                 points = []
-                rng = random.Random(self.seed)
+                rng = random.Random(self.seed + (round(start*FPS) if STYLE.get("directed") else 0))
                 for i in range(32):
                     angle = (i + rng.random()) * math.tau / 32
                     axis = right * math.cos(angle) + up * math.sin(angle) * .71
                     normal = back.cross(axis).normalized()
-                    start = spot + back * .06 + axis * (.062 + age * rng.uniform(.31, .92))
+                    start = spot + back * (-.14 if STYLE.get("directed") else .06) + axis * (.062 + age * rng.uniform(.31, .92))
                     radius = rng.uniform(.002, .009) * (1 - age)
                     tip = start + axis * rng.uniform(.04, .28) * (1 - age)
+                    if STYLE.get("directed"):
+                        # A few sharp splinters, with open space around the cheek.
+                        radius *= (.70 if i%3 else .22)
+                        tip = start.lerp(tip, .88 if i%4==0 else .44)
+                        a, b = inverse @ start, inverse @ tip
+                        if a.z >= -.01 or b.z >= -.01 or crosses_face(a.xy/-a.z, b.xy/-b.z):
+                            radius = 0.
                     points.extend((start - normal * radius, start + normal * radius, tip))
                 move_points(self.burst, points)
         if hasattr(self, "dome"):
             dark = impact and since > .5 / FPS  # the second frame is the first one with black and white swapped
-            set_impact(impact, invert=dark)
-            for thing, shade in ((self.dome, 0 if dark else 1), (self.rays, 1 if dark else 0)):
-                thing.hide_render = not impact
-                node = next(n for n in thing.data.materials[0].node_tree.nodes if n.type == "EMISSION")
-                node.inputs[0].default_value = (shade, shade, shade, 1)
+            self.flash(impact, dark)
+            self.inverted = dark
             if impact:
                 far = 26
                 move_points(self.dome, on_glass([(-2, -2), (2, -2), (2, 2), (-2, 2)], far))

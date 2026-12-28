@@ -6,14 +6,14 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLineEdit, QInputDialog, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget
 
 from .. import config
-from ..sarvam import choreographer, designer, director, set_designer
+from ..sarvam import choreographer, director, set_designer
 from ..shared.formats import CATALOGUE, DEFAULT_STYLE
 from .place import PlacePanel
 from .recorder import MAX_SECONDS, Recorder
 from .consult import Conversation
 from .scene import ART, Hero, PictureCard, PictureChoice
 from .store import Store, poster
-from . import series
+from . import series, casting
 from .ui import Page, Panel, TextBox, button, choose, combo, form, label, offer, row
 
 
@@ -330,11 +330,10 @@ class IdeaPage(Page):
                     continue
                 tell(self.app.progress, f"Designing {actor['name']}")
                 try:
-                    answer = designer.design_character(self.app.sarvam(), actor["description"])
+                    actor["source"], missing[actor["id"]] = casting.from_brief(
+                        self.app.sarvam(), actor["description"], chosen_style or script.get("style"), actor["name"])
                 except (RuntimeError, ValueError) as problem:
                     return script, RuntimeError(str(problem))
-                actor["source"] = {"type": "design", "design": answer["design"]}
-                missing[actor["id"]] = answer["not_available"]
             if "setting" in script:
                 designs = [actor["source"]["design"] for actor in script["characters"] if (actor.get("source") or {}).get("type") == "design"]
                 script["setting"] = director.stand_out(script["setting"], [d["colours"]["main"] for d in designs if d["stance"] != "person"])

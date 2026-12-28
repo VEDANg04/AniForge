@@ -5,10 +5,11 @@ from copy import deepcopy
 
 from ..shared import formats, motion
 from ..shared.job import RENDER_VERSION, digest
-from ..shared.timing import APPROACHES, check_inserts, check_sheet, retime_tracks, wrist_sheet
+from ..shared.timing import APPROACHES, check_inserts, check_sheet, retime_tracks, staging_sources, wrist_sheet
 from .action import check_press, cues, fight_beat, press_roles, sound_events, stage_business
 from .drawing_library import fitted_wrist, stamp
 from .characters import default_parts
+from . import casting
 
 FITTING = dict(orbit_flatness=.68, spring=1., coat_ease_mm=22)
 
@@ -27,8 +28,9 @@ MOODS = {"happy": "smile|relief|joy|happy|grin", "fear": "fear|nervous|afraid|sl
          "angry": "rage|angry|anger|glares?|fury", "sad": "tears|sad|grief", "confused": "suspici|doubt|unsure",
          "shout": "wonder|surprise|recogniz|shock"}
 MOVES = {"run": "sprint|race|run", "walk": "walk|step", "bow": "bow", "recoil": "retreat|recoil|slip",
-         "wave": "wave", "offer": "offer|lift|raise|reach", "think": "suspic|doubt|ponder",
-         "wonder": "wonder|shock", "sway": "dance|sway", "jump": "jump|leap", "guard": "brace|guard"}
+         "wave": "wave", "offer": r"offer|(?:lift(?:s|ed|ing)?|rais(?:e[sd]?|ing))\b(?!\s+(?:(?:his|her|their|the)\s+)?guard\b)|reach",
+         "think": "suspic|doubt|ponder", "wonder": "wonder|shock", "sway": "dance|sway",
+         "jump": "jump|leap", "guard": r"brac(?:e[sd]?|ing)\b|guard(?:s|ed|ing)?\b"}
 
 
 def match(text, choices, default=None):
@@ -60,6 +62,7 @@ def interview(prompt, languages, style=None, limit=None, cast=(), previous=None)
     if previous:
         style = style or previous["style"]
     return dict(prompt=prompt.strip(), languages=languages, style=style, limit=limit, roles=list(cast),
+                variation=previous["variation"] if previous and "variation" in previous else casting.fresh_seed(),
                 inferred=found, answers=dict((previous or {}).get("answers", {})), delegated=False)
 
 
@@ -84,16 +87,20 @@ def identity(name):
     return "d_" + digest(name.strip().casefold())[:12]
 
 
-def actor(name, design, language, index):
-    seed = int(digest(name)[:6], 16)
-    male = bool(re.search(r"\b(man|male|boy|brother)\b", design, re.I))
+def actor(name, design, language, index, *, variation=None, style=None, library=None):
+    seed = int(digest(name)[:6] if variation is None else digest([name,variation])[:8], 16)
+    source = casting.special(name+" "+design,seed,library=library,offline=True)
+    if source:
+        return dict(id=identity(name), name=name, language=language, description=design, source=source)
+    male = bool(re.search(r"\b(man|male|boy|brother|swordsman|father|gentleman)\b", design, re.I))
     parts = default_parts()
     palette = ["#144456", "#831e46", "#304069", "#cd6138", "#396e73", "#523063"]
     hair = match(design, {"twin_buns": "buns", "curls": "curl", "topknot": "topknot|bun",
                           "hair_male": "short", "hair_female": "long"}, "hair_male" if male else "hair_female")
     parts.update(body="male" if male else "female", hair=hair,
                  outfit="outfit_4" if male or "coat" in design else "outfit_1",
-                 pieces=[p for p in formats.CATALOGUE["parts"]["pieces"] if p.replace("_", " ") in design.lower()],
+                 pieces=[p for p in formats.CATALOGUE["parts"]["pieces"] if p.replace("_", " ") in design.lower()
+                         and not re.search(r"\b(?:no|without) (?:a )?" + p.replace("_", " "), design, re.I)],
                  eye_colour=["#4aaac1", "#ca7737", "#8362ba", "#30987c"][seed % 4],
                  hair_colour=match(design, {"#dac5a9": "blond", "#b1b7cd": "silver", "#813448": "auburn",
                                             "#262139": "black"}, ["#32243d", "#452132", "#19273b"][seed % 3]),
@@ -103,6 +110,8 @@ def actor(name, design, language, index):
                  piece_colour="#e7ab57" if index else "#ed5046", height=1.025 if male else .98,
                  sweep=(seed % 11 - 5) / 10, opening=.85 + seed % 4 * .05, jaw=.86 + seed % 5 * .06,
                  wave=.25 + seed % 4 * .18, volume=1.06, tilt=.12 if male else -.12)
+    if variation is not None:
+        casting.proportions(parts, design, style, seed)
     if re.search(r"\bwide[ -]cuffs?\b", design):
         parts["cuffs"] = 1.65
     if re.search(r"\btall\b",design):
@@ -121,9 +130,15 @@ def actor(name, design, language, index):
                          width=2.1, tip=.25, thickness=.85, colour=colour, mirror=feature=="horn")
             if not formats.check_sculpt([shape]):
                 parts.setdefault("sculpt", []).append(shape)
+    contours = ("angular","oval") if "swordsman" in design else ("round","angular","square","oval")
     contour = match(design, {k: k + r"[ -](?:face|jaw)" for k in ("round", "angular", "square", "oval")},
-                    ("round", "angular", "square", "oval")[(seed // 31) % 4])
-    return dict(id=identity(name), name=name, language=language, description=design, contour=contour, source=dict(type="maker", parts=parts))
+                    contours[(seed // 31) % len(contours)])
+    source = dict(type="maker",parts=parts)
+    if variation is not None:
+        source.update(shape_seed=seed)
+        if "swordsman" in design and not re.search(r"\b(?:no sword|unarmed|without a sword)\b", design):
+            source["scabbard"] = True
+    return dict(id=identity(name), name=name, language=language, description=design, contour=contour, source=source)
 
 
 def location(name):
@@ -166,7 +181,7 @@ def location(name):
                          sun=-64 if dark else 42, shade=1.02, ink=.82, layers=layers))
 
 
-def action_stage(place):
+def action_stage(place, beats=""):
     """Light an outdoor action set with the same place vocabulary as the online director."""
     kind, setting = place["kind"], place["set"]
     if kind not in ("ridge", "woods", "street", "bridge", "gate"):
@@ -195,6 +210,15 @@ def action_stage(place):
         stage.update(time="morning", light="#fff1c5", shadow="#53688b", haze=.28,
                      clouds="wisps", relief="gentle", second="#364c52",
                      far=[dict(what="forest", colour="#36555c", height="high", snow=False)])
+        if not re.search(r"\b(stone|paving|paved|tiles?)\b", setting["name"]+" "+beats, re.I):
+            setting.update(surface="grass", ground="#477458")
+            stage.update(second="#9caa54")
+            stage["plants"].append(dict(trees, name="Meadow", form="grass", shape="broad", height=.12,
+                                        leaf="blade", leaf_colour="#52804e", leaf_second="#b7bf63",
+                                        amount="carpet", where="everywhere", fullness=.5, because="Short grass across the clearing"))
+        stage["plants"].append(dict(trees, name="Undergrowth", form="bush", shape="broad", height=1.1,
+                                    leaf="oval", leaf_colour="#255747", leaf_second="#659657", where="back",
+                                    amount="many", because="Low foliage between the trunks"))
         stage["plants"].append(dict(trees, name="Bamboo", form="bamboo", height=5.4, leaf="needle",
                                     leaf_colour="#366447", leaf_second="#8da753", where="back",
                                     amount="some", because="Sunlight through the clearing"))
@@ -241,23 +265,47 @@ def plan(data, library=None):
     if not 1 <= len(names) <= 16:
         raise ValueError("Use 1 to 16 named roles. Split larger ensembles into scenes.")
     designs = choices["design"].lower().split(";")
+    explicit = bool(data["answers"].get("design"))
     roles = {identity(c["name"]): c for c in data["roles"]}
     library = library or {}
     cast = []
+    look = data["style"] or match(prompt, {k:k for k in formats.CATALOGUE["styles"]})
+    if not look:
+        look = match(prompt, {"impact":"run|race|fight", "waterlight":"rain|water",
+                              "nocturne":"night|dark"}, "jewel")
+    # Keep the subject of each clause. A later description of a different actor
+    # must not make every actor in the sentence a mechanical animal.
+    story = re.sub(r"\bT\.\s*(?=rex\b)", "T ", prompt, flags=re.I)
+    split_roles = re.split(r"\b("+"|".join(re.escape(n) for n in sorted(names,key=len,reverse=True))+r")\b",
+                           story, flags=re.I)
+    briefs = {n.casefold():[] for n in names}
+    for role, clause in zip(split_roles[1::2], split_roles[2::2]):
+        briefs[role.casefold()].append(re.split(r"[.!?\n]",clause,maxsplit=1)[0])
     for i, name in enumerate(names):
         lang = data["languages"][min(i, len(data["languages"]) - 1)]
-        design = designs[min(i, len(designs)-1)].strip()
+        design = (designs[i] if i < len(designs) else designs[0] if len(designs) == 1 else "").strip()
+        context = story if len(names)==1 else " ".join(briefs[name.casefold()])
+        if not explicit and len(names) > 1 and "design" in chosen:
+            design = " ".join(w for w in design.split() if re.search(rf"\b{re.escape(w)}\b", context, re.I))
         person = deepcopy(roles.get(identity(name)) or library.get(identity(name)))
         if not person:
-            person = actor(name, design, lang, i)
-        elif "design" in chosen and design and person.get("description") != design:
+            if not explicit:
+                if casting.kind(context) or casting.family(context) or casting.unfamiliar(context) or re.search(
+                        r"\b(?:swordsman|man|woman|boy|girl|red|coat|hair|eyes|male|female|jacket|robe)\b",context,re.I):
+                    design = context.lower().strip()
+            person = actor(name, design, lang, i, variation=data.get("variation"), style=look, library=library)
+        elif ("design" in chosen and design and person.get("description") != design and
+              (explicit or (person.get("source") or {}).get("type") == "maker")):
             # Tailor a draft without replacing the saved identity or rebuilding its face.
             if (person.get("source") or {}).get("type") != "maker":
                 raise ValueError(f"Revise {name} in Characters before changing this existing design.")
             parts = person["source"]["parts"]
-            new = actor(name, design, lang, i)["source"]["parts"]
-            for key in ("pieces", "piece_colour"):
-                parts[key] = new[key]
+            proposal = actor(name, design, lang, i)["source"]
+            if proposal["type"] != "maker":
+                raise ValueError(f"Choose a new body for {name} in Characters before changing the rig.")
+            new = proposal["parts"]
+            if new["pieces"]:
+                parts["pieces"] = new["pieces"]
             if "raincoat" in design:
                 parts["outfit"] = new["outfit"]
             if re.search(r"\b(red|blue|green|white|yellow)\b", design):
@@ -271,7 +319,7 @@ def plan(data, library=None):
         cast.append(dict(person, language=lang))
     places = {}
     duration = re.match(r"^\s*\[(\d{1,5})s\]\s*", prompt, re.I)
-    beats = [s.strip() for s in re.split(r"[.!?\n]+", prompt[duration.end() if duration else 0:]) if s.strip()]
+    beats = [s.strip() for s in re.split(r"[.!?\n]+", story[duration.end() if duration else 0:]) if s.strip()]
     presses = [press_roles(re.sub(r'["“][^"”]*["”]', "", beat), cast) for beat in beats]
     if not beats:
         raise ValueError("Describe the action using words.")
@@ -280,10 +328,12 @@ def plan(data, library=None):
     if not style:
         style = "impact" if any(fights) else match(prompt, {"impact": "run|race|fight", "waterlight": "rain|water",
                                                             "nocturne": "night|dark"}, "jewel")
-    if len(beats) == 1 and not presses[0] and not fights[0]:
+    solo_guard = (len(beats) == 1 and style == "impact" and not presses[0] and not fights[0]
+                  and match(beats[0], MOVES) == "guard")
+    if len(beats) == 1 and not presses[0] and not fights[0] and not solo_guard:
         beats.append(choices["feeling"])
     ending = re.sub(r"^\s*\[\d{1,5}s\]\s*", "", choices["ending"], flags=re.I) if duration else choices["ending"]
-    if ending not in beats and ("ending" in chosen or not (presses[-1] or fights[-1])):
+    if ending not in beats and ("ending" in chosen or not (presses[-1] or fights[-1] or solo_guard)):
         beats.append(ending)
     shots = []
     events = []
@@ -362,17 +412,17 @@ def plan(data, library=None):
             target = next(c for c in cast if c["id"] == contact["target"])
             shot["drawing_art"] = fitted_wrist(target, library)
             stage_rescue(shots, action_cues, i, contact)
-    if any(fights):
-        for key in {s["place"] for s, fight in zip(shots, fights) if fight}:
+    if any(fights) or solo_guard:
+        for key in {s["place"] for s, fight in zip(shots, fights) if fight or solo_guard}:
             if not library.get("place/" + key):
-                action_stage(places[key])
+                action_stage(places[key], " ".join(s["beat"] for s in shots if s["place"] == key))
     for shot, press, attack in zip(shots, presses, fights):
         if not any(key in shot for key in ("contact", "rescue", "establish")):
             if attack and not press:
                 shot.update(attack, frames=max(shot["frames"], attack["frames"]))
             else:
                 stage_business(shot, cast, press)
-                if not press and any(fights):
+                if not press and (any(fights) or solo_guard):
                     direct_reaction(shot, cast)
                     if re.search(r"\b(?:gets? up|rises?|stands? back up)\b", shot["beat"], re.I) and len(shot["visible"]) == 1:
                         who = shot["focus_on"]
@@ -497,10 +547,11 @@ def designs(cast):
         description = person.get("description", "").lower()
         spec = dict(coat="raincoat" in description, jewel="brooch" in description)
         if person["source"]["type"] == "maker":
-            if "contour" in person:
-                if person["contour"] not in ("round", "angular", "square", "oval"):
+            contour = person.get("contour",person["source"].get("contour"))
+            if contour is not None:
+                if contour not in ("round", "angular", "square", "oval"):
                     raise ValueError("Choose a round, angular, square or oval contour.")
-                spec.update(contour=person["contour"], glasses="glasses" in description,
+                spec.update(contour=contour, glasses="glasses" in description,
                             bindi="bindi" in description, moustache=bool(re.search("mou?stache", description)))
             fitting = person.get("fitting", {})
             if not isinstance(fitting, dict) or fitting.keys() - FITTING.keys():
@@ -509,7 +560,7 @@ def designs(cast):
             for field, lo, hi in (("coat_ease_mm", 10, 55), ("orbit_flatness", 0, .8), ("spring", 0, 1)):
                 if not formats.is_number(spec[field]) or not lo <= spec[field] <= hi:
                     raise ValueError(f"Choose {field} between {lo} and {hi}.")
-        if "wing" in description:
+        if "wing" in description and person["source"]["type"] == "maker":
             spec["tests"] = wings(6 if re.search(r"\b(six|6)[ -]wing", description) else 0)
         result[person["id"]] = spec
     return result
@@ -640,6 +691,9 @@ def compile_cut(plan, past=()):
         if locks:
             controls["locks"] = locks.copy()
         wardrobe = {k: dict(specs[k]) for k in shot["visible"]}
+        for key in workshop.intersection(wardrobe):
+            wardrobe[key].update(scatter=match(shot.get("beat",""),{"out":"scatter|dispers|burst",
+                                               "in":"regroup|reassembl|reform|gather"},"cycle"))
         for time, recipient in sorted(pins, reverse=True):
             if recipient in wardrobe:
                 wardrobe[recipient]["jewel"] = shot["story_time"] > time
@@ -656,6 +710,7 @@ def compile_cut(plan, past=()):
                    and restored <= s["story_time"] < shot["story_time"]]
         if earlier:
             directions[shot["id"]]["rubble_from"] = [s["id"] for s in sorted(earlier, key=lambda s: s["story_time"])]
+    link_fights(plan["shots"], directions)
     total = sum(s["frames"] for s in plan["shots"])
     if plan["limit"] is not None and total > formats.FPS * plan["limit"]:
         raise ValueError(f"{total} frames exceed the limit. Split before {plan['shots'][len(plan['shots'])//2]['id']} or revise timing.")
@@ -663,6 +718,37 @@ def compile_cut(plan, past=()):
     if problems:
         raise ValueError("\n".join(problems))
     return project, directions
+
+
+def link_fights(shots, directions):
+    """Keep the last pair's solved floor positions through reactions and the next exchange."""
+    source = previous = None
+    # A replay shares its own clock and starting marks with its original take.
+    takes = {s["id"] for pair in zip(shots, shots[1:]) if pair[1].get("goes_on") is not None for s in pair}
+    for shot in sorted(shots, key=lambda s: s["story_time"]):
+        notes = directions[shot["id"]]
+        if previous and (shot["place"] != previous["place"] or shot["story_time"] != previous["story_time"] + 1):
+            source = None
+        previous = shot
+        if (shot["id"] in takes or not shot.get("view") or "marks" in notes.get("locks", ())
+                or shot["performance"] not in ("rest", "turn") or shot.get("prop") or notes.get("press")
+                or len(shot["visible"]) > 2 or shot["local"].get("damage") is False):
+            source = None
+            continue
+        attack = "contact_cut" in shot["effects"] and len(shot["visible"]) == 2
+        if source:
+            # A manual reblock, a new pair or a move away ends the run. Never use
+            # a crater as a proxy for an actor. A repaired set breaks the link too.
+            standing = all(a["move"] in ("guard", "rise") for a in shot["actions"])
+            if (not (attack or standing)
+                    or ("ground_break" in source["effects"] and source["id"] not in notes.get("rubble_from", ()))
+                    or any(name not in source["marks"] or any(shot["marks"][name][k] != source["marks"][name][k]
+                           for k in ("x", "y")) for name in shot["visible"])):
+                source = None
+            elif not (attack and "impact_frame" in source["effects"]):
+                notes["positions_from"] = source["id"]
+        if attack:
+            source = shot
 
 
 def timeline(shots):
@@ -681,10 +767,14 @@ def changes(old, new, past=()):
         resolved = {s["id"]: s.get("look", project["style"]) for s in project["shots"]}
         rows = {s["id"]: (a, b, s, resolved[s["id"]], controls[s["id"]], [cast[k] for k in s["visible"]])
                 for a, b, s in timeline(cut["shots"])}
-        return {key: (row, [rows[source] for source in controls[key].get("rubble_from", ())])
-                for key, row in rows.items()}
+        return rows
     left, right = rows(old, before), rows(new, after)
-    return [k for k in dict.fromkeys([*left, *right]) if left.get(k) != right.get(k)]
+    keys = dict.fromkeys([*left, *right])
+    changed = {k for k in keys if left.get(k) != right.get(k)}
+    for s in sorted(new["shots"], key=lambda s: s["story_time"]):
+        if changed.intersection(staging_sources(after[1][s["id"]])):
+            changed.add(s["id"])
+    return [k for k in keys if k in changed]
 
 
 def design_review(cast):
@@ -693,10 +783,16 @@ def design_review(cast):
     for person in cast:
         name = person["name"]
         if (person.get("source") or {}).get("type") != "maker":
-            report.append(f"{name} uses an existing design. New tailoring needs a maker rig.")
+            source = person.get("source") or {}
+            if source.get("type") == "build":
+                motions = sorted({bone["motion"] for bone in source["plan"]["bones"]})
+                report.append(f"{name} · constructed rig with {', '.join(motions)}. Check movement on the board.")
+            else:
+                report.append(f"{name} uses an existing design. New tailoring needs a maker rig.")
             continue
         description = person.get("description", "").lower()
         supported = set("male female man woman girl boy long short hair blond silver black auburn curls buns topknot red blue green yellow white scarf cape belt gloves shoulder armour raincoat brooch six 6 wings horns horn tail and a with in".split())
+        supported.update("swordsman coat".split())
         supported.update(formats.CATALOGUE["parts"]["pieces"])
         other = sorted(set(re.findall(r"[\w]+", description)) - supported)
         if other:
@@ -723,6 +819,8 @@ def continuity_notes(plan, past):
         sources = notes[s["id"]].get("rubble_from", ())
         if sources:
             direction += " · landing damage from " + ", ".join(sources)
+        if origin := notes[s["id"]].get("positions_from"):
+            direction += f" · positions from {origin}"
         if previous:
             for actor in set(s["marks"]) & set(previous["marks"]):
                 old, new = previous["marks"][actor], s["marks"][actor]

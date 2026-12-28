@@ -18,11 +18,12 @@ from pathlib import Path
 
 from . import continuity
 from .sfx import SOUND_VERSION
+from .timing import staging_sources
 from .cues import reading
 from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
 MODES = {"still": (640, 360), "preview": (640, 360), "final": (1920, 1080)}
-RENDER_VERSION = 16
+RENDER_VERSION = 19
 
 
 class JobError(ValueError):
@@ -35,7 +36,10 @@ def load_project(folder):
 
 def design_inputs(project):
     """The app's freshness check and the renderer cache share the same design revision."""
-    return [RENDER_VERSION, project.get("setting")]
+    inputs = [RENDER_VERSION, project.get("setting")]
+    if any((c.get("source") or {}).get("assembly") == "theropod" for c in project.get("characters", [])):
+        inputs.append("theropod-stride-2")
+    return inputs
 
 
 def made_for(project, shot):
@@ -284,12 +288,13 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         first_frame += entry["frames"]
         job_shots.append(entry)
 
-    # A moved landing invalidates its aftermath even when a flashback comes later in the edit.
-    source_keys = {s["id"]: s["key"] for s in job_shots}
-    for entry in job_shots:
-        sources = entry.get("direction_notes", {}).get("rubble_from", ())
+    # Solve chains in story order. A moved lunge can change a later landing.
+    source_keys = {}
+    for entry in sorted(job_shots, key=lambda s: s.get("story_time", 0)):
+        sources = staging_sources(entry.get("direction_notes", {}))
         if sources:
             entry["key"] = digest([entry["key"], *(source_keys[name] for name in sources)])
+        source_keys[entry["id"]] = entry["key"]
 
     job = {"format": "aniforge.job", "sound_version": SOUND_VERSION, "version": 1, "title": project["title"], "mode": mode, "style": style, "fps": FPS,
            "resolution": list(resolution), "frames": first_frame, "characters": characters,

@@ -80,7 +80,9 @@ def test_the_workshop_improves_a_design_after_a_review(tmp_path):
     review = {"approved": False, "observation": "Too thin.", "correction": "Make it massive."}
     api = studio(tmp_path, {"wishes": WISHES, "design": first}, review, {"wishes": WISHES[:1], "design": second}, {**review, "approved": True})
     versions, warning = build.Workshop(Renderer()).run(api, "A dragon", None, "cel", 2, lambda _: None)
-    assert not warning and [v.source for v in versions] == [{"type": "design", "design": first}, {"type": "design", "design": second}]
+    seed = versions[0].source["shape_seed"]
+    assert not warning and [v.source for v in versions] == [
+        {"type": "design", "design": d, "shape_seed": seed} for d in (first, second)]
     assert versions[0].missing == [{"asked": "holds a sword", "nearest": "claws"}] and versions[-1].review["approved"]
     assert "Make it massive." in str(api._sdk.sent[2]["messages"]) and len(api._sdk.sent) == 4
     with pytest.raises(ValueError):
