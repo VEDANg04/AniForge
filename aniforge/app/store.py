@@ -11,6 +11,7 @@ from pathlib import Path
 from ..config import write_json
 from ..shared import continuity, formats, light, motion, tension, world
 from ..shared.effect import MOST_SHOWN, check_shown
+from ..shared.face import MOST as MOST_FACES, check_faces
 from ..shared.formats import COLOUR, FPS, SAFE_FILE, is_id, is_number
 from ..shared.view import FAULTS, WEAK, check_view, nearest
 from ..shared.sfx import SOUND_VERSION, check_sfx
@@ -40,6 +41,10 @@ def _colour(value):
 
 def _effects(rows):
     return isinstance(rows, list) and not check_shown(rows, [row["who"] for row in rows if isinstance(row, dict) and is_id(row.get("who"))])
+
+
+def _faces(rows):
+    return isinstance(rows, list) and not check_faces(rows, [row["who"] for row in rows if isinstance(row, dict) and is_id(row.get("who"))])
 
 
 # What a project file must look like before any screen shows it. "?" marks a field that may be missing,
@@ -75,7 +80,7 @@ PROJECT = {
                    for i, m in marks.items()),
                "cinematic?": lambda value: type(value) is bool, "look?": _text, "expressions?": {},
                "exchange?": ({"giver": is_id, "receiver": is_id},), "focus_on?": (_text,), "story_time?": _number,
-               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), "view?": lambda view: not check_view(view), "light?": lambda words: not light.check_light(words), "shows?": lambda rows: _effects(rows), "tension?": lambda word: not tension.check_tension(word), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
+               "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), "view?": lambda view: not check_view(view), "light?": lambda words: not light.check_light(words), "faces?": _faces, "shows?": lambda rows: _effects(rows), "tension?": lambda word: not tension.check_tension(word), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
     "things?": lambda things: not world.check_things(things),
 }
 
@@ -156,6 +161,8 @@ def _later(shot, seconds):
         out["line_start"] = round(shot["line_start"] + seconds, 4)
     if shot.get("shows"):
         out["shows"] = [{**row, "start": round(row["start"] + seconds, 4)} for row in shot["shows"]]
+    if shot.get("faces"):
+        out["faces"] = [{**row, "start": round(row["start"] + seconds, 4)} for row in shot["faces"]]
     return out
 
 
@@ -165,6 +172,18 @@ def _flies_too(shot, rows):
     known = [(row["effect"], row["who"]) for row in has]
     more = [row for row in [*has, *(row for row in rows if (row["effect"], row["who"]) not in known)] if row["start"] < shot["seconds"]]
     return {**shot, "shows": more[:MOST_SHOWN]} if has or more else shot
+
+
+def _feels_too(shot, rows):
+    """The shot with these feelings as well, as far as they begin before it ends. A feeling that has begun before the picture stays only if no later one has taken its place by then."""
+    if "faces" not in shot:
+        return shot
+    every = []
+    for row in sorted([*shot["faces"], *rows], key=lambda row: row["start"]):
+        if row["start"] < shot["seconds"] and not any(row["who"] == one["who"] and row["feels"] == one["feels"] and abs(row["start"] - one["start"]) < .06 for one in every):
+            every.append(row)
+    kept = [row for row in every if row["start"] > 0 or not any(one["who"] == row["who"] and row["start"] < one["start"] <= 0 for one in every)]
+    return {**shot, "faces": kept[-MOST_FACES:]}
 
 
 def _cued(shot, rows):
@@ -189,12 +208,15 @@ def _move_cut(one, two, seconds):
     acts = [*one.get("actions", []), *_later(two, shift)["actions"]]
     one = {**one, "seconds": round(one["seconds"] + more, 4), "actions": [a for a in acts if a["start"] < one["seconds"] + more]}
     mine = [a for a in acts if a not in one["actions"]]
-    one = _flies_too(one, _later(two, shift).get("shows", []))
+    one = _feels_too(_flies_too(one, _later(two, shift).get("shows", [])), _later(two, shift).get("faces", []))
+    felt = [{**row, "start": round(row["start"] + shift, 4)} for row in two.get("faces", [])]  # on the clock of the first picture
     two = {**_later({**two, "actions": mine}, -shift - more), "seconds": round(two["seconds"] - more, 4)}
     if two.get("line") and "line_start" in two:
         two["line_start"] = round(two["line_start"] + shift, 4)
     if two.get("shows"):
         two["shows"] = [{**row, "start": round(row["start"] + shift, 4)} for row in two["shows"]]
+    if "faces" in two:  # what somebody feels keeps its moment, and the first picture may know a feeling that was over before the second one
+        two = _feels_too({**two, "faces": []}, _later({"faces": [*one.get("faces", []), *felt]}, -shift - more).get("faces", []))
     cut = formats.shot_frames(one)  # a cue keeps its moment in the film as well
     return _cued(one, [row for row in cues if row[0] < cut]), _cued(two, [(frame - cut, cue) for frame, cue in cues if frame >= cut])
 
@@ -307,6 +329,23 @@ class Store:
         """words: what differs from the light of the place, or None."""
         return self.apply({**self.project, "shots": [{**{key: value for key, value in s.items() if key != "light"}, **({"light": words} if words else {})} if s["id"] == shot_id else s for s in self.project["shots"]]})
 
+    def feel(self, shot_id, who, feels, more=(), since=None):
+        """Somebody feels something else from now on, in every picture of the same action. since: when the feeling that changes begins, on the clock of this picture, or None for whoever has none yet."""
+        same, clock, begins = together(self.project["shots"], shot_id), 0.0, {}
+        for shot in self.project["shots"]:
+            if shot["id"] in same:
+                begins[shot["id"]] = clock - (shot.get("goes_on") or 0)
+                clock = begins[shot["id"]] + shot["seconds"]
+        moment = begins[shot_id] + since if since is not None else -1.0
+
+        def felt(shot):
+            begin = begins[shot["id"]]
+            new = {"who": who, "feels": feels, "start": round(moment - begin, 3), "more": list(more)}
+            others = [row for row in shot.get("faces", []) if row["who"] != who or since is not None and abs(row["start"] + begin - moment) > .06]
+            known = since is None or len(others) < len(shot.get("faces", []))
+            return {**shot, "faces": sorted([*others, new] if known else others, key=lambda row: row["start"])[-MOST_FACES:]}
+        return self.apply({**self.project, "shots": [felt(shot) if shot["id"] in same else shot for shot in self.project["shots"]]})
+
     def without_effect(self, shot_id, number):
         """Takes away an effect that was made for this film, from every picture of the same action."""
         gone, same = self.shot(shot_id)["shows"][number]["effect"], together(self.project["shots"], shot_id)
@@ -324,7 +363,7 @@ class Store:
                 shift = max(0, shift)
                 whole = {**_later(later, shift), "seconds": round(later["seconds"] + shift, 4)}
                 whole["actions"] = [*gone.get("actions", []), *whole["actions"]]
-                whole = _flies_too(whole, gone.get("shows", []))
+                whole = _feels_too(_flies_too(whole, gone.get("shows", [])), gone.get("faces", []))
                 whole = {**{key: value for key, value in whole.items() if key != "goes_on"}, **({"goes_on": before} if before is not None else {})}
             else:  # it shows the whole part once more already
                 whole = {**later, "actions": [*_later(gone, -shift)["actions"], *later.get("actions", [])], "goes_on": round(min(1, before - shift), 4)}

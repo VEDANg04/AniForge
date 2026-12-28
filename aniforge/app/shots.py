@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinB
 from .. import config
 from ..sarvam import consult, director
 from ..sarvam.client import ARTIST, CLEF, STILL_MODELS
-from ..shared import effect, formats, light, motion
+from ..shared import effect, face, formats, light, motion
 from ..shared.cues import LOCAL, reading
 from ..shared.formats import CATALOGUE, full_shot
 from ..shared.job import focus, takes, together
@@ -78,6 +78,12 @@ def filmed(project, shot, line):
     return camera_in_words(shot["view"], people.get(lead, "the one"), others[0] if len(others) == 1 else "the other one")
 
 
+def feelings(project, shots):
+    """What people feel in these pictures, one line for each feeling."""
+    people = {c["id"]: c["name"] for c in project["characters"]}
+    return "\n".join(dict.fromkeys(face.sentence(row, people.get(row["who"], row["who"])) for one in shots for row in one.get("faces", ())))
+
+
 def describe(project, shots, line):
     """One shot, or all pictures of one action, in words, as (label, value) pairs. Used to show what a proposed change would do."""
     people, shot, pictures = {c["id"]: c["name"] for c in project["characters"]}, shots[0], [filmed(project, one, line) for one in shots]
@@ -89,6 +95,7 @@ def describe(project, shots, line):
     return [*said_as, ("Length", f"{seconds:g} s"), ("Camera", pictures[0] if len(shots) == 1 else "\n".join(f"{n}. {text}" for n, text in enumerate(pictures, 1))), ("Strength", f"{shot['strength']:.0%}"),
             ("Action", ", ".join(actions) or "None"), ("Effects", ", ".join(title_of("effects", e) for e in shot["effects"]) or "None"),
             *([("Light", "\n".join(dict.fromkeys(light.sentence(one.get("light")) for one in shots)))] if any(one.get("light") for one in shots) else []),
+            *([("Faces", feelings(project, shots))] if any(one.get("faces") for one in shots) else []),
             *([("Made for this film", "\n".join(dict.fromkeys(effect.sentence(row["effect"]) for one in shots for row in one.get("shows", ()))))] if any(one.get("shows") for one in shots) else [])]
 
 
@@ -140,6 +147,7 @@ class ShotsPage(Page):
         self._line_panel()
         self._ask_panel()
         self._camera_panel()
+        self._faces_panel()
         self._light_panel()
         self._picture_panel()
         self.column.addStretch(1)
@@ -276,6 +284,22 @@ class ShotsPage(Page):
         self.camera_panel.add(self.sentence, self.no_place)
         self.camera_panel.box.addLayout(fields)
         self.column.addWidget(self.camera_panel)
+
+    def _faces_panel(self):
+        """What everybody in this picture feels. The renderer has a face for every word."""
+        self.faces_panel = Panel("Faces")
+        self.faces = QVBoxLayout()
+        self.faces.setSpacing(8)
+        self.faces_panel.box.addLayout(self.faces)
+        self.column.addWidget(self.faces_panel)
+
+    def push_face(self, row_, feels=None, sign=None):
+        """row_: the feeling that changes. It changes in every picture of the same action."""
+        if self._filling or not self.shot:
+            return
+        new = {**row_, **({"feels": feels} if feels else {}), **({"more": face.tidy([sign] if sign else [])} if sign is not None else {})}
+        if new != row_:
+            self.after(self.app.store.feel(self.selected, row_["who"], new["feels"], new["more"], row_.get("start")))
 
     def _light_panel(self):
         """The place gives every shot its light. Here one picture can differ from it."""
@@ -464,7 +488,7 @@ class ShotsPage(Page):
         taken, number = {s["id"] for s in project["shots"]}, 1
         while f"shot_{number:02}" in taken:
             number += 1
-        new = {**full_shot({}), "id": f"shot_{number:02}", "seconds": 2.0, "camera": "wide_two"}
+        new = {**full_shot({}), "id": f"shot_{number:02}", "seconds": 2.0, "camera": "wide_two", **({"faces": []} if any("faces" in s for s in project["shots"]) else {})}
         at = next((n + 1 for n, s in enumerate(project["shots"]) if s["id"] == self.selected), len(project["shots"]))
         while at < len(project["shots"]) and project["shots"][at].get("goes_on") is not None:  # never in the middle of an action
             at += 1
@@ -601,6 +625,7 @@ class ShotsPage(Page):
             self._fill_still(shot)
             self._fill_story(shot, project)
             self._fill_camera(shot, line, project)
+            self._fill_faces(shot, project)
             self._fill_light(shot, project)
             self.seconds.setMaximum(formats.MAX_DIALOGUE if line else formats.MAX_SHOT)
             self.line_start.setMaximum(max(formats.MAX_SHOT, shot["seconds"]))
@@ -659,6 +684,32 @@ class ShotsPage(Page):
         note = self.app.store.camera_note(shot["id"])
         self.no_place.setVisible(bool(note))
         self.no_place.setText(note or "")
+
+    def _fill_faces(self, shot, project):
+        """One line for everybody at the start of the picture, and one more for every feeling that comes during it."""
+        self.faces_panel.setVisible("faces" in shot)
+        _clear(self.faces)
+        if "faces" not in shot:
+            return
+        words = [(word, face.title(word).capitalize()) for word in face.FEELS]
+        signs = [("", "Nothing more"), *((word, face.title(word).capitalize()) for word in (*face.MORE, *face.COMIC))]
+        for person in project["characters"]:
+            if person["id"] not in formats.visible_ids(shot, project["characters"]):
+                continue
+            for one in [r for r in shot["faces"] if r["who"] == person["id"]] or [{"who": person["id"], "feels": "", "more": []}]:
+                feels, more = combo(([] if one["feels"] else [("", "As the body does")]) + words), combo(signs)
+                choose(feels, one["feels"])
+                choose(more, one["more"][0] if one["more"] else "")
+                feels.setToolTip("\n".join(f"{face.title(word).capitalize()}: {text}" for word, text in face.FEELS.items() if text))
+                more.setToolTip("\n".join(f"{face.title(word).capitalize()}: {text}" for word, text in (*face.MORE.items(), *face.COMIC.items())))
+                feels.activated.connect(lambda _, one=one, box=feels: box.currentData() and self.push_face(one, feels=box.currentData()))
+                more.activated.connect(lambda _, one=one, box=more: self.push_face(one, sign=box.currentData()))
+                more.setEnabled(bool(one["feels"]))
+                name = label(person["name"] + (f", from {one['start']:.1f} s" if one.get("start", 0) > 0 else ""))
+                feels.setAccessibleName(f"What {person['name']} feels")
+                more.setAccessibleName(f"What else the face of {person['name']} shows")
+                self.faces.addWidget(name)
+                self.faces.addWidget(row(feels, more, stretch=more))
 
     def _fill_light(self, shot, project):
         placed, shown = "place" in project.get("setting", {}), shot.get("shows", [])

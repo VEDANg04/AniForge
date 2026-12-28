@@ -5,6 +5,7 @@ Here the cuts get their moment, and what an audience cannot follow is put right:
 speaks is in the picture, and two pictures in a row are never nearly the same. No model is asked in here.
 """
 
+from ..shared.face import WEIGHT
 from ..shared.formats import FPS, MAX_SHOT
 from ..shared.motion import ACTIONS
 from ..shared.view import NEARER, PARTS, tidy
@@ -229,7 +230,7 @@ def pictures(views, acts, spans, seconds, seen, line=None, speaks=None, first=Fa
         if raw.get("side") == "partner" and raw.get("on_hit") and blows:  # the blow comes at the audience, so they look at whoever strikes
             on = min(blows, key=lambda act: abs(act["n"] - (raw.get("from_act") or 1)))["who"]
         at = (touches or {}).get(raw.get("from_act"))
-        ready.append({**tidy({key: raw[key] for key in ("show", "size", "side", "height", "lens", "tilt", "move") if key in raw}, len(seen)), "on": on, "from_act": raw.get("from_act"), "on_hit": raw.get("on_hit"), "keep": raw.get("keep", False),
+        ready.append({**tidy({key: raw[key] for key in ("show", "size", "side", "height", "lens", "tilt", "move") if key in raw}, len(seen)), "on": on, "from_act": raw.get("from_act"), "on_hit": raw.get("on_hit"), "keep": raw.get("keep", False), "felt": raw.get("felt", False),
                       **({"at": at + raw["touch"]} if at is not None and raw.get("touch") is not None else {})})
     for view in ready[1:]:  # a picture of somebody begins when they do something, and not while the other one still acts
         now = next((act for act in acts if act["n"] == view["from_act"]), None)
@@ -255,7 +256,8 @@ def pictures(views, acts, spans, seconds, seen, line=None, speaks=None, first=Fa
         ready[0]["least"] = WHERE
     lives = any(map(lively, acts))
     if not lives and tension != "peak":  # a second picture of something calm has to be worth it
-        calm = [view for view in ready[1:] if ready[0]["keep"] or not view["on_hit"] and ((spans.get(view["from_act"]) or (over if over is not None and (view["from_act"] or 0) > max(spans, default=0) else 0,))[0] or 0) > QUIET][:1]
+        calm = [view for view in ready[1:] if view["felt"]] or [view for view in ready[1:] if ready[0]["keep"] or not view["on_hit"] and ((spans.get(view["from_act"]) or (over if over is not None and (view["from_act"] or 0) > max(spans, default=0) else 0,))[0] or 0) > QUIET]
+        calm = calm[:1]
         if not calm:  # but what the first picture cannot show at all is worth it
             late = next((act for act in acts if act["n"] in spans and spans[act["n"]][0] > LEAST[ready[0]["size"]] + .6 and act["do"] != "stay" and not _shows(ready[0], act)), None)
             calm = [{**view, "from_act": late["n"], "on_hit": False} for view in ready[1:] if late and _shows(view, late)][:1]
@@ -313,6 +315,62 @@ def noticed(score):
             row["from_act"] = 1
             shot["views"] = [{"on": row["who"], "show": SHOWN[row["effect"]["at"]], "size": "detail", "side": "quarter", "height": "low", "lens": "normal", "tilt": "slight", "move": "drift", "from_act": 1, "on_hit": False, "keep": True},
                              *({**view, "from_act": max(2, view["from_act"] or 1)} for view in shot["views"])]
+    return score
+
+
+HIDDEN = ("cry", "facepalm", "gasp", "wipe_tears", "pray")  # the hands cover the face
+LOUD, FRIGHT = ("joyful", "furious", "proud", "cheeky", "smirk", "angry", "happy"), ("shocked", "terrified", "surprised", "afraid")
+
+
+def _near(view, who):
+    """Whether the face of somebody can be read in this picture."""
+    return view["size"] in ("half", "face", "detail") and view["show"] in ("one", "all", "eyes") and view["side"] != "behind" and (view["show"] == "all" or view.get("on") == who)
+
+
+def weights(shot):
+    """How much the feeling matters that everybody in a shot has at its end: {who: 0 to 4}."""
+    rows = {row["who"]: row for row in sorted(shot.get("feelings", ()), key=lambda row: row["from_act"]) if row["who"]}
+    return {who: WEIGHT.get(row["feels"], 0) + ("tears" in row["more"]) for who, row in rows.items()}
+
+
+def read_faces(score, speakers):
+    """After something has happened, a film shows what it does to a face. A model writes the tears of the sister, and films both of them from head to foot.
+
+    In every shot the picture from near that matters most is marked as `felt`, so that it gets its time. If there is none for a strong feeling, one is added. speakers: {ID of a line: who says it}. Whoever speaks is seen from near anyway, and nobody cuts away from them."""
+    for place, shot in enumerate(score):
+        views, acts, last, weight = shot["views"], shot["acts"], len(shot["acts"]), weights(shot)
+        rows = {row["who"]: row for row in sorted(shot.get("feelings", ()), key=lambda row: row["from_act"])}  # what everybody feels at the end of the shot
+        if shot.get("line") or not weight or max(weight.values()) < 2:
+            continue
+        good = [view for view in views[1:] if any(_near(view, who) and much > 1 for who, much in weight.items())]
+        if good:
+            max(good, key=lambda view: weight.get(view.get("on"), 0))["felt"] = True
+            continue
+        lost = {who: much for who, much in weight.items() if much > 1 and not any(_near(view, who) for view in views)}
+        fights, top = any(_big(act) for act in acts), max(lost.values(), default=0)
+        if not lost or len(views) >= 4 or top < 3 and (fights and shot.get("tension") != "peak" or place == len(score) - 1):
+            continue  # in the middle of a fight a glance is enough, and the last picture of a film belongs to the director
+        who = max(lost, key=lost.get)
+        if rows[who]["feels"] in LOUD:
+            words = ("half", "front", "low", "normal", "push_in")
+        elif rows[who]["feels"] in FRIGHT:
+            words = ("face", "front", "level", "wide", "crash_in")
+        else:
+            words = ("face", "quarter", "level", "long", "push_in")
+        show = "one"
+        if any(act["do"] == "hug" for act in acts):  # a cheek that lies on a shoulder is seen from the side
+            words = ("face", "side", *words[2:])
+        elif len(lost) > 1 and any(ACTIONS[act["do"]]["kind"] == "together" for act in acts):  # they touch each other, so both faces belong into one picture
+            show, words = "all", ("half", "side", "level", "long", "push_in")
+        elif any(act["who"] == who and act["do"] in HIDDEN for act in acts):
+            words = ("half", *words[1:])
+        view = {"on": who, "show": show, **dict(zip(("size", "side", "height", "lens", "move"), words)), "tilt": "none", "from_act": last + 1, "on_hit": False, "felt": True}
+        if place == len(score) - 1 and len(views) > 1 and views[-1]["size"] == "far":  # the film ends as the director wants it to end
+            views.insert(len(views) - 1, {**view, "from_act": max(1, last)})
+        elif len(views) > 1 and not any(map(lively, acts)) and shot.get("tension") != "peak":
+            views[-1] = view  # a calm shot has two pictures at most
+        else:
+            views.append(view)
     return score
 
 

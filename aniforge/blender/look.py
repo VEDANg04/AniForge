@@ -269,6 +269,8 @@ def face_paint(name, skin, flush, fringe=None):
     blush = nodes.mix(field("blush"), skin, flush)
     if fringe:
         blush = nodes.mix(nodes.math("GREATER_THAN", field("fringe"), 0), blush, fringe)
+    if STYLE.get("felt"):  # a shadow over the eyes that a feeling throws, and not the light
+        blush = nodes.mix(field("dusk"), blush, tuple(a * .17 + b for a, b in zip(skin[:3], (.012, .008, .030))) + (1,))
     side = nodes.value("Key side", 1)
     cut = nodes.value("Cheek cut", -.6)
     left, right = field("key_left"), field("key_right")

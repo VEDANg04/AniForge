@@ -7,6 +7,7 @@ z up. turn: degrees round z, 0 looks at the audience. Standard library only.
 
 import math
 import random
+import re
 
 try:
     from .place import INDOORS, THINGS
@@ -48,9 +49,17 @@ def free_ground(shots):
                         ys += [mark["y"] - (how["metres"] if to == "camera" else 0), mark["y"] + (how["metres"] if to == "back" else 0)]
                     else:
                         side = 1 if math.sin(math.radians(mark.get("yaw", 0))) >= 0 else -1
-                        xs.append(mark["x"] + side * (-1 if to in ("away", "out") else 1) * how["metres"])
+                        xs.append(mark["x"] + side * (-1 if to in ("away", "out", "in") else 1) * how["metres"])  # whoever comes in starts behind the mark, and a wall there would be carried away
     low = (min(xs) - .6, max(xs) + .6, min(ys) - .5, max(ys) + .5)
     return [round(max(WIDEST[0], low[0]), 2), round(min(WIDEST[1], low[1]), 2), round(max(WIDEST[2], low[2]), 2), round(min(WIDEST[3], low[3]), 2)]
+
+
+def without_things(place, things):
+    """The place without what somebody in the film picks up or holds. A model lists the sweet on the kitchen floor once for the place and once for the boy who eats it, and then it still lies there afterwards."""
+    word = lambda name: (re.findall(r"[^\W\d_]+", name.lower()) or [""])[-1]
+    held, rows, made = {word(thing["name"]) for thing in things}, place["own"], place.get("made", [])
+    keep = [n for n, row in enumerate(rows) if word(row["name"]) not in held or row["count"] > 1 or max(row["width"], row["depth"], row["height"]) > 1.5]
+    return {**place, "own": [rows[n] for n in keep], **({"made": [made[n] for n in keep]} if made else {})}
 
 
 def frame(place):

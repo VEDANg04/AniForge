@@ -164,7 +164,7 @@ def needs(job, shot, catalogue):
     gesture = "begins" in shot or any(catalogue["moves"][a["move"]]["kind"] == "gesture" for a in shot["actions"])
     rain, notes = bool({"rain", "rain_slow"}.intersection(shot["effects"])), shot.get("direction_notes")
     return (shot["id"] if notes else None, visible, rain, shot.get("cinematic"), shot.get("look"), shot.get("eye_patches"),
-            gesture or bool(job.get("setting")), shot.get("detail"), featured(shot) if shot.get("detail") else None)
+            gesture or bool(job.get("setting")), shot.get("detail"), featured(shot) if shot.get("detail") else None, "faces" in shot)
 
 
 def studio_for(job, shot, catalogue, folder, studio, **more):

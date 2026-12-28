@@ -9,7 +9,7 @@ from ..shared import motion
 from ..shared.motion import ACTIONS
 from ..shared.tension import LEVELS
 from ..shared.view import PARTS
-from .cutting import AT_THE_LEGS, BALLS, FORCEFUL, WILD, _big, lively
+from .cutting import AT_THE_LEGS, BALLS, FORCEFUL, WILD, _big, lively, weights
 
 BY_HAND = ("pat", "hold_hands", "give", "help_up")  # the hand that touches somebody says it all
 FEW = 6  # shots: a shorter film has one big moment and not two
@@ -156,12 +156,14 @@ def _embrace(shot):
     if touches and (first["show"] not in ("all", "one", "partner") or first["size"] in ("face", "detail", "far")):
         first = _view(act["who"], "all", "whole", "side", "level", "normal", move="push_in")
     out = [{**first, "from_act": 1, "on_hit": False, **({"show": "all"} if touches else {})}]
-    feels = next((view["on"] for view in reversed(views[1:]) if view["show"] == "one" and view["size"] in ("half", "face")), others[0] if touches else act["who"])  # whom the director wants to see
+    weight = weights(shot)
+    most = max(weight, key=weight.get) if weight and max(weight.values()) > 1 else None  # who feels most
+    feels = next((view["on"] for view in reversed(views[1:]) if view["show"] == "one" and view["size"] in ("half", "face")), most or (others[0] if touches else act["who"]))  # whom the director wants to see
     if touches and hands:
         gives = shot["acts"][hands - 1]["who"]
         feels, number = _others(shot, gives)[0], hands  # whoever is touched
         out.append(_view(gives, "hand", "detail", move="push_in", from_act=hands, touch=.15))
-    out.append(_view(feels, size="face", lens="long", move="crash_in" if act["do"] in ("shout", "gasp") else "push_in", from_act=number, touch=None if not touches else 1.5 if hands else .35))
+    out.append(_view(feels, size="face", side="side" if act["do"] == "hug" else "quarter", lens="long", move="crash_in" if act["do"] in ("shout", "gasp") else "push_in", from_act=number, touch=None if not touches else 1.5 if hands else .35))
     return out
 
 

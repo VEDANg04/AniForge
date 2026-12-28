@@ -13,7 +13,9 @@ from look import flat, glow, light_faces, linear, mesh_object, move_points, STYL
 from footing import apart, drag, plant
 from holding import Holder, Thing, has_hands
 import acting
+import faces
 import flying
+import gaze
 import layout
 import lighting
 from camera import NoPlace, View
@@ -340,7 +342,8 @@ class Actor:
         if tipped(person.pose) > 50 and lies.length > .1:  # who lies there is seen from the side on which the audience sits
             ahead = lies.cross(UP) if lies.cross(UP).y < 0 else UP.cross(lies)
         ahead = Vector((ahead.x, ahead.y, 0))
-        out = {"head": head, "eyes": head + face * .10 * big, "face": face, "big": big, "chest": chest, "hips": hips, "ahead": ahead.normalized() if ahead.length > .05 else self.ahead.copy(), "limbs": {}, "thing": None, "blade": None}
+        eyes = person.eyes_point() if STYLE["felt"] and hasattr(person, "eyes_point") else head + face * .10 * big
+        out = {"head": head, "eyes": eyes, "face": face, "big": big, "chest": chest, "hips": hips, "ahead": ahead.normalized() if ahead.length > .05 else self.ahead.copy(), "limbs": {}, "thing": None, "blade": None}
         spheres = [(head, head + UP * .01, .13 * big)]
         if self.part.person and "leftHand" in person.places and "leftUpperLeg" in person.places:
             spheres += [(person.point(a), person.point(b), wide * size) for a, b, wide in self.THICK]
@@ -414,6 +417,7 @@ class Studio:
         if STYLE["directed"] and STYLE["name"] == "impact" and approach in ("drawn", "hybrid"):
             scene.view_layers[0].use_pass_z = True
         STYLE["placed"] = "place" in (job.get("setting") or {}) and not job.get("turntable")  # the actors stand in the light of their place
+        STYLE["felt"] = "faces" in next(iter(job.get("shots", [])), {})  # the film says what people feel
         self.hold = art["hold"] if art else 1 if STYLE["name"] == "jewel" else 2
         scene.render.resolution_percentage, scene.render.fps = 100, job["fps"]
         scene.render.image_settings.file_format, scene.render.image_settings.color_mode = "PNG", "RGB"
@@ -646,6 +650,7 @@ class Shot:
             if not self._correct(times):
                 break
         if "begins" in shot and not self.directed_fight:
+            self._heads_apart(times)
             self._look(times)
         if self.directed_fight:
             for i, (frame, actor, _, target, limb, blunt, _, _, armed) in enumerate(self.aimed):
@@ -689,6 +694,7 @@ class Shot:
                         actor.frames.append(actor.snapshot(body))
             if studio.place and words:
                 self.hits = sorted([*self.hits, *self._kicks()], key=lambda one: one[0])
+        self.moods, self.sights = self._feelings() if "faces" in shot else ({}, {})
         self._film()
         for number in range(-min(self.first, 14), 0):  # hair and cloth are already in motion when this shot starts
             self.frame(number)
@@ -1387,10 +1393,33 @@ class Shot:
                     much *= max(0.0, min(1.0, (125 - abs(yaw)) / 35))
                     if at == "away":
                         yaw, chin = yaw - math.copysign(58, yaw or 1), 10
+                if "faces" in self.shot and act and act["move"] == "hug" and other and actor.part.person and other.part.person and body - act["start"] > .5 * entry["seconds"] / 2.2:  # two people who hold each other do not hide in each other: one looks over a shoulder, the smaller one lays a cheek on it
+                    tall = max(-1.0, min(1.0, (actor.tracks["head"][n][2] - other.tracks["head"][n][2]) / (.12 * actor.size)))
+                    wanted.append((-34 + (22 if tall > 0 else 30) * tall - pose["look"], 6 - (1 if tall > 0 else -10) * tall - pose["nod"]))
+                    continue
                 wanted.append((much * max(-62, min(62, yaw)), much * max(-34, min(44, chin))))
             for pose, (yaw, chin) in zip(actor.poses, smooth(np.array(wanted), .16)):
                 pose["look"] += float(yaw)
                 pose["nod"] += float(chin)
+
+    def _heads_apart(self, times):
+        """Two people who stand close together and bend over with laughter do not put their heads into each other: both stay more upright."""
+        people = [actor for actor in self.actors.values() if actor.part.person and "head" in actor.tracks]
+        if "faces" not in self.shot or len(people) != 2:
+            return
+        one, two = people
+        acts = lambda actor, body: actor.part.act_at(body) is None or ACTIONS.get(actor.part.act_at(body)["move"], {}).get("kind") == "acting"  # whoever hugs or strikes comes close on purpose
+        room, near = .200 * sum(actor.size * getattr(actor.person, "big", 1.0) for actor in people), np.zeros((len(times), 1))
+        for n, body in enumerate(times):
+            way = np.array(one.tracks["head"][n]) - np.array(two.tracks["head"][n])
+            if abs(way[2]) < room and acts(one, body) and acts(two, body):
+                near[n] = max(0.0, room - math.hypot(*way[:2]))
+        if near.any():
+            for n, missing in enumerate(smooth(near, .12)[:, 0]):
+                for actor in people:
+                    back = min(38.0, 1.25 * math.degrees(max(0.0, float(missing)) / 2 / (.55 * actor.size)))
+                    actor.poses[n]["lean"] -= back
+                    actor.poses[n]["nod"] -= .3 * back
 
     def _apart(self, times):
         """Keeps two people who go at each other from walking through each other."""
@@ -1568,6 +1597,113 @@ class Shot:
         middle, wide = round((t - self.shot["line_start"]) * FPS), range(-4, 5)
         return min(1, sum(sum(values[middle + n] for values in self.mouth.values() if 0 <= middle + n < len(values)) for n in wide) / len(wide))
 
+    # --- what they feel, and where they look ---
+
+    SAME = {"smile_soft_eyes": "happy", "low_brows_eyes_down": "sad", "hard_brows_tight_mouth": "angry", "wide_eyes": "surprised", "narrow_eyes_small_mouth": "focused", "fight": "determined",
+            "raised_brows": "curious", "wide_mouth_hard_brows": "furious", "hurt": "pained", "calm": "calm"}  # the faces of actions and of spoken lines, in the words of today
+    LOUD = {"laugh": ("joyful", .95), "celebrate": ("joyful", .8), "cry": ("grief", .85), "gasp": ("shocked", .8), "pant": ("tired", .6), "lose": ("shocked", .7)}  # these show in the face whatever somebody feels
+
+    def _feelings(self):
+        """({name: the face in every picture}, {name: at what the eyes look}). Worked out once for the whole shot, before anything is drawn."""
+        shot, moods, sights = self.shot, {}, {}
+        rows = {name: [row for row in shot["faces"] if row["who"] == name] for name in self.actors}
+        for name, actor in self.actors.items():
+            moods[name] = faces.Mood(rows[name], shot["frames"], FPS, lambda number, name=name, actor=actor: self._acted(name, actor, number, bool(rows[name])))
+        winks = lambda number: [name for name, mood in moods.items() if (row := mood.at(number - self.first)[2]) and "one_eye" in row["more"]]
+        moments = [{**self._moment(number), "winks": winks(number)} for number in range(self.whole)]  # of the whole action, so the eyes go on over a cut
+        for order, (name, actor) in enumerate(self.actors.items()):
+            others = sorted((other for other in self.actors if other != name), key=lambda other: (self.actors[other].place - actor.place).length)
+            sights[name] = gaze.plan(name, moments, {"others": others}, lambda number, mood=moods[name]: mood.feels(number - self.first), FPS, random.Random(shot["seed"] * 7 + order))
+        return moods, sights
+
+    def _acted(self, name, actor, number, told):
+        """What the body does to the face in one picture: (numbers, how much of them), or None. told: the director has said what this person feels, and that counts more than a smile that belongs to a wave."""
+        body = self.times[max(0, min(len(self.times) - 1, number + self.first))]
+        doing = actor.part.doing(body)
+        entry = doing["entry"] if doing else {}
+        speaks = actor is self.speaker and self.acting and self._sounds(number)
+        since = body - doing["start"] if doing else 0.0
+        if entry.get("face"):
+            return faces.FORMS["pained"], 1.0
+        if "contact" in entry and not entry.get("touch"):  # a blow: the teeth show when it lands
+            hit = max(0.0, 1 - abs(since - entry["contact"]) / .20)
+            return faces.mixed(faces.FORMS["determined"], faces.FORMS["furious"], hit), .45 + .5 * hit if told else 1.0
+        if doing and doing["move"] in self.LOUD and since > entry.get("begin", .15):
+            word, much = self.LOUD[doing["move"]]
+            loud = faces.FORMS[word].copy()
+            if entry.get("mouth"):
+                loud[faces.AT["gap"]] = 0  # the mouth goes with the sound
+            return loud, much
+        if speaks and not told:
+            return faces.FORMS[self.SAME[self.acting["face"]]], min(1.0, .35 + .65 * self.shot["strength"])
+        mood = entry.get("mood") or doing and acting.FACES.get(doing["how"].get("manner"))
+        if mood:
+            return faces.FORMS[self.SAME[mood[0]]], mood[1] * (.25 if told else 1)
+        own = MANNERS[actor.person.manner or "steady"].get("face")
+        if own and not told:
+            return faces.FORMS[self.SAME[own[0]]], own[1]
+        return None
+
+    def _sounds(self, number):
+        """Whether the voice of this shot is heard in this picture."""
+        voice, long = number - round(self.shot["line_start"] * FPS), max(map(len, self.mouth.values()), default=0)
+        return bool(self.shot["line"]) and 0 <= voice < long
+
+    def _moment(self, number):
+        """What everybody does in one picture of the whole action, for the eyes of the others."""
+        body, acts, holds, lost = self.times[number], {}, {}, None
+        for name, actor in self.actors.items():
+            doing, holder = actor.part.doing(body), actor.holder
+            word = ACTIONS.get(doing["move"], {}) if doing else {}
+            kind = "attack" if doing and doing["move"] in ATTACKS else word.get("kind")
+            acts[name] = (doing["move"], doing["how"], body - doing["start"], kind) if doing else None
+            gone = next((act for act in reversed(actor.part.acts) if act["entry"].get("release") is not None and body >= act["start"] + act["entry"]["release"]), None)
+            waits = holder.thing is not None and holder._waiting(body)
+            holds[name] = holder.thing is not None and not gone and not waits
+            if holder.thing is not None and (gone and body < gone["start"] + gone["entry"]["release"] + 1.6 and gone["move"] != "put_down" or waits and any(act["how"].get("loose") for act in actor.part.acts)):
+                lost = name
+        return {"acts": acts, "holds": holds, "flying": lost, "speaker": next((name for name, actor in self.actors.items() if actor is self.speaker), None) if self._sounds(number - self.first) else None}
+
+    def _target(self, name, sight, body):
+        """Where something that somebody looks at is in the world, or None for a direction."""
+        kind, *more = sight
+        if kind in ("way", "shut"):
+            return None
+        other = self.actors.get(more[0]) or self.actors[name]
+        person, holder = other.person, other.holder
+        if kind == "thing" and holder.thing is not None:
+            flight = holder._flight(body)
+            matrix = flight if flight is not None else holder.carried()
+            return matrix @ Vector((holder.thing.low + holder.thing.high) / 2)
+        if kind in ("thing", "hands") and "leftHand" in person.places:
+            return (person.point("leftHand") + person.point("rightHand")) / 2
+        if kind == "spot" and more[1] != "head" and "chest" in person.places:
+            return person.point("chest") if more[1] == "chest" or "leftLowerLeg" not in person.places else (person.point("leftLowerLeg") + person.point("rightLowerLeg")) / 2
+        return person.head_point()
+
+    def _eyes(self, name, actor, number, body, face):
+        """Turns the eyes to what they want to see, now that heads and hands are where they are drawn."""
+        person, fixes = actor.person, self.sights[name]
+        head = getattr(person, "head", "head")
+        if head not in person.turns:
+            return
+        back = (person.world.to_quaternion() @ person.turns[head]).inverted()
+
+        def turned_to(sight):
+            if sight[0] == "way":
+                return sight[1], sight[2]
+            if sight[0] == "shut":
+                return 0.0, -8.0
+            way = back @ (self._target(name, sight, body) - person.head_point())
+            return gaze.angles(way) if way.length > .02 else (0.0, 0.0)
+        sight, last, done, since, rested = gaze.now(fixes, number + self.first)
+        a, b = turned_to(sight), turned_to(last)
+        at = [last_ + (new - last_) * done for new, last_ in zip(a, b)]
+        face["look"], face["up"] = gaze.eyes(*at)
+        shut, was = float(sight[0] == "shut"), float(last[0] == "shut")
+        blink = 0.0 if shut or was or self.moods[name].startled(number) else gaze.lid(since, rested, math.hypot(a[0] - b[0], a[1] - b[1]), number + self.first - since)
+        face["blink"] = max(face["blink"], blink, was + (shut - was) * min(1.0, (since + 1) / 4))
+
     def _face(self, name, actor, t, body):
         doing = actor.part.doing(body)
         entry, local = (doing["entry"], body - doing["start"]) if doing else ({}, 0.0)
@@ -1604,7 +1740,26 @@ class Shot:
             if doing["move"] == "laugh" and much > .5:
                 blink = 1.0  # laughing out loud, the eyes shut
             gap = much * {"laugh": .66 + .30 * math.sin(2 * math.pi * FLUTTER * local), "open": .85, "pant": .30 + .30 * math.sin(2 * math.pi * PANTING * local), "chew": .16 + .16 * math.sin(2 * math.pi * 2.6 * local)}[entry["mouth"]]
-        return {"face": face, "strength": strength, "mouth": mouth, "blink": blink, "look": 0, "gap": gap}
+        out = {"face": face, "strength": strength, "mouth": mouth, "blink": blink, "look": 0, "gap": gap}
+        return self._felt_face(name, t, out, entry, talking and 0 <= voice < long) if self.moods else out
+
+    def _felt_face(self, name, t, out, entry, talks):
+        """The same face with what this person feels. The old words stay for bodies whose faces know nothing else."""
+        mood, number = self.moods[name], round(t * FPS)
+        form, signs, row, _ = mood.at(number)
+        if row and not entry.get("face") and not ("contact" in entry and not entry.get("touch")) and not entry.get("mouth"):
+            out["face"], out["strength"] = faces.OLD[row["feels"]]
+        out["fist"] = 1.0 if row and row["feels"] in faces.FISTS or out["face"] == "fight" and not (row and out["face"] == faces.OLD[row["feels"]][0]) else 0.0
+        if talks:  # the sounds shape the mouth, and the feeling only its corners
+            form = form.copy()
+            form[faces.AT["gap"]] *= .25
+            form[faces.AT["jaw"]] *= .5
+            loud = max(0.0, self.shot["strength"] - .5) * .4 + (.35 if self.shot["direction"] == "shout" else .15 if self.shot["direction"] == "angry" else -.12 if self.shot["direction"] == "whisper" else 0)
+            form[faces.AT["size"]] = max(1.0, form[faces.AT["size"]]) * (1 + loud)  # the words are formed by a mouth that everybody sees
+        out["blink"] = max([out["blink"], *(1.0 if 0 <= t - at < .09 else .5 if 0 <= t - at < .17 else 0.0 for at in mood.blinks)])
+        if mood.startled(number):
+            out["blink"] = 0
+        return {**out, "form": form, "signs": signs, "clock": round(self.world(t) + self.shot["seed"] % 7, 4), "up": 0}
 
     def _strike_angle(self, hit, attacker, defender, point, target, ahead, side, distance, aim, limb):
         """Choose once per hold. Read the point of contact, limb and faces on one side of the axis."""
@@ -1814,7 +1969,7 @@ class Shot:
             if self.performance:
                 gust.keyframe_insert("value", frame=number+1)
         fast = self.effects.names & {"speed_lines"} and not self.shot["actions"]
-        performances, poses, faces = [], {}, {}
+        performances, poses, shown = [], {}, {}
         for name, actor in self.actors.items():
             pose, face, doing = dict(actor.poses[drawn]), self._face(name, actor, t, body), actor.part.doing(body)
             entry, since = (doing["entry"], body - doing["start"]) if doing else (MOVES["idle"], 0.0)
@@ -1838,13 +1993,15 @@ class Shot:
                     lands = current["entry"].get("lands") if current and abs(current["start"]-at)<1e-4 else None
                     fight_face(face, body-at, attacking, blocked, 1 if limb[0]=="r" else -1, lands,
                                actor.heading(body).x, recovering=actor.last_hit==at)
-            poses[name], faces[name] = pose, face
+            poses[name], shown[name] = pose, face
             strong = self.glow[0] is actor and "energy_glow" in self.effects.names and t >= self.glow[1]
             wind = .35
             if "bounce" in STYLE and self.effects.names & {"rain", "rain_slow"}:
                 wind += .52 * (.5 + .5 * math.sin(4 * held - 1))
             performances.append((actor.person, face, 1.1 if strong else wind))
-        self._stand(body, poses, faces)
+        self._stand(body, poses, shown)
+        for name in self.sights:
+            self._eyes(name, self.actors[name], number, body, shown[name])
         for person, face, wind in performances:
             person.show(face, body if self.performance and self.fight else self.world(t), wind)
         for actor in self.actors.values():
@@ -1924,7 +2081,7 @@ class Shot:
             camera.data.dof.use_dof = False
 
         for swarm in self.swarms:
-            swarm.show(self.world(t), (view, fov, self.deep, (at - target).length))
+            swarm.show(self.world(t), (view, fov, self.deep, (at - target).length), [(actor.person.head_point(), .135 * getattr(actor.person, "big", 1.0) * actor.size) for actor in self.actors.values()] if self.moods else ())
 
     @staticmethod
     def _throw_away(thing):

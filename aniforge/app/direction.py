@@ -643,7 +643,7 @@ def compile_cut(plan, past=()):
         if state["weather"] == "rain" and "rain" not in effects:
             effects.append("rain")
         row = {k: deepcopy(shot[k]) for k in ("id", "story_time", "camera", "focus_on", "visible", "marks", "actions",
-               "expressions", "look", "sfx", "view", "begins", "light", "shows", "goes_on")
+               "expressions", "look", "sfx", "view", "begins", "light", "shows", "goes_on", "faces")
                if k in shot}
         if "view" in row:
             row.setdefault("begins", dict.fromkeys(shot["visible"], "stand"))

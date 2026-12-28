@@ -390,8 +390,12 @@ class Holder:
         much = 0.0 if self.thing.weapon and (part._ends(act) if act else part.posture) == "guard" else 1.0
         entry = act["entry"] if act else {}
         if self._uses(act):
-            much *= 0.0 if entry.get("stay") or entry.get("loop") else ease((body - act["start"] - entry["seconds"]) / .4)
+            much *= 0.0 if entry.get("stay") or entry.get("loop") else ease((body - act["start"] - entry["seconds"]) / .4 + self._both_eat(act))  # both arms never hang down with it
         return {"hangs": much, "walks": much * ("gait" in entry)}
+
+    def _both_eat(self, act):
+        """Whether both hands bring something to the mouth. Eating and drinking are movements of the right hand, and what two hands hold would float between them."""
+        return bool(act and act["move"] in ("eat", "drink") and self.thing.hold == "palm" and self.thing.second is not None and STYLE.get("felt"))
 
     def ready(self, pose, body):
         """Changes a pose so that the arms carry what they hold. Before the body is placed."""
@@ -400,6 +404,9 @@ class Holder:
         waits = self._waiting(body)
         if waits and waits[1] > .5:
             return
+        act = self.actor.part.doing(body)
+        if self._both_eat(act):
+            pose["lh"] = pose["rh"]
         arm = self._blended(self._carries, body, .3)
         much = arm["hangs"]
         if much < .001:
@@ -437,6 +444,8 @@ class Holder:
             if entry.get("two") is False:  # one hand strikes, the other one comes back afterwards
                 holds = ease((local - entry["seconds"] + .35) / .3)
             wanted["left"]["thing_far"] = wanted["left"].get("thing_far", 0.0) + holds * has * max(0.0, 1 - sum(wanted["left"].values()))
+        elif has and self._both_eat(act):
+            wanted = {side: {"bite" if place == "mouth" else place: much for place, much in wanted["right"].items()} for side in ("left", "right")}
         return {(side, place): much for side, places in wanted.items() for place, much in places.items() if much > .001}
 
     def _wanted(self, body):
@@ -501,6 +510,9 @@ class Holder:
                                  "ear": ((.110, .020, -.010), (-.10, .10, .98), (-.90, -.40, 0))}[place]
             now = turn @ person.turns["head"]
             return head + now @ toward(spot[0] * sign, *spot[1:]) * big, (now @ toward(along[0] * sign, *along[1:])).normalized(), (now @ toward(palm[0] * sign, *palm[1:])).normalized()
+        if place == "bite":  # at both sides of what is eaten, whose near edge is at the mouth
+            now, wide, deep = turn @ person.turns["head"], min(.16, max(.03, .9 * float(self.thing.high[0]))), min(.14, max(.02, float(self.thing.high[1])))
+            return head + now @ (toward(sign * wide, deep, 0) + toward(0, .105, -.105) * big), (now @ toward(-.30 * sign, .80, .10)).normalized(), (now @ toward(-.60 * sign, 0, .80)).normalized()
         if place == "heart":
             return on("chest", (-.03 if side == "right" else .03, .128, .055), (-.86, .10, .42), (0, -1, 0))
         if place == "belly":

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QGridLayout, QSpinBox, QWidget
 from ..sarvam import director, set_designer
 from ..shared import effect, place
 from ..shared.formats import FPS
-from ..shared.layout import free_ground, placed
+from ..shared.layout import free_ground, placed, without_things
 from ..shared.formats import full_shot
 from .ui import Panel, TextBox, button, choose, combo, label, row
 
@@ -158,7 +158,7 @@ class PlacePanel(Panel):
         def done(answer):
             setting, notes = answer
             if "place" in setting:
-                setting["place"]["free"] = free_ground([full_shot(shot) for shot in store.project["shots"]])
+                setting["place"] = {**without_things(setting["place"], store.project.get("things", [])), "free": free_ground([full_shot(shot) for shot in store.project["shots"]])}
             self.wish.show_text("")
             store.apply({**store.project, "setting": setting})
             self.app.refresh()

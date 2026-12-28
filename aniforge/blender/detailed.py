@@ -14,6 +14,7 @@ from mathutils import Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 from types import SimpleNamespace
 
+import faces as feeling
 import look
 from features import Features
 from moves import tipped
@@ -67,6 +68,8 @@ LEG = Table(*LEG_ROWS)  # boots are the same for everybody
 LID = (-16.5, -13.8, -8, -1, 6, 12.5, 17.5, 21)
 UPPER_LID, LOWER_LID = (-4.2, 3.4, 9.6, 12.4, 11.9, 8.6, 3.4, -.6), (-4.2, -8.4, -11.2, -12.0, -11.4, -8.9, -5.2, -.6)
 EYE_X, EYE_Z, IRIS, EYE_SIZE = .0378, .380 * TALL, (10.9, 13.6), 1.09
+JOKES = [feeling.SIGN[name] for name in ("dot_eyes", "blank_eyes", "squeezed_eyes", "star_eyes")]
+MOUTH_POINTS = 8 * 42 + 18 + 18  # eight strips of the mouth, the line under it, and the one between the teeth
 
 
 # --- who and what ---
@@ -272,7 +275,7 @@ class Detailed(Features, Body):
 
     def hold(self, face):
         """What the hands do: at ease, a fist in a fight, open, or every finger on its own."""
-        fist = 1.0 if face.get("face") in ("fight", "hard_brows_tight_mouth") else 0.0
+        fist = face.get("fist", 1.0 if face.get("face") in ("fight", "hard_brows_tight_mouth") else 0.0)
         fist = max(fist, .85 * face.get("thinking", 0))  # under the chin, not in front of the face
         opened = face.get("open_hand", 0)
         for side in ("left", "right"):
@@ -286,13 +289,21 @@ class Detailed(Features, Body):
 
     def show(self, face, t, wind=.35):
         self.hold(face)
+        usual = self.big
+        if self.felt and "form" in face and (face["signs"][JOKES].max() > .5 or face["form"][feeling.AT["size"]] > 1.95):
+            self.big = usual * 1.15  # for as long as the joke lasts the head is larger, with hair and all
         super().show(face, t, wind)
         self._swings_now(t, wind)
+        self.big = usual
         if self.wing_kind != "none":
             self._wings_now(t)
 
     def head_point(self):
         return self.point("head", (Vector(self.head_centre) - self.rest["head"]) * self.big)
+
+    def eyes_point(self):
+        """The middle between the two drawn eyes."""
+        return self.point("head", (self.eyes_middle - self.rest["head"]) * self.big)
 
     def dress(self, thing, weights, outline=True, open_edge=False):
         count = len(thing.data.vertices)
@@ -382,10 +393,13 @@ class Detailed(Features, Body):
         tone = self.colour["skin_colour"]
         self.cheeks = look.face_paint(f"{self.id} face", tone, warm(tone, 1.0, .48, .46))
         fields = look.face_fields((points - (0, 0, .42*TALL)) / (.074, .095, .48*TALL))
+        if STYLE.get("felt"):
+            fields["dusk"] = np.zeros(len(points))
         place = np.array((0, 0, CHIN))
         head = self.put("head", points + place, [*map(tuple, faces.tolist()), *ends], self.cheeks, {"head": 1.0}, warm(tone, 1.0, .5, .42), open=under, blush=blush, **fields)
         egg = unit((points - (0, 0, .5 * TALL)) * (1, 1, .75))
         head.data.normals_split_custom_set_from_vertices(egg.tolist())
+        self.head_mesh, self.soft_now, self.cheek_red, self.flush_now = head, (0.0, 0.0), blush, (0.0, 0.0)
         if self.design["ears"] == "none":
             self._ears(tone)
 
@@ -421,7 +435,19 @@ class Detailed(Features, Body):
         tree = BVHTree.FromPolygons(self.skull.tolist(), faces.tolist())
         self.grid_x, self.grid_z = np.linspace(-.0665, .0665, 71), np.linspace(.004, .80 * TALL, 81)
         hits = np.array([[(tree.ray_cast((x, -1, z), (0, 1, 0))[0] or Vector((0, -.03, 0))).y for z in self.grid_z] for x in self.grid_x])
+        self.felt = bool(STYLE.get("felt"))  # the film says what people feel, so this face can do more
+        if self.felt:  # beside the chin there is no skin. A mouth that is torn open wider than the jaw goes on there as flat as it was
+            known = hits < -.052
+            rows = known.any(0)
+            for k in np.flatnonzero(rows):
+                hits[:, k] = np.interp(self.grid_x, self.grid_x[known[:, k]], hits[known[:, k], k])
+            hits[:, ~rows] = hits[:, [np.flatnonzero(rows)[0]]]
         self.grid = hits
+        if self.felt:  # the same skin once more from its middle, all round, in steps of 3 degrees
+            self.round_middle = lambda z: HEAD(np.clip(z / TALL, 0, 1))[1]
+            self.round = np.array([[((tree.ray_cast((0, y, z), (math.sin(way), -math.cos(way), 0))[0] or Vector((0, y - .06, z))) - Vector((0, y, z))).length for y, z in zip(self.round_middle(self.grid_z), self.grid_z)]
+                                   for way in np.radians(np.arange(-126, 127, 3))])
+        self.eyes_middle = Vector((0, *self._lay(np.array([[EYE_X * self.parts.get("spacing", 1), EYE_Z]]), 0)[0, 1:]))
         eye, tone, hair = self.colour["eye_colour"], self.colour["skin_colour"], self.colour["hair_colour"]
         ink = tuple(h * .10 + i for h, i in zip(hair[:3], (.012, .008, .012))) + (1,)
         soft = warm(tone, *SKIN_SHADE[:3])
@@ -429,6 +455,9 @@ class Detailed(Features, Body):
                    "iris pale": tuple(min(1, c * 1.45 + .22) for c in eye[:3]) + (1,), "iris shade": tint(eye, .27), "pupil": tint(eye, .07), "light": (1, 1, 1, 1),
                    "ink": ink, "brow": tuple(h * .55 + .008 for h in hair[:3]) + (1,), "crease": warm(tone, .62, .30, .25), "under": warm(tone, .60, .28, .24),
                    "leaf": warm(tone, 1.0, .62, .54), "mouth": (.27, .030, .036, 1), "tongue": (.72, .20, .19, 1), "lip": warm(tone, .34, .12, .10)}
+        if self.felt:
+            colours |= {"drop": (.40, .66, .95, 1), "drop ink": ink, "water": (.40, .66, .95, 1), "wet": (.74, .84, .93, 1), "anger": (.62, .05, .05, 1),
+                        "brow": tuple(h * .36 + .006 for h in hair[:3]) + (1,)}
         self.face_names = list(colours)
         self.shadow_shapes = []
         self.drawing = self.drawn = None
@@ -439,22 +468,49 @@ class Detailed(Features, Body):
         points, faces, slots, count = [], [], [], 0
         sides = []
         self.face_origin_z, self.face_scale = CHIN, 1.
-        self.iris_indices = {1: [], -1: []}
-        for name, curves, layer in self._draw({"face": "calm", "strength": 1, "mouth": {}, "blink": 0, "look": 0}):
+        self.iris_indices, self.drop_indices = {1: [], -1: []}, []
+        for name, curves, layer in self._draw(self._told({"face": "calm", "strength": 1, "mouth": {}, "blink": 0, "look": 0})):
             m = len(curves) // 2
             centre = curves[:,0].mean()
             sign = int(np.sign(centre)) if abs(centre) > .008 and name != "shadow" else 0
             sides.extend([sign] * len(curves))
             if name == "iris":
                 self.iris_indices[sign].extend(range(count, count+len(curves)))
+            if name.startswith("drop"):
+                self.drop_indices += range(count, count + len(curves))
             faces += [(count + i, count + m + i, count + m + i + 1, count + i + 1) for i in range(m - 1)]
             slots += [self.face_names.index(name)] * (m - 1)
             points.append(self._lay(curves, layer))
             count += 2 * m
         self.eye_side = np.asarray(sides)
+        self.mouth_from = count - MOUTH_POINTS  # the mouth is drawn last
+        self.sweats, self.drop_order = False, np.repeat((0.0, .0006), len(self.drop_indices) // 2)  # the water lies in front of its line
         self.drawing = look.drawing(f"{self.id} drawing", np.concatenate(points), faces, slots, self.face_colours, self.where)
         self.drawing.visible_shadow = False
         self.dress(self.drawing, {"head": 1.0}, outline=False)
+
+    def _soft(self, points, jaw, puff):
+        """The skin of the head, and what is drawn on it, for a jaw that drops and cheeks that come up. Metres above the chin, as in `_skull`."""
+        x, y, z = points.T
+        out = points.copy()
+        low = step((.150 * TALL - z) / (.125 * TALL), 0, 1) * step(-y, -.025, .030) * jaw
+        out[:, 2] -= .0100 * low
+        out[:, 1] += .0035 * low
+        cheek = np.exp(-((np.abs(x) - .043) / .017) ** 2 - ((z - .205 * TALL) / .014) ** 2) * step(-y, .015, .045) * puff
+        out[:, 0] += np.sign(x) * .0026 * cheek
+        out[:, 1] -= .0030 * cheek
+        out[:, 2] += .0030 * cheek
+        return out
+
+    def _flush(self, much, dark):
+        """Red cheeks, and with much shame also the bridge of the nose. dark: the shadow of the fringe over the eyes. Both are paint of the skin itself, so they go round the head and stand in the same light."""
+        x, y, z = self.skull.T
+        patch = 1 - step(np.hypot((np.abs(x) - .0430) / .0215, (z - .268 * TALL) / .0105), .62, 1.0)
+        nose = (1 - step(np.hypot(x / .040, (z - .272 * TALL) / .0088), .3, 1.0)) * step(np.array(much), .8, 1.0) * .5
+        edge = z - .285 * TALL - .0050 * np.abs(((np.arctan2(x, -y) / .22) % 2) - 1)  # with teeth, as if it was hatched
+        for name, value in (("blush", np.maximum(self.cheek_red, np.maximum(patch, nose) * (y < -.03) * .92 * much)), ("dusk", dark * step(edge, -.001, .002) * (.80 + .20 * step(edge, .012, .030)))):
+            self.head_mesh.data.attributes[name].data.foreach_set("value", value.astype(np.float32))
+        self.head_mesh.data.update()
 
     def _lay(self, points, lift):
         x, z = np.clip(points[:, 0], self.grid_x[0], self.grid_x[-1]), np.clip(points[:, 1], self.grid_z[0], self.grid_z[-1])
@@ -462,6 +518,9 @@ class Detailed(Features, Body):
         i, j = np.minimum(fx.astype(int), len(self.grid_x) - 2), np.minimum(fz.astype(int), len(self.grid_z) - 2)
         a, b, g = fx - i, fz - j, self.grid
         y = g[i, j] * (1 - a) * (1 - b) + g[i + 1, j] * a * (1 - b) + g[i, j + 1] * (1 - a) * b + g[i + 1, j + 1] * a * b
+        if self.felt:  # at the temples the skin turns away, and what lies on it has to stand out as far there as in front
+            slope = (g[i + 1, j] - g[i, j]) / (self.grid_x[1] - self.grid_x[0])
+            lift = lift * np.minimum(3.2, np.sqrt(1 + slope ** 2))
         return np.stack([x, y - .0004 - lift * .00022, z + CHIN], 1)
 
     def _draw(self, want):
@@ -469,17 +528,36 @@ class Detailed(Features, Body):
         parts, out = self.parts, []
         calm, goal = np.array(FACES["calm"], float), np.array(FACES[want["face"]], float)
         turn, high, wide, iris_size, corners, size, down, smile = calm + (goal - calm) * want["strength"]
+        knit = seam_up = up = 0.0
+        told, signs = want.get("form") if self.felt else None, want.get("signs")
+        if told is not None:  # the numbers of faces.py, with a left and a right side
+            sided = {name: (told[feeling.AT[f"{name}_l"]], told[feeling.AT[f"{name}_r"]]) for name in feeling.SIDED}
+            iris_size, size, down, knit, seam_up = (told[feeling.AT[name]] for name in ("iris", "size", "down", "knit", "seam"))
+            up = want.get("up", 0)
+        sign_of = (lambda name: float(signs[feeling.SIGN[name]])) if self.felt and signs is not None else (lambda name: 0.0)
+        clock = want.get("clock", 0)
+        joke = next((name for name in ("dot_eyes", "blank_eyes", "squeezed_eyes") if sign_of(name) > .5), None)  # these eyes take the place of the others
         opened = max(0.0, min(1.12, .25 + .75 * wide) * (1 - want["blink"]))
         scale, middle = EYE_SIZE * parts.get("eyes", 1), EYE_X * parts.get("spacing", 1)
         tall, slant = parts.get("opening", 1), .09 + parts.get("tilt", 0) * .22
 
+        dark, nothing = sign_of("shadowed") > .5, lambda curves: np.broadcast_to(curves.mean(0), curves.shape).copy()  # nobody sees eyes in the shadow, see `_flush`
         for shape in self.shadow_shapes:
-            out.append(("shadow", shape, 0))
+            out.append(("shadow", nothing(shape) if dark else shape, -8 if dark else 0))
         for sign in (1, -1):
+            first_ = len(out)
+            if told is not None:
+                turn, high, wide, smile = (sided[name][sign < 0] for name in ("turn", "high", "wide", "smile"))
+                opened = max(0.0, min(1.24, .25 + .75 * wide) * (1 - want["blink"]) * (1 + .10 * max(0, up) - .24 * max(0, -up)))
+                if wide <= .26:  # shut on purpose, and not only narrow
+                    opened *= max(0.0, wide / .26)
+
             def lids(x):
                 top, low = bend(LID, UPPER_LID, x) * tall + slant * x * .5, bend(LID, LOWER_LID, x) * tall + slant * x * .5
                 low = low + smile * .55 * (top - low)
                 seam = low * .86 + top * .14
+                if seam_up:
+                    seam = seam + (top * .80 + low * .20 - 1.5 - seam) * seam_up * (1 - min(1, opened * 1.6))
                 return seam + (top - seam) * opened, seam + (low - seam) * min(1, opened * 1.15)
 
             def add(name, x, top, low, layer):
@@ -505,16 +583,25 @@ class Detailed(Features, Body):
             add("white shade", x, top, np.maximum(low, top - np.minimum(shade, 7.5)), 2)
             cx, cy = want["look"] * sign * 4.4, .5 - down * 4
             a, b = IRIS[0] * iris_size, IRIS[1] * iris_size
+            if self.felt:
+                cx, cy = want["look"] * sign * 5.4 + .75 * sign_of("shaking_eyes") * math.sin(clock * 61) * sign, cy + 4.2 * up
+            glints, wet = 1 - sign_of("empty_eyes"), sign_of("wet_eyes")
             oval("rim", cx, cy, a, b, 3, 29)
             oval("iris", cx, cy, a - 1.3, b - 1.4, 4, 29)
-            oval("iris low", cx, cy, a - 1.3, b - 1.4, 5, 29, below=lambda q: cy - .8 - .030 * (q - cx) ** 2)
-            oval("iris pale", cx, cy, a - 2.2, b - 2.3, 6, 29, below=lambda q: cy - 5.6 - .016 * (q - cx) ** 2)
+            oval("iris low", cx, cy, a - 1.3, b - 1.4, 5, 29, below=lambda q: cy - .8 - .030 * (q - cx) ** 2 - 30 * (1 - glints))
+            oval("iris pale", cx, cy, a - 2.2, b - 2.3, 6, 29, below=lambda q: cy - 5.6 - .016 * (q - cx) ** 2 - 30 * (1 - glints))
             oval("pupil", cx, cy + .4, (3.5 if self.design["eyes"] != "slit" else 1.5) * iris_size, (4.9 if self.design["eyes"] != "slit" else 7.4) * iris_size, 7)
             lid = lambda q: lids(np.clip(q, LID[0], LID[-1]))[0]
             oval("iris shade", cx, cy, a - .6, b - .6, 8, 29, over=lambda q: lid(q) - 4.6)
-            oval("light", cx - sign * 4.3, cy + 4.6, 2.9, 3.5, 11, 15, lean=.25 * sign)
-            oval("light", cx + sign * 4.6, cy - 5.8, 1.5, 1.7, 11, 13)
-            oval("light", cx + sign * 1.6, cy - 8.4, .8, .8, 11, 11)
+            if self.felt:  # a small iris has small lights, water makes them large and lets them tremble
+                near, large, sway = min(1.0, iris_size), glints * (1 + .30 * wet), wet * .7 * math.sin(clock * 9 + sign)
+                oval("light", cx - sign * 4.3 * near + sway, cy + 4.6 * near, 2.9 * large * near ** .5 + 1e-3, 3.5 * large * near ** .5 + 1e-3, 11, 15, lean=.25 * sign)
+                oval("light", cx + sign * 4.6 * near - sway, cy - 5.8 * near, (1.5 + 1.1 * wet) * large * near + 1e-3, (1.7 + .9 * wet) * large * near + 1e-3, 11, 13)
+                oval("light", cx + sign * 1.6 * near, cy - 8.4 * near, .8 * large * near + 1e-3, .8 * large * near + 1e-3, 11, 11)
+            else:
+                oval("light", cx - sign * 4.3, cy + 4.6, 2.9, 3.5, 11, 15, lean=.25 * sign)
+                oval("light", cx + sign * 4.6, cy - 5.8, 1.5, 1.7, 11, 13)
+                oval("light", cx + sign * 1.6, cy - 8.4, .8, .8, 11, 11)
             # Upper lashes: thin at the nose, thick outside, then a point.
             q = np.concatenate([np.linspace(-17.6, 12, 21)[:-1], np.linspace(12, 26, 13)])
             edge = lids(np.clip(q, LID[0], LID[-1]))[0] + np.where(q > 18, (q - 18) * .12, 0) + np.where(q < LID[0], (q - LID[0]) * .8, 0)
@@ -547,10 +634,19 @@ class Detailed(Features, Body):
             add("crease", q, fold + taper, fold, 3)
             # Brow: a long soft stroke, thicker at the nose.
             v = np.linspace(0, 1, 19)
-            bx = -15.5 + 37 * v
+            bx = -15.5 + 37 * v - 2.6 * knit * (1 - v) ** 2
             arch = 24.0 + high * 900 + 5.2 * np.sin(v * np.pi * .78) - 2.2 * v + turn * 6.5 * (v - .45) - 2.2 * max(0, turn) - (1 - opened) * 1.2
             full = (bend((0, .08, .35, .7, 1), (.35, 1.15, 1.3, .9, .05), v)) * parts.get("brow", 1)
-            add("brow", bx, arch + full, arch - full, 4)
+            if self.felt:  # a feeling is read from the brows first, also when the face is small in the picture
+                full = full * (1.75 if parts.get("brow", 1) < 1.3 else 1.2) + .25 * (1 - v)
+            add("brow", bx, arch + full, arch - full, 4 if not self.felt else 14)
+            if self.felt:  # a wide eye is a flat strip in front of a round head, so it has to stand out a little more
+                out[first_:] = [(name, curves, layer + 3) for name, curves, layer in out[first_:]]
+            if joke or dark:  # the usual eye shrinks to nothing, and only its brow stays
+                last = len(out) - (not dark)
+                out[first_:last] = [(name, nothing(curves), -8) for name, curves, _ in out[first_:last]]
+            if self.felt:
+                self._signs(sign, add, out, lids, (cx, cy, a, b), sign_of, joke, clock)
 
         # Nose: a small rosy leaf and a short stroke below it.
         f = np.linspace(0, 1, 9)
@@ -567,6 +663,8 @@ class Detailed(Features, Body):
             mw = .72 + (mw - .72) * min(1, total * 1.5)
         else:
             mw, gap = .72, want.get("gap", 0)
+        if told is not None:
+            return out + self._mouth(told, mw, gap / size if total > .02 else gap, total, clock)
         half, deep, at = .0172 * mw * (.75 + .25 * size), .0205 * gap, .134 * TALL
         u = np.linspace(-1, 1, 21)
         curve = at + .0036 * corners * (u ** 2 - .35) - .0010 * np.cos(u * np.pi) * (1 - min(1, gap * 4))
@@ -581,6 +679,111 @@ class Detailed(Features, Body):
         v = np.linspace(-1, 1, 9)
         dent = at - .0088 - deep * .85
         out.append(("crease", np.concatenate([np.stack([v * .0042, np.full(9, dent) + .0002], 1), np.stack([v * .0042, dent - .00035 * (1 - v ** 2)], 1)]), 2))
+        return out
+
+    def _signs(self, sign, add, out, lids, iris, sign_of, joke, clock):
+        """What a feeling draws on top of an eye and its cheek, and the eyes of a joke. All of it is always there, and what is not wanted has no size."""
+        cx, cy, a, b = iris
+        gone = lambda much: 1e-4 + max(0.0, much)
+        place = lambda x, z: np.stack([sign * x, z], 1)
+
+        def shape(name, x, top, low, layer):
+            """In metres on the face: x from the middle outwards."""
+            out.append((name, place(np.concatenate([x, x]), np.concatenate([top, low])), layer))
+
+        def round_(name, x, z, wide, high, layer, n=19):
+            q = np.sin(np.linspace(-np.pi / 2, np.pi / 2, n))
+            half = high * np.sqrt(np.clip(1 - q ** 2, 0, 1))
+            shape(name, x + wide * q, z + half, z - half, layer)
+        # Water along the lower lid.
+        wet, q = sign_of("wet_eyes") * (sign_of("shadowed") < .5), np.linspace(-13, 16, 17)
+        top, floor = lids(q)
+        rise = np.minimum(np.maximum(0, top - floor) * .30, wet * (3.0 + .5 * np.sin(clock * 6 + q * .35)) * np.clip(1 - ((q - 1.5) / 15) ** 2, 0, 1) ** .5)
+        add("wet", q, floor + rise, floor, 13)
+        add("light", q, floor + rise, floor + rise * (1 - .30 * (wet > .05)), 14)
+        # A tear runs down from the outer half of the eye.
+        tears, v = sign_of("tears"), np.linspace(0, 1, 15)
+        x, high = EYE_X + .0060 + .0050 * v - .0040 * v ** 2, EYE_Z - .0105 - v * .046 * min(1, tears * 1.5)
+        half = gone(tears * .0021) * np.clip(np.minimum(v * 9, 1) * (1.0 + .28 * np.sin(v * 9 - clock * 9)) * np.clip((1 - v) * 7, 0, 1), .02, None)
+        out.append(("water", place(np.concatenate([x - half, x + half]), np.concatenate([high, high])), 6))
+        out.append(("light", place(np.concatenate([x - half * .55, x - half * .20]), np.concatenate([high, high])), 7))
+        # Cheeks that burn have three strokes on them. The red itself belongs to the skin, see `_flush`.
+        blush = max(0.0, sign_of("blush") * 3 - 2)
+        for n in (-1, 0, 1):
+            v = np.linspace(-1, 1, 7)
+            half = gone(.00085 * blush) * np.sqrt(np.clip(1 - v ** 2, .01, 1))
+            x, z = .0440 + n * .0066 + v * .0024 * blush, .268 * TALL + v * .0050 * blush
+            out.append(("crease", place(np.concatenate([x - half, x + half]), np.concatenate([z, z])), 3))
+        # The eyes of a joke.
+        dot, blank, tight = (joke == name for name in ("dot_eyes", "blank_eyes", "squeezed_eyes"))
+        look = np.clip(cx, -4, 4) * .0006
+        round_("ink", EYE_X + look, EYE_Z - .001, gone(.0042 * dot), gone(.0056 * dot), 13)
+        round_("ink", EYE_X, EYE_Z, gone(.0205 * blank), gone(.0215 * blank), 12, 31)
+        round_("white", EYE_X, EYE_Z, gone(.0190 * blank), gone(.0200 * blank), 13, 31)
+        for way in (1, -1):  # > on one side, < on the other
+            v = np.linspace(0, 1, 9)
+            x, z = EYE_X + tight * (-.0130 + .0270 * v), EYE_Z - .001 + tight * way * (.0004 + .0092 * v)
+            half = gone(.0017 * tight) * (1.1 - .5 * v)
+            shape("ink", x, z + half, z - half, 13)
+        stars = sign_of("star_eyes") * float(np.clip(np.ptp(lids(np.zeros(1))) / 9, 0, 1))  # they go when the eyes shut
+        for sx, sz, large in ((-.2, 1.2, 8.6), (4.6, -6.0, 4.0)):
+            q = np.linspace(-1, 1, 17)
+            high = (1 - np.abs(q)) ** 2.3 * large * 1.18 * stars
+            add("light", cx + sx * sign + q * gone(large * stars), cy + sz + high, cy + sz - high, 15)
+        if sign < 0:
+            return
+        # Only once on a face: a drop of sweat and an angry cross.
+        sweat, v = sign_of("sweat"), np.sin(np.linspace(0, np.pi / 2, 15))  # more points at its round end
+        fall = .012 * ((clock * .55) % 1.0) ** 2
+        width = np.where(v > .66, np.sqrt(np.clip(1 - ((v - .66) / .34) ** 2, 0, 1)), (v / .66) ** 1.35)  # pointed above, round below
+        for name, more in (("drop ink", .0008), ("drop", 0)):  # `frame_face` puts it where it can be seen
+            half = gone(sweat * (.0054 + more)) * width
+            z = -fall - v * sweat * (.0225 + 2 * more) + sweat * more
+            out.append((name, np.stack([np.concatenate([-half, half]), np.concatenate([z, z])], 1), 0))
+        vein, beat = sign_of("vein"), 1 + .12 * math.sin(clock * 14)
+        for turn in range(4):
+            v = np.linspace(-1, 1, 7)
+            x, z = .0050 + .0080 * v ** 2, .0100 * v  # one of four curves that look away from each other
+            c, d = math.cos(turn * math.pi / 2 + .5), math.sin(turn * math.pi / 2 + .5)
+            half = gone(.0021 * vein) * (1.15 - np.abs(v) * .7)
+            spine, side = np.stack([x * c - z * d, x * d + z * c], 1), np.array((c, d))
+            edges = np.concatenate([spine + half[:, None] * side, spine - half[:, None] * side]) * (beat * vein + 1e-3)
+            out.append(("anger", edges + (-.0330, .650 * TALL), 170 if vein else -8))  # in front of the hair, as in comics
+
+    def _mouth(self, told, mw, gap, voice, clock):
+        """The mouth of a face with a left and a right side. voice: how loud the sounds of the speech are together, 0 for nobody who speaks."""
+        out, get = [], lambda name: float(told[feeling.AT[name]])
+        left, right, size, broad, wave, skew = get("corner_l"), get("corner_r"), get("size"), get("broad"), get("wave"), get("skew")
+        teeth = get("teeth") * (1 if voice <= .02 else .35)
+        if voice <= .02:
+            gap = max(gap, get("gap"))
+        half, deep, at = .0236 * mw * (.64 + .36 * size) * broad, .0285 * gap * (.60 + .40 * size), .154 * TALL
+        u = np.linspace(-1, 1, 21)
+        corner = np.where(u > 0, left, right)
+        curve = at + .0052 * corner * (u ** 2 - .30) - .0010 * np.cos(u * np.pi) * (1 - min(1, gap * 4)) + .00095 * wave * np.sin(u * 8.5 + clock * 5) * (1 - u ** 4)
+        upper, lower = curve + deep * .28 * (1 - u ** 4), curve - deep * .85 * np.clip(1 - np.abs(u) ** 2.4, 0, 1)
+        lower = np.maximum(lower, np.minimum(curve, .0125))  # the chin stays below the mouth
+        shift = .0046 * skew
+        lift = 2 + round(4000 * deep ** 2)
+        mouth = lambda name, k, a, b, layer: out.append((name, np.concatenate([np.stack([shift + u * half * k, a], 1), np.stack([shift + u * half * k, b], 1)]), layer + lift))
+        for n in range(3):  # one below the other, because the chin is round and a strip is flat
+            mouth("mouth", 1, upper + (lower - upper) * n / 3, upper + (lower - upper) * (n + 1) / 3, 2)
+        top, low = np.maximum(lower, lower + deep * .34 * (1 - u ** 2)), lower + deep * .04
+        for n in range(2):
+            mouth("tongue", .70, top + (low - top) * n / 2, top + (low - top) * (n + 1) / 2, 5)
+        row = min(.0042, deep * .30) * np.clip((mw - .50) * 3, 0, 1)
+        row = row + (deep * 1.2 - row) * min(1, teeth) * (1 if gap < .42 else .34)  # pressed together, or bared in a shout
+        mouth("white", .88 + .08 * min(1, teeth), upper, np.maximum(upper - row, lower), 7)
+        fine = .00092 * (.55 + .75 * np.abs(u) ** 1.5) * np.clip((1 - np.abs(u)) * 7, 0, 1)
+        mouth("lip", 1.06, upper + fine, upper - fine, 9)
+        mouth("lip", 1, lower + fine * .4, lower - fine * (1.0 if gap > .04 else .2), 9)
+        v = np.linspace(-1, 1, 9)
+        dent = at - .0102 - deep * .85
+        out.append(("crease", np.concatenate([np.stack([shift + v * .0042, np.full(9, dent) + .0002], 1), np.stack([shift + v * .0042, dent - .00035 * (1 - v ** 2)], 1)]), 2))
+        shut = min(1.0, teeth) * (gap > .04) * (gap < .42)  # the line between two rows of teeth
+        x, z = shift + v * half * .84, np.interp(v * .84, u, (upper + lower) / 2)
+        line_ = np.full(9, 1e-5 + .00026 * shut)
+        out.append(("lip", np.concatenate([np.stack([x, z + line_], 1), np.stack([x, z - line_], 1)]), 8 + lift if shut else -8))
         return out
 
     # --- hair ---
@@ -899,10 +1102,23 @@ class Detailed(Features, Body):
         self.put(name, points, lock_faces(len(shapes), shapes[0].shape[0], self.ACROSS), self.hair_paint, {"head": 1.0}, self.colour["hair_colour"],
                  form=self._form(shapes, [(spec[0], spec[3]) for spec in specs]), **{key: np.concatenate([one[key] for one in marks]) for key in marks[0]})
 
-    @staticmethod
-    def _form(shapes, specs):
+    def _form(self, shapes, specs):
         """The way out of the whole head of hair at every point of its locks, with a little of the roundness of each lock."""
-        return np.concatenate([unit(unit(np.broadcast_to(out, path.shape))[:, None] + .45 * unit(shape - path[:, None])).reshape(-1, 3) for shape, (path, out) in zip(shapes, specs)])
+        ways = []
+        for path, out in specs:
+            way = unit(np.broadcast_to(out, path.shape))
+            if STYLE.get("felt"):  # on a ball, or all locks at the back of a bent head would shine at once, like a cap. Only a lock that stands on end has a way of its own
+                ball = unit(path - self.middle)
+                stands = step(np.abs((unit(np.gradient(path, axis=0)) * ball).sum(1, keepdims=True)), .45, .75)
+                way = unit(ball + (way - ball) * stands)
+            ways.append(way)
+        return np.concatenate([unit(way[:, None] + .45 * unit(shape - path[:, None])).reshape(-1, 3) for way, shape, (path, _) in zip(ways, shapes, specs)])
+
+    @staticmethod
+    def _near_the_head(shapes):
+        """How much of the light on the edge of a head each point of its hanging hair gets, from 0 to 1. The whole width of a lock beside the face would be edge, and black hair would turn white."""
+        high = np.concatenate([shape.reshape(-1, 3) for shape in shapes])[:, 2:]
+        return step(high, .55 * TALL, .85 * TALL) if STYLE.get("felt") else np.ones_like(high)
 
     def _fringe_shadow(self, shapes):
         """The fringe leaves its own outline on the forehead, a little lower."""
@@ -918,7 +1134,7 @@ class Detailed(Features, Body):
         shapes = [lock(spec["path"], spec["half"], spec["thick"], spec["out"], self.ACROSS) for spec in specs]
         marks = [self._marks(shape, spec["wide"], spec.get("tail"), spec.get("inner")) for shape, spec in zip(shapes, specs)]
         thing = self.put(name, np.concatenate([shape.reshape(-1, 3) for shape in shapes]) + (0, 0, CHIN), lock_faces(len(specs), 26, self.ACROSS), self.hair_paint, None,
-                         self.colour["hair_colour"], form=self._form(shapes, [(spec["path"], spec["out"]) for spec in specs]), **{key: np.concatenate([one[key] for one in marks]) for key in marks[0]})
+                         self.colour["hair_colour"], form=self._form(shapes, [(spec["path"], spec["out"]) for spec in specs]) * self._near_the_head(shapes), **{key: np.concatenate([one[key] for one in marks]) for key in marks[0]})
         origin = np.array(self.rest[bone]) - (0, 0, CHIN)
         paths = np.stack([spec["path"] for spec in specs]) - origin
         few = paths[:, np.linspace(0, 25, 8).round().astype(int)]
@@ -1671,9 +1887,90 @@ class Detailed(Features, Body):
 
     # --- every new pose ---
 
+    def _told(self, face):
+        """A face in the numbers of faces.py, also if only an older word was given, as for a portrait."""
+        if not self.felt or "form" in face:
+            return face
+        return {**face, "form": feeling.mixed(feeling.CALM, feeling.before(FACES[face["face"]]), face["strength"]), "signs": np.zeros(len(feeling.SIGNS)), "clock": 0}
+
+    TURNED = 68.0  # degrees from the front. Whoever is seen from farther round still has an eye and a mouth that can be read
+
+    def frame_face(self, camera):
+        """Drawn for the eye of the camera: in a half profile the mouth comes round to the side from which it is seen, and in a true profile eye and mouth slide round the head after it, as in drawn films."""
+        if not self.felt:
+            return super().frame_face(camera)
+        head, middle = self.world.to_quaternion() @ self.turns["head"], self.head_point()
+        true = head.inverted() @ (camera - middle)
+        angle, side, view = math.degrees(math.atan2(abs(true.x), -true.y)), 1 if true.x > 0 else -1, true
+        beyond = max(0.0, angle - self.TURNED)
+        if beyond:  # first as if the camera stood a little more in front
+            flat, turned = math.hypot(true.x, true.y), math.radians(self.TURNED)
+            view = Vector((side * flat * math.sin(turned), -flat * math.cos(turned), true.z))
+        points = super().frame_face(middle + head @ view).copy()
+        view, true = view.normalized(), true.normalized()
+        much = max(0.0, min(1.0, (abs(view.x) - .20) / .55))
+        if much:
+            mouth, raw = points[self.mouth_from:], self.clean_face[self.mouth_from:]
+            x = mouth[:, 0] + side * .0075 * much
+            far = np.maximum(0, -(x * side))  # what lies on the far side of the middle moves together
+            x = x + side * far * .45 * much
+            base = lambda across: self._lay(np.stack([across, raw[:, 2] - CHIN], 1), 0)[:, 1]
+            mouth[:, 1] += base(x) - base(mouth[:, 0])
+            mouth[:, 0] = x
+        if beyond and angle < 128:
+            near = self.eye_side == side
+            near[self.mouth_from:] = True
+            self._slide(points, near, side * min(beyond, 32) * min(1.0, (128 - angle) / 24))
+        if self.sweats:  # a drop of sweat is a sign for the audience: it hangs at the temple that can be seen, in front of the hair, and looks at the camera
+            right = Vector((0, 0, 1)).cross(true).normalized()
+            up, at = true.cross(right), Vector((-.062 if true.x < -.12 else .062, -.048, .575 * TALL + CHIN)) + true * .044
+            points[self.drop_indices] = np.array(at) + self.drop[:, :1] * np.array(right) + self.drop[:, 1:] * np.array(up) + self.drop_order[:, None] * np.array(true)
+        move_points(self.drawing, points)
+        return points
+
+    def _slide(self, points, which, degrees):
+        """Moves a part of the drawing round the head, on its skin: every point keeps its height above it."""
+        old, z = points[which], points[which, 2] - CHIN
+        axis = self.round_middle(z)
+
+        def skin(way):
+            fx, fz = np.clip((np.degrees(way) + 126) / 3, 0, 83.999), np.clip((z - self.grid_z[0]) / (self.grid_z[1] - self.grid_z[0]), 0, len(self.grid_z) - 1.001)
+            i, j = fx.astype(int), fz.astype(int)
+            a, b, r = fx - i, fz - j, self.round
+            return (r[i, j] * (1 - a) + r[i + 1, j] * a) * (1 - b) + (r[i, j + 1] * (1 - a) + r[i + 1, j + 1] * a) * b
+        way = np.arctan2(old[:, 0], axis - old[:, 1])
+        there = way + math.radians(degrees)
+        far = skin(there) + np.hypot(old[:, 0], old[:, 1] - axis) - skin(way) + .0022 * min(1.0, abs(degrees) / 8)  # flat strips go round a corner now
+        points[which, 0], points[which, 1] = far * np.sin(there), axis - far * np.cos(there)
+
     def express(self, face):
-        want = (face["face"], face["strength"], dict(face["mouth"]), face["blink"], face["look"], face.get("gap", 0))
-        if want != self.drawn:  # most frames only repeat the face
-            self.clean_face = np.concatenate([self._lay(points, layer) for _, points, layer in self._draw(face)])
-            move_points(self.drawing, self.clean_face)
-            self.drawn = want
+        """The face of this picture. form, signs: the numbers of faces.py, for a film that says what people feel."""
+        face = self._told(face)
+        told = face.get("form") if self.felt else None
+        if told is None:
+            want = (face["face"], face["strength"], dict(face["mouth"]), face["blink"], face["look"], face.get("gap", 0))
+        else:
+            moves = face["signs"][[feeling.SIGN[name] for name in ("shaking_eyes", "wet_eyes", "tears", "sweat", "vein")]].any() or told[feeling.AT["wave"]] > .02
+            want = (told.round(3).tobytes(), face["signs"].round(2).tobytes(), dict(face["mouth"]), face["blink"], round(face["look"], 3), round(face.get("up", 0), 3), face.get("gap", 0), face["clock"] if moves else 0)
+        if want == self.drawn:  # most frames only repeat the face
+            return
+        drawn = self._draw(face)
+        self.clean_face = np.concatenate([self._lay(points, layer) for _, points, layer in drawn])
+        self.sweats = told is not None and face["signs"][feeling.SIGN["sweat"]] > .02
+        if self.sweats:
+            self.drop = np.concatenate([points for name, points, _ in drawn if name.startswith("drop")])
+        if told is not None:
+            tint_ = tuple(round(float(face["signs"][feeling.SIGN[name]]), 1) for name in ("blush", "shadowed"))
+            if tint_ != self.flush_now:
+                self._flush(*tint_)
+                self.flush_now = tint_
+            sounds = min(1.0, sum(face["mouth"].values()))
+            opened = max(sounds * max((MOUTHS[name][1] * much for name, much in face["mouth"].items() if name in MOUTHS), default=0), face.get("gap", 0) * .7)
+            soft = round(max(float(told[feeling.AT["jaw"]]), .8 * opened), 2), round(float(told[feeling.AT["puff"]]), 2)
+            if soft != self.soft_now:
+                move_points(self.head_mesh, self._soft(self.skull, *soft) + (0, 0, CHIN))
+                self.soft_now = soft
+            if any(soft):
+                self.clean_face = self._soft(self.clean_face - (0, 0, CHIN), *soft) + (0, 0, CHIN)
+        move_points(self.drawing, self.clean_face)
+        self.drawn = want
