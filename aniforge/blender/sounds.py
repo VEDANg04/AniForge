@@ -1,18 +1,21 @@
-"""Rain, swings, hits and falls, and the final mix with the voices. Everything is calculated here, so no sound file needs a licence.
+"""Rain, swings, hits and falls, who has which voice, and the final mix with the lines. Everything is calculated here, so no sound file needs a licence.
 
 Plain Python and numpy, no Blender in here. The times come from `fight` in moves.py, which also moves the bodies.
 """
 
 import wave
+from bisect import bisect_right
 from itertools import groupby
 
 import numpy as np
 
 import acting  # noqa: F401  it adds the actions that a director can ask for
+from formats import MAX_SHOT
 from moves import FPS, entry_of, fight
-from foley import BLADE, shown_before, stereo
+from foley import BLADE, lines, shown_before, stereo
 from sfx import check_sfx
 from soundbank import RATE, effect, noise as _band
+from vocal import heard_pitch, matched, voice_of
 
 CEILING = .89  # maximum level for individual effects
 AAC_CEILING = .75  # dense impact transients can overshoot a -1 dB mix after AAC encoding
@@ -190,9 +193,21 @@ def read_voice(path, room, shot_id):
     return np.interp(np.arange(length) * (rate / RATE), np.arange(count), samples)
 
 
+def voices(job, folder):
+    """{who: the voice for whatever somebody does without words}. It is as high as they speak in their own lines, or it fits the body if they never speak."""
+    cast, heard = {one["id"]: voice_of(one["source"]) for one in job["characters"]}, {}
+    calm = [shot for shot in job["shots"] if shot["audio"] and shot["direction"] in ("neutral", "sad", "confused", "happy")]
+    for shot in calm or [shot for shot in job["shots"] if shot["audio"]]:
+        pitch = heard_pitch(read_voice(folder / shot["audio"]["file"], 10 ** 9, shot["id"]), RATE)
+        if pitch:
+            heard.setdefault(shot.get("speaker") or shot["focus"][0], []).append(pitch)
+    return {who: matched(voice, heard.get(who)) for who, voice in cast.items()}
+
+
 def mix_windows(job):
     """Mix whole shots in batches. Keep two seconds of decay and one shot of lookahead."""
     shots = job["shots"]
+    starts = [s["first_frame"] for s in shots]
     begin = 0
     while begin < len(shots):
         start = shots[begin]["first_frame"]
@@ -203,8 +218,20 @@ def mix_windows(job):
         left = begin
         while left and start - shots[left]["first_frame"] < 2 * FPS:
             left -= 1
+        # A sustained voice is emitted only by the cut where it begins. Rewind
+        # through the take, bounded by the longest action plus its decay.
+        while left and shots[left].get("take", {}).get("first") and start - starts[left] < (MAX_SHOT + 2) * FPS:
+            left -= 1
         origin = shots[left]["first_frame"]
-        window = [dict(s, first_frame=s["first_frame"] - origin) for s in shots[left:end + 1]]
+        # A laugh ends before the own line, also if that line belongs to a shot of the next batch. So it is the same in both batches.
+        window = []
+        for n, shot in enumerate(shots[left:end + 1], left):
+            first, take = starts[n], shot.get("take")
+            # Count frames, not cuts. Several short views can share one action.
+            span = take["frames"] - take["first"] if take else shot["frames"]
+            right = bisect_right(starts, first + span + 2 * FPS, lo=n)
+            spoken = lines(shots[max(0, n - 1):right], first)
+            window.append(dict(shot, first_frame=first - origin, spoken=spoken))
         yield start, stop, dict(job, shots=window, frames=window[-1]["first_frame"] + window[-1]["frames"],
                                 preroll=start - origin)
         begin = end

@@ -167,7 +167,7 @@ class ShotsPage(Page):
         self.who = combo([], self.push_line)
         self.direction = combo(names("directions"), self.push_direction)
         self.sound = combo([(None, "None"), *names("sounds")], self.push_line)
-        self.sound.setToolTip("Choose Growl for a growl before dialogue. For sound alone, type [growl] in the words field.")
+        self.sound.setToolTip("Adds a sound before the words, such as a laugh or a growl. For a sound alone, type it in the words field: [laugh], [cry], [gasp], [sigh], [scream] or [growl].")
         fields = form()
         fields.addRow("Speaker", self.who)
         fields.addRow("Direction", self.direction)

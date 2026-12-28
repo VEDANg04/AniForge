@@ -36,7 +36,7 @@ class SoundEditor(QDialog):
         fields.addRow("Direction", self.mode)
         fields.addRow("Effects level", self.level)
         layout.addLayout(fields)
-        layout.addWidget(label("Anime adds graphic reactions. Natural keeps the physical sounds. "
+        layout.addWidget(label("Anime adds graphic reactions. Natural keeps voices and physical sounds. "
                                "Manual plays only your cues. Dialogue stays on in every mode.", "soft"))
         layout.addWidget(label("Additional cues", "heading"))
         self.list = QListWidget()

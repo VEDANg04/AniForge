@@ -36,6 +36,15 @@ SOUND_EVENTS = {
     "sweat_drop": r"sweat drop|sweatdrop",
     "awkward": r"awkward pause",
     "blush": r"blush(?:es|ing)?",
+    # The voice of whoever the shot is about. Gasps and tears are reactions and get theirs from the picture.
+    "laugh": r"laughs?|laughing|giggles?|chuckles?",
+    "cough": r"coughs?",
+    "sigh": r"sighs?",
+    "groan": r"groans?|moans?",
+    "sniffle": r"sniffs?|sniffles?",
+    "pant": r"(?<!his )(?<!her )(?<!the )(?<!their )pants|panting|(?:catches|gasps? for) (?:his |her |their )?(?:breath|air)",
+    "cheer": r"cheers?|cheering",
+    "shout": r"screams?|yells?",
 }
 
 
@@ -44,7 +53,7 @@ def sound_events(beat, frames):
     events = []
     for sound, pattern in SOUND_EVENTS.items():
         found = re.search(r"\b(?:" + pattern + r")\b", text)
-        if found and not re.search(r"\b(?:no|without|not|never|silent|silently)\b[^.,;]*$", text[:found.start()]):
+        if found and not re.search(r"\b(?:no|nobody|without|not|never|silent|silently)\b[^.,;]*$", text[:found.start()]):
             events.append((found.start(), sound))
     ordered = sorted(events)[:4]
     return [dict(sound=sound, frame=round((frames-1)*(.2+.6*i/len(ordered))), level=.78)

@@ -2,6 +2,44 @@
 
 Updated 28 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## Voices without words: laughing, crying, gasping, Mac side, 28 December
+
+Until now nobody who laughed in a picture made a sound. The mix put a short breath noise under a laugh and a drop under tears, because the app had nothing that sounds like a person. Now whoever laughs, cries, gasps, sighs, shouts, pants, shivers, cheers, sniffs, groans or is hit is heard, for as long as they act it.
+
+| Item | Result |
+|---|---|
+| Where the sounds come from | From this computer: a model of vocal cords, breath and throat in numbers (`aniforge/shared/vocal.py`). No recording, no licence, no request, no credits. Films without spoken lines have them as well |
+| Why no model makes them | Of the models in use none can hear or make sound: the model list of Sarvam has no audio input or output for any of them. Only the voice models can, so both were tried with 28 short clips of laughing, crying and shouting. Their laughs got at most 0.36 in the test below, and their crying was heard as humming, a dog or a sigh |
+| Whose voice | As high as the voice that speaks the calm lines of this character, or as fits the body: woman, man, girl, boy, giant. Animals whimper, yip and bark |
+| When | A laugh follows the mouth in the picture, 5.6 times in a second. Nobody laughs into their own line. A laugh that is shown twice is heard once. A blow that is blocked or misses hurts nobody |
+| Cues in a line | `[laugh]` and `[cough]` are new sounds. `[cry]`, `[gasp]`, `[sigh]`, `[scream]`, `[pant]`, `[shiver]`, `[sniffle]`, `[groan]` and `[cheer]` are new, also as `(sighs)` or `*sobbing*`. If a script wants a laugh in a line and the voice model cannot do it, as with Flash, the app adds one before the words. It was simply missing before. Works with a real line of The Last Gate: first laughter (0.84 in a window of 1 second), then the right words, and it fits into its shot |
+| In the app | **Sound effects…** has a group **Voice** with eleven of these sounds |
+| Old films | The app says that the film is older than the last change, and makes only the sound again. Works in the app window: 0 of 747 pictures were drawn again, in 33 seconds |
+
+**How this was checked. Nobody has listened to it yet.** The sound recogniser of macOS knows 300 sounds and works offline. For real laughs, eight recordings that come with iMovie, it says "laughter" with 0.81 to 0.89 of 1. The same recogniser, with the same window of 3 seconds, heard this:
+
+| Sound | Before | Now, average of four voices |
+|---|---|---|
+| Laugh | whoosh 0.36 | laughter 0.69, happy 0.74, soft 0.60, proud 0.40 |
+| Cry | synthesizer 0.33 | crying 0.71 |
+| Sigh | whoosh 0.45 | sigh 0.79 |
+| Shout | whoosh 0.45 | screaming 0.89 |
+| Out of breath | whoosh 0.36 | gasp 0.95, breathing 0.93 |
+| Cough, as a cue in a line | door 0.13 | cough 0.69 |
+| Gasp | whoosh 0.36 | breathing 0.54, gasp 0.41 |
+| Cheer | telephone 0.74 | shout 0.46 |
+| Shiver | glasses 0.90 | breathing 0.40, gasp 0.39, sneeze 0.47 |
+
+The seven films of stage 6 were mixed again in copies, with steps, wind, rain and echo. There, with a window of 1.5 seconds, the laughs of three films got 0.83, 0.86 and 0.93 (before: artillery or wind), the crying in the rain got 0.93, and a cheer is heard as a scream and then as laughter. No picture was drawn again. In the kite film mouth and laugh agree within 20 thousandths of a second, half a picture. Saaras, which only writes down speech, wrote "आह!" for the cry of pain, "ओह।" for the groan and "ये!" for the cheer.
+
+**Tests:** 714 without Blender and 51 with it, all passed. Twelve faults were put into the code on purpose, and the new tests notice all of them. **Cost:** 0.43 credits, and 230 characters of the private voice model, whose price is unknown.
+
+**Changed in `aniforge/shared/`:** the new file `vocal.py`, eleven names in `sfx.py`, more cues in `cues.py`, and the sound version is 3. A job needs no new field. Both computers need this version, and a board of the local director needs a new mix before production.
+
+**Still weak:** Large animals do not roar well, and the slow, proud laugh is the least clear one. In the local director a beat such as "Ira laughs" is heard, but the face only smiles.
+
+**Untested:** everything by ear, also how it fits the drawings. Windows. A new script with the new cues.
+
 ## Stage 6 together with the local director's fights and character work, Mac side, 28 December
 
 `main` (`5b5266c`) is merged into the branch `stage6-direction`. Both sides keep their features.

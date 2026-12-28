@@ -4,17 +4,31 @@ import wave
 
 import numpy as np
 
+from ..shared import vocal
 from ..shared.formats import FPS
 
-# Duration in frames, fundamental frequency, first two resonances, breath level.
+# What people do with their voice, by its name in shared/vocal.py, and its duration in frames.
+PEOPLE = {"laugh": ("laugh", 36), "cough": ("cough", 18), "grunt": ("groan", 12), "cry": ("cry", 48), "gasp": ("gasp", 12), "sigh": ("sigh", 40), "scream": ("shout", 30),
+           "pant": ("pant", 40), "shiver": ("shiver", 36), "sniffle": ("sniffle", 15), "groan": ("groan", 24), "cheer": ("cheer", 26)}
+# Beasts. Duration in frames, fundamental frequency, first two resonances, breath level.
 _SOUNDS = {
     "growl": (31, 68, 365, 1130, .82),
     "roar": (39, 101, 585, 1260, .97),
     "snarl": (20, 116, 480, 1940, .84),
-    "grunt": (10, 110, 420, 1110, .24),
-    "cough": (14, 138, 640, 1650, 1.5),
-    "laugh": (24, 198, 735, 1440, .19),
 }
+
+
+def _performed(kind, rate, strength, seed, voice, brief):
+    """Beside the words of the same take it is as loud as in the mix of a film. brief: before or after words nobody laughs or sobs for long."""
+    name, frames = PEOPLE[kind]
+    if brief and name in vocal.LASTING:
+        frames = frames * 3 // 5
+    sound = vocal.perform(name, np.random.default_rng(seed), voice, frames / FPS)
+    count = round(frames * rate / FPS)
+    if rate != vocal.RATE:
+        sound = np.interp(np.arange(count) * vocal.RATE / rate, np.arange(len(sound)), sound)
+    ends = np.arange(count) / rate
+    return .95 * np.tanh(sound[:count] * (.9 + .5 * strength) / .95) * np.clip(np.minimum(ends, ends[-1] - ends) / .008, 0, 1)
 
 
 def _sound(kind, rate, strength, seed):
@@ -35,12 +49,7 @@ def _sound(kind, rate, strength, seed):
                    for center, width, gain in [(pitch, 66, .53), (first, 150, 1), (second, 235, .63), (2690, 530, .28)])
     shaped = np.fft.irfft(np.fft.rfft(voice) * response, n=len(t))
     envelope = np.interp(u, [0, .08, .24, .48, .72, .94, 1], [0, .32, .9, 1, .72, .12, 0])
-    if kind == "laugh":
-        envelope *= np.maximum(0, np.sin(2 * np.pi * 3.5 * u)) ** .6
-    elif kind == "cough":
-        envelope = np.interp(u, [0, .06, .22, .5, .56, .75, 1], [0, 1, .28, 0, .65, .18, 0])
-    else:
-        envelope *= .75 + .25 * np.sin(.32 * phase + 3 * drift)
+    envelope *= .75 + .25 * np.sin(.32 * phase + 3 * drift)
     rough = envelope * np.tanh(shaped * (2 + strength))
     # Remove the low-frequency bias introduced by the asymmetric pulses.
     clean = np.fft.irfft(np.fft.rfft(rough) * (1 - np.exp(-(hz / 30) ** 2)), n=len(t))
@@ -48,15 +57,17 @@ def _sound(kind, rate, strength, seed):
     return (.4 + .43 * strength) * clean / max(.01, np.abs(clean).max())
 
 
-def add_effect(path, reading, strength, seed, mouth):
-    """Insert the cue on frame boundaries. Keep speech PCM and its lip sync intact."""
+def add_effect(path, reading, strength, seed, mouth, voice=vocal.Voice()):
+    """Insert the cue on frame boundaries, as high as the voice that speaks. Keep speech PCM and its lip sync intact."""
     rate, channels, speech = 48000, 1, b""
     if reading.words:
         with wave.open(str(path), "rb") as source:
             rate, channels = source.getframerate(), source.getnchannels()
             speech = source.readframes(source.getnframes())
-    sound = _sound(reading.effect, rate, strength, seed)
-    count = _SOUNDS[reading.effect][0]
+        pitch = vocal.heard_pitch(np.frombuffer(speech, "<i2").reshape(-1, channels).mean(1) / 32768, rate)
+        voice = vocal.matched(voice, pitch and [pitch])
+    sound = _performed(reading.effect, rate, strength, seed, voice, bool(speech)) if reading.effect in PEOPLE else _sound(reading.effect, rate, strength, seed)
+    count = round(len(sound) * FPS / rate)
     levels = [round(float(np.max(np.abs(part))) ** .65, 3) for part in np.array_split(sound, count)]
     gap = 2 if speech else 0
     pad = np.zeros(round((count + gap) * rate / FPS) - len(sound))

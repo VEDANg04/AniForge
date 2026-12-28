@@ -428,7 +428,7 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         speaks = on_film(_voice(actions, line["who"])) if line else None
         if line and raw["views"][0].get("keep"):  # first of all everybody sees what burns or glows there
             speaks = max(speaks, next((a["start"] for a in actions if a.get("n") == 2), 1.0) + .25)
-        spoken_until = min(formats.MAX_DIALOGUE, speaks + speaking_seconds(line["text"]) + .1) if line else 0
+        spoken_until = min(formats.MAX_DIALOGUE, speaks + speaking_seconds(line["text"], line.get("sound")) + .1) if line else 0
         seconds, most = max(seconds, spoken_until), max(formats.MAX_SHOT, spoken_until)
         if seconds > most:
             if seconds > most + .8:
@@ -542,6 +542,6 @@ def fit(score, lines, characters, things, animals, limit):
             return shots, problems, out
 
 
-def speaking_seconds(text):
-    """A first guess, until the real voice is made. The pilot clips took about 0.3 seconds for each word."""
-    return round(min(formats.MAX_SHOT, max(2.0, len(text.split()) * 0.4 + 1.2)), 2)
+def speaking_seconds(text, sound=None):
+    """A first guess, until the real voice is made. The pilot clips took about 0.3 seconds for each word. A laugh or a growl before the words takes its time as well."""
+    return round(min(formats.MAX_SHOT, max(2.0, len(text.split()) * 0.4 + 1.2) + (1.1 if sound else 0)), 2)

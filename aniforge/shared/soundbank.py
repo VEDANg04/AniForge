@@ -3,6 +3,11 @@ import math
 
 import numpy as np
 
+try:
+    from . import vocal
+except ImportError:  # inside Blender these files are not a package
+    import vocal
+
 RATE = 48000
 
 
@@ -20,6 +25,8 @@ def pitch(hz):
 
 def effect(name, rng):
     """Excite a surface, air column or resonant body. Each cue has a distinct envelope and level."""
+    if name in vocal.SOUNDS:
+        return vocal.perform(name, rng)
     rate = rng.uniform(.93, 1.08)
     out = np.zeros(RATE*2)
     end = 0
@@ -198,15 +205,14 @@ def effect(name, rng):
         elif name in ("clap","smack","snap"):
             hiss(.006,.62,740,4800,.022)
             hiss(.027,.31,810,6100,.014)
-    elif name in ("inhale","sigh","swallow","stir"):
+    elif name in ("inhale","swallow","stir"):
         peak = .21
-        if name in ("inhale","sigh"):
-            inhale = name=="inhale"
-            peak = .151 if inhale else .169
-            hiss(0,.19,330,1060,.064 if inhale else .184,.074 if inhale else .149)
-            hiss(.053,.33,530,940,.096 if inhale else .231,.042 if inhale else .11)
-            hiss(.066,.065,1710,2890,.055 if inhale else .189,.039)
-            bend(.043,.31,162 if inhale else 189,241 if inhale else 129,.063 if inhale else .112,.068,4,.051)
+        if name=="inhale":
+            peak = .151
+            hiss(0,.19,330,1060,.064,.074)
+            hiss(.053,.33,530,940,.096,.042)
+            hiss(.066,.065,1710,2890,.055,.039)
+            bend(.043,.31,162,241,.063,.068,4,.051)
             hiss(.05,.17,1370,1620,.13,.033)
         else:
             for i in range(3 if name=="swallow" else 13):

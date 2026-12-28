@@ -24,7 +24,7 @@ QUESTIONS = {
 DEFAULTS = dict(cast="Rei", place="Hill shrine", feeling="Wonder", design="Scarf", ending="A smile")
 PLACES = ("office", "night market", "wind farm", "clock shop", "clock tower", "city gate", "forest", "bridge",
           "theatre", "stage", "river", "port", "shrine", "station", "courtyard", "doorway", "mountain", "street")
-MOODS = {"happy": "smile|relief|joy|happy|grin", "fear": "fear|nervous|afraid|slip|fall",
+MOODS = {"happy": "smile|relief|joy|happy|grin|laugh|giggl|chuckl", "fear": "fear|nervous|afraid|slip|fall",
          "angry": "rage|angry|anger|glares?|fury", "sad": "tears|sad|grief", "confused": "suspici|doubt|unsure",
          "shout": "wonder|surprise|recogniz|shock"}
 MOVES = {"run": "sprint|race|run", "walk": "walk|step", "bow": "bow", "recoil": "retreat|recoil|slip",
