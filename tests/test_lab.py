@@ -124,6 +124,14 @@ def test_the_preview_test_has_a_woman_and_a_man_for_each_language():
     assert voice_test.woman_and_man(model) == {"hi-IN": ["a", "c"], "mr-IN": ["d", "e"]}  # nothing is known about d and e
 
 
+def test_preview_listening_test_uses_distinct_voices_with_incomplete_labels():
+    model = SimpleNamespace(voices={"hi-IN": ["a", "b"], "mr-IN": ["c", "d"]}, bodies={"a": "male", "d": "female"})
+    assert voice_test.woman_and_man(model) == {"hi-IN": ["b", "a"], "mr-IN": ["d", "c"]}
+    model.voices["mr-IN"] = ["c", "c"]
+    with pytest.raises(ValueError, match="two distinct voices for mr-IN"):
+        voice_test.woman_and_man(model)
+
+
 def test_a_designed_character_gets_a_voice_that_fits_the_body():
     sarvam = SimpleNamespace(voice=SimpleNamespace(name="x", voices={"hi-IN": ["woman", "man"]}, bodies={"woman": "female", "man": "male"}))
     for body, voice in (("boy", "man"), ("man", "man"), ("girl", "woman")):

@@ -40,9 +40,17 @@ def folder(model):
 
 def woman_and_man(voice_model):
     """One of each for every language, as in the Flash test, so the two models can be compared."""
-    def first(choices, body, number):
-        return next((v for v in choices if voice_model.bodies.get(v) == body), choices[number])
-    return {language: [first(voice_model.voices[language], "female", 0), first(voice_model.voices[language], "male", 1)] for language in SENTENCES}
+    pairs = {}
+    for language in SENTENCES:
+        choices = list(dict.fromkeys(voice_model.voices.get(language, ())))
+        if len(choices) < 2:
+            raise ValueError(f"The listening test needs two distinct voices for {language}.")
+        woman = next((v for v in choices if voice_model.bodies.get(v) == "female"), None)
+        man = next((v for v in choices if voice_model.bodies.get(v) == "male"), None)
+        # An unlabelled fallback must never occupy both slots in a listening trial.
+        other = iter(v for v in choices if v not in (woman, man))
+        pairs[language] = [woman or next(other), man or next(other)]
+    return pairs
 
 
 def load_manifest(model, voices=None):
