@@ -5,6 +5,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+import compat
 from look import linear, tint
 
 
@@ -16,7 +17,7 @@ class Drawings:
             from portrait_cels import Portrait
             self.portrait = Portrait(person,collection)
         self.approach = approach
-        self.geometry = bpy.data.grease_pencils.new(person.id + " illustration")
+        self.geometry = compat.new_ink(person.id + " illustration")
         self.object = bpy.data.objects.new(self.geometry.name, self.geometry)
         collection.objects.link(self.object)
         self.geometry.stroke_depth_order = "3D"
@@ -47,6 +48,7 @@ class Drawings:
         bpy.data.materials.create_gpencil_data(mat)
         gp = mat.grease_pencil
         gp.color = gp.fill_color = (*rgb[:3],alpha)
+        compat.ink_kind(gp, fill)
         self.geometry.materials.append(mat)
         assert len(self.geometry.materials) == index+1
 

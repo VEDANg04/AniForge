@@ -4,6 +4,7 @@ import math
 import bpy
 from mathutils import Vector
 
+import compat
 from look import linear, tint
 
 
@@ -22,7 +23,7 @@ def smooth(points):
 class Portrait:
     def __init__(self, person, collection):
         self.person = person
-        self.data = bpy.data.grease_pencils.new(person.id+" model cels")
+        self.data = compat.new_ink(person.id+" model cels")
         self.object = bpy.data.objects.new(self.data.name,self.data)
         collection.objects.link(self.object)
         self.data.stroke_depth_order = "2D"
@@ -63,6 +64,7 @@ class Portrait:
             bpy.data.materials.create_gpencil_data(mat)
             paint = mat.grease_pencil
             paint.color = paint.fill_color = self.palette[tone]
+            compat.ink_kind(paint, fill)
             self.materials[key] = len(self.data.materials)
             self.data.materials.append(mat)
         return self.materials[key]

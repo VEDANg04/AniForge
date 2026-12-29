@@ -2,6 +2,28 @@
 
 Updated 29 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## The installers and the website, Mac side, 29 December
+
+Until now AniForge ran only from its source. Now there are installers for both kinds of Mac and for Linux, and a website that leads to them. The owner brings the installer for Windows.
+
+| Item | Result |
+|---|---|
+| What is inside | The tracked files of the program, Python, the packages and the parts of Qt in use. Blender is installed separately. `tools/app_files.py` collects this for every system, `pack_mac.py` and `pack_linux.py` make the installers out of it |
+| Who builds them | GitHub, with `.github/workflows/installers.yml`, on a computer of the same kind. It then installs each one on a fresh computer, opens every screen, draws Afterglow with Blender and plays it. A tag puts the installers into the draft of a release |
+| Mac with Apple silicon | 48 MB. Installed on a fresh Mac of GitHub with macOS 26: the window opens, every screen works, and Afterglow is drawn with Blender 5.3.1 and played |
+| Mac with an Intel processor | 53 MB. On an Intel Mac of GitHub with macOS 15 the window opens and every screen works. The graphics of that Mac are not enough for Blender, so the film was drawn by the same app and the Intel version of Blender 4.5.18 on a Mac with Apple silicon, through Rosetta. **Untested:** a film on a real Intel Mac |
+| Blender on an Intel Mac | Blender 5 has no version for it, 4.5 LTS is the last one. So the renderer runs in both. `aniforge/blender/compat.py` holds everything that is different. The project's Blender tests pass with 4.5.18 on a Mac, all 53 that also pass with 5.3.1. 188 pictures of eight test scenes differ between the two versions by less than one step of 255 on average. With 5.3 every picture stays as it was |
+| Linux | An AppImage, a single file of 91 MB. The window opens on Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora 43, Arch, openSUSE Tumbleweed and Rocky Linux 9. On Ubuntu a film was drawn with Blender 5.3.1, without a graphics card. **Untested:** a real desktop with a graphics card, and the microphone |
+| Finding Blender on Linux | Blender from blender.org is a folder there. AniForge looks for the newest one in the home folder, in Downloads, in Applications and in `/opt`. The settings keep only what somebody chose, so a Blender that is installed later is still found |
+| A Blender that is too old | The renderer says which version it is and which one is needed. Many Linux systems bring such an old one |
+| Where it writes | The key, the settings and the optional Sculta program are in `~/Library/Application Support/AniForge` or `~/.local/share/AniForge`, the projects in `~/AniForge` as before. The variable `ANIFORGE_HOME` says where, and only the installed app sets it |
+| Which Macs | macOS 14.4 or later, because Qt 6.12 asks for it. Tried with macOS 15, 26 and 27. **Untested** with 14 |
+| The first start of a download | macOS stops it, because nobody has paid Apple for a certificate. The page and the window of the disk image say what to do. With a Developer ID certificate in `SIGNER` and a notarized disk image the step goes away |
+| Private things | The tools search everything they pack for the key, the names of the preview model and the home folder, and stop if they find one. GitHub does not know these words, so the finished files were searched on the Mac before they were published |
+| Licences | The licences of Qt, FFmpeg, Python and all packages are inside every app. **The package `sarvamai` names no licence.** Somebody has to ask Sarvam whether it may be passed on |
+| The website | Online since 29 December at [aniforge-app.vercel.app](https://aniforge-app.vercel.app). It is hosted on Vercel and not in this repository, on the owner's word. Its films, faces and the icon were drawn with AniForge. They have no sound, so no clip of the preview voice model is published |
+| Where the installers lie | In a GitHub release, on the owner's word. On the network of the owner, connections to the addresses of `vercel.app` die about every four and a half minutes, and two of four downloads from there stopped halfway. GitHub did not stop once in the same minutes |
+
 ## Film quality, stage 7: faces and eyes, Mac side, 28 and 29 December
 
 Until now a face had ten shapes, always the same on both sides, and was mostly empty. In the kite film the boy said "You are completely mad!" without any expression, and the eyes of everybody looked straight ahead. Now the director says in words what everybody feels and when it changes, and the eyes look at what matters. **A model writes only these words. The faces are made by hand, and their numbers never come from a model.**

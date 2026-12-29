@@ -5,6 +5,8 @@ import math
 import bpy
 import numpy as np
 
+import compat
+
 SKIN_SHADE, CLOTH_SHADE = (.78, .52, .52, 1), (.46, .45, .64, 1)
 INK = (.012, .010, .022, 1)
 FOG = (.105, .140, .235, 1)
@@ -46,7 +48,7 @@ TONES = {
 
 def set_tone(scene, name, night=False, shine=False):
     """The colours of one shot. Only works for a project whose pictures are finished with `toned`. night: a dark place needs hardly less light."""
-    tree = scene.compositing_node_group
+    tree = compat.finish(scene)
     if tree is None or "tone strong" not in tree.nodes:
         return
     strong, gain, lift, more, edges = TONES[name] if name != "dark" or not night else (.88, (.92, .92, .97), (-.010, -.010, .0), 0, .40)
@@ -95,13 +97,13 @@ def use_style(name, scene, art=None, approach=None, toned=False, painted=False):
         mask.name, mask.type = SET_MASK, "VALUE"
         layer.update_render_passes()
     if STYLE["toned"] or any(STYLE[part] != CEL[part] for part in ("colour", "gain", "lift", "bloom", "dots")):
-        scene.compositing_node_group = _finished_picture(scene.render.resolution_x)
+        _finish_picture(scene)
 
 
-def _finished_picture(wide):
+def _finish_picture(scene):
     """Works on the picture after all shapes are drawn. The captions come later, so they stay as they are."""
-    tree = bpy.data.node_groups.new("style", "CompositorNodeTree")
-    tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    wide = scene.render.resolution_x
+    tree, end = compat.new_finish(scene)
     nodes = Nodes(tree)
     raw = tree.nodes.new("CompositorNodeRLayers")
     picture = raw.outputs["Image"]
@@ -112,7 +114,7 @@ def _finished_picture(wide):
         nodes.set(mask.inputs["Mask"], nodes.math("GREATER_THAN", raw.outputs[SET_MASK], .995))
         mask.inputs["Size"].default_value = -max(1, round(wide / 960))
         wash = tree.nodes.new("CompositorNodeKuwahara")
-        wash.inputs["Type"].default_value = "Classic"
+        compat.choose(wash, "Classic", "variation")
         # At 1080p larger radii gave noisy edges on the skyline and railings.
         wash.inputs["Size"].default_value = min(4, max(2, round(wide / 320)))
         nodes.set(wash.inputs["Image"], picture)
@@ -120,7 +122,7 @@ def _finished_picture(wide):
     if STYLE["bloom"] or STYLE["toned"]:
         glare = tree.nodes.new("CompositorNodeGlare")
         glare.name = "tone glow"
-        glare.inputs["Type"].default_value = "Bloom"
+        compat.choose(glare, "Bloom", "glare_type")
         threshold = .87 if "bounce" in STYLE else .55
         glare.inputs["Threshold"].default_value, glare.inputs["Strength"].default_value = threshold, STYLE["bloom"]
         nodes.set(glare.inputs["Image"], picture)
@@ -132,7 +134,7 @@ def _finished_picture(wide):
         nodes.set(grey.inputs[0], picture)
         picture = grey.outputs[0]
     # Colours are changed as the eye sees them, not as light is added up.
-    picture = nodes.add("Gamma", picture, 1 / 2.2).outputs[0]
+    picture = nodes.gamma(picture, 1 / 2.2)
     strong = tree.nodes.new("CompositorNodeHueSat")
     nodes.set(strong.inputs["Image"], picture)
     strong.inputs["Saturation"].default_value = STYLE["colour"]
@@ -156,9 +158,7 @@ def _finished_picture(wide):
         picture = _exposure(nodes, picture, raw.outputs["Image"])
     if STYLE["dots"]:
         picture = _dots(nodes, picture, raw.outputs["Image"], wide)
-    end = tree.nodes.new("NodeGroupOutput")
-    nodes.set(end.inputs[0], nodes.add("Gamma", picture, 2.2).outputs[0])
-    return tree
+    nodes.set(end, nodes.gamma(picture, 2.2))
 
 
 def _exposure(nodes, picture, size):
@@ -242,6 +242,13 @@ class Nodes:
         for index, value in ((0, factor), (6, a), (7, b)):
             self.set(node.inputs[index], value)
         return node.outputs[2]
+
+    def gamma(self, picture, power):
+        """Only for the finished picture. There 4.5 has a node of its own for it."""
+        node = self.tree.nodes.new("CompositorNodeGamma" if compat.OLD else "ShaderNodeGamma")
+        self.set(node.inputs[0], picture)
+        self.set(node.inputs[1], power)
+        return node.outputs[0]
 
     def value(self, name, start=0.0):
         node = self.add("Value", name=name)

@@ -4,7 +4,7 @@
 
 **Direct original anime scenes on your desktop. Render them in Blender.**
 
-[Quick start](#quick-start) · [Production guide](GUIDE.md) · [Local director](DIRECTOR.md) · [Architecture](#architecture) · [Development](#development)
+[Download](https://aniforge-app.vercel.app) · [Quick start](#quick-start) · [Production guide](GUIDE.md) · [Local director](DIRECTOR.md) · [Architecture](#architecture) · [Development](#development)
 
 <img src="aniforge/app/art/waterlight.jpg" width="32%" alt="Mira crossing a rain-soaked bridge under a full moon"> <img src="aniforge/app/art/impact.jpg" width="32%" alt="A sparring exchange with hand-drawn impact lines"> <img src="aniforge/app/art/jewel.jpg" width="32%" alt="Mira smiling in a close-up with the city lights behind her">
 
@@ -12,11 +12,11 @@
 
 </div>
 
-AniForge is a Windows and macOS animation editor for building a cast, staging performances and producing a finished cut. Edit a line, change a camera or adjust a footfall, then preview the affected shots. Blender renders on your machine. Optional Sarvam services add scriptwriting, multilingual voices and visual review.
+AniForge is an animation editor for macOS, Windows and Linux, for building a cast, staging performances and producing a finished cut. Edit a line, change a camera or adjust a footfall, then preview the affected shots. Blender renders on your machine. Optional Sarvam services add scriptwriting, multilingual voices and visual review.
 
 | Desktop | Runtime | Renderer | Final output |
 | --- | --- | --- | --- |
-| Windows · macOS | Python 3.11+ · PySide6 | Blender 5.3.1 | 1920 × 1080 · 24 fps · MP4 |
+| macOS · Windows · Linux | Python 3.11+ · PySide6 | Blender 5.3.1, on Intel Macs 4.5 LTS | 1920 × 1080 · 24 fps · MP4 |
 
 ## Quick start
 
@@ -25,6 +25,24 @@ AniForge is a Windows and macOS animation editor for building a cast, staging pe
 To make the scene your own, open **Shots → Cast, positions and camera**, change the camera subject or look, and render again. The sample opens as an editable copy.
 
 ## Installation
+
+### Installers
+
+Download AniForge from the [website](https://aniforge-app.vercel.app) or from [the newest release](https://github.com/byte-banditt/AniForge/releases/latest), and install Blender beside it.
+
+| System | File | Blender |
+| --- | --- | --- |
+| Mac with Apple silicon, macOS 14.4 or later | `…-mac-apple-silicon.dmg` | [5.3.1](https://download.blender.org/release/Blender5.3/) in Applications |
+| Mac with an Intel processor, macOS 14.4 or later | `…-mac-intel.dmg` | [4.5 LTS](https://download.blender.org/release/Blender4.5/) in Applications. Newer versions do not run on these Macs |
+| 64-bit Linux, Ubuntu 22.04 or of the same age | `…-linux-x86_64.AppImage` | [5.3.1](https://download.blender.org/release/Blender5.3/), unpacked in the home folder, in Downloads or in `/opt` |
+
+**Mac.** Drag AniForge into **Applications**. Apple has not checked this version, so macOS stops it the first time. Choose **Done**, open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. The app keeps the API key and the settings in `~/Library/Application Support/AniForge`.
+
+**Linux.** Allow the file to run as a program (`chmod +x`) and start it. It keeps the API key and the settings in `~/.local/share/AniForge`. If the system cannot open an AppImage, add `--appimage-extract-and-run`.
+
+The projects are in `~/AniForge` on every system.
+
+### From the source
 
 Install [Python](https://www.python.org/downloads/) and [Blender](https://www.blender.org/download/). Run the following commands from the repository root. The virtual environment keeps the desktop dependencies separate from Blender's Python.
 
@@ -36,7 +54,7 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m aniforge.app
 ```
 
-**macOS · Terminal**
+**macOS and Linux · Terminal**
 
 ```bash
 python3 -m venv .venv
@@ -48,7 +66,7 @@ In **Settings**, verify the Blender executable. If you want online features, add
 
 ### Optional Sculta props
 
-Use [Sculta v0.6.0](https://github.com/wrong-nebula/sculta/releases/tag/v0.6.0) to build custom hard-surface props. Extract the native CLI for your system into `local/sculta/` under the repository root. On Windows x64, use `sculta.exe` from `sculta-windows-x86_64.zip` (archive SHA-256 `0467e5962d864999de5ab58f8b05f6f985e385308d80cd35a3e6652e7548efba`). On macOS, use the executable named `sculta`. The CLI stays local. Neither an MCP server nor an API key is needed for offline modeling.
+Use [Sculta v0.6.0](https://github.com/wrong-nebula/sculta/releases/tag/v0.6.0) to build custom hard-surface props. Extract the native CLI for your system into `local/sculta/` under the repository root. On Windows x64, use `sculta.exe` from `sculta-windows-x86_64.zip` (archive SHA-256 `0467e5962d864999de5ab58f8b05f6f985e385308d80cd35a3e6652e7548efba`). On macOS, use the executable named `sculta`. An installed app looks for it in `local/sculta/` beside its settings, on a Mac in `~/Library/Application Support/AniForge/local/sculta/`. The CLI stays local. Neither an MCP server nor an API key is needed for offline modeling.
 
 * **Idea → Write a new script** and **Place** use the existing Sarvam studio workflow. Describe an unfamiliar object, its distinctive features, and whether an actor should hold it. For example, try “A brass tide gauge with two holes stands beside the window. Rei holds a small toothed dial with a hollow centre.” Sarvam can combine Sculta parts with the existing shapes. Stock set pieces still use their original builders. Without Sculta, Sarvam receives the original shape choices. If a native build fails, check the notes for simpler replacement solids.
 * **Idea → Direct locally → Production plan → Build Sculta prop** opens a numeric recipe for a custom set object. Use a new short lowercase ID and a place ID from the plan. **Edit Sculta prop** reopens a saved recipe. Save the revision and review the board. Local modeling is offline and does not interpret free-text prop descriptions.
@@ -131,7 +149,7 @@ Keep `.env`, `preview.local.json`, personal references and generated projects ou
 
 ## Development
 
-Use the virtual environment from [Installation](#installation). Activate it with `.\.venv\Scripts\Activate.ps1` on Windows or `source .venv/bin/activate` on macOS.
+Use the virtual environment from [Installation](#installation). Activate it with `.\.venv\Scripts\Activate.ps1` on Windows or `source .venv/bin/activate` on macOS and Linux.
 
 ```bash
 python -m pip install -e ".[dev]"
@@ -151,6 +169,16 @@ python -m tools.cast_review local/cast-review --cases hero robot rex ring pot --
 Open `local/cast-review/rex/job/out/final/film.mp4` to inspect the dinosaur’s gait. Each case has its own plan, render job and movie.
 
 Run `python tools/secret_scan.py` before sharing changes. To enable the repository's pre-push check in your checkout, run `git config core.hooksPath tools/hooks`.
+
+### Building the installers
+
+| Tool | What it builds |
+| --- | --- |
+| `python tools/pack_mac.py` | The Mac app and its disk image, for the kind of Mac on which it runs. Nothing is downloaded. The virtual environment has to be made with the Python from python.org, and the command line tools of Xcode have to be installed |
+| `python tools/pack_linux.py` | The AppImage, on Ubuntu 22.04 |
+| `tools/try_app.py` | Runs inside an installed app, opens every screen, draws the sample film with Blender and plays it |
+
+GitHub builds all of them and tries each one on a fresh computer when a pull request changes these tools, see [installers.yml](.github/workflows/installers.yml). For a new version, raise `version` in `pyproject.toml` and push a tag such as `v0.2.0`. The installers then lie in the draft of a release, which somebody checks and publishes. The website links to that release. It is hosted on Vercel and is not part of this repository.
 
 [Windows verification](windows-handoff/README.md) · [Platform and model test history](STATUS.md) · [Test suite](tests/)
 

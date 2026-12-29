@@ -291,7 +291,7 @@ def test_the_strip_shows_how_the_tension_rises(qt, window):  # noqa: F811
 # --- the real one ---
 
 @pytest.mark.blender
-@pytest.mark.skipif(not os.path.isfile(config.DEFAULT_BLENDER.get(sys.platform, "blender")), reason="Blender is not installed")
+@pytest.mark.skipif(not os.path.isfile(config.find_blender()), reason="Blender is not installed")
 def test_the_renderer_finds_what_is_weak_and_films_it_better(qt, film):  # noqa: F811
     """In the first picture a cloud hangs in front of the face, and behind the last one there is nothing to see."""
     from PySide6.QtGui import QImage
@@ -306,7 +306,7 @@ def test_the_renderer_finds_what_is_weak_and_films_it_better(qt, film):  # noqa:
     def look(*left):
         heard = []
         job = film.build("preview", film.to_check(), leave=left)
-        launcher.Blender(config.DEFAULT_BLENDER[sys.platform]).run("--check", film.job_folder, on_event=heard.append)
+        launcher.Blender(config.find_blender()).run("--check", film.job_folder, on_event=heard.append)
         assert json.loads((film.job_folder / "job.json").read_text(encoding="utf-8")) == json.loads(json.dumps(job))  # it only looks
         return {one["shot"]: one for one in heard if one["event"] == "checked"}
     found = look()

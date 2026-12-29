@@ -135,7 +135,7 @@ class SettingsPage(Page):
             self.rate.setText(str(price) if price else "")
         if not self.path.hasFocus():
             self.path.setText(settings["blender"])
-        self.path_state.setText("Found." if Path(settings["blender"]).is_file() else "Blender is not there. Choose the program, version 5.3.1.")
+        self.path_state.setText("Found." if Path(settings["blender"]).is_file() else f"Blender is not there. Install version {config.BLENDER_VERSION} from blender.org, or choose the program.")
         self.path_state.setStyleSheet("color: #8fe0a8" if Path(settings["blender"]).is_file() else "color: #ffab70")
         unpriced = spent["unpriced_characters"]
         self.billing.setText("Uses your Sarvam account credits. Until you enter the price, the local spending limit "

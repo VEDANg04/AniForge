@@ -13,6 +13,7 @@ from look import flat, glow, light_faces, linear, mesh_object, move_points, STYL
 from footing import apart, drag, plant
 from holding import Holder, Thing, has_hands
 import acting
+import compat
 import faces
 import flying
 import gaze
@@ -404,7 +405,7 @@ class Studio:
             bpy.data.objects.remove(thing)
         self.scene = scene = bpy.context.scene
         no_notes(scene)
-        scene.render.engine = "BLENDER_EEVEE"
+        compat.use_eevee(scene)
         scene.eevee.taa_render_samples = 32 if job["mode"] == "final" else 8
         scene.view_settings.view_transform = "Standard"
         scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0, 0, 0, 1)

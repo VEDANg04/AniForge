@@ -23,6 +23,7 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 
 import buildings  # noqa: E402
+import compat  # noqa: E402
 import look  # noqa: E402
 import place as words  # noqa: E402
 import plants  # noqa: E402
@@ -140,10 +141,10 @@ def paint(folder):
     job, catalogue = read_job(folder), words_and_moves()
     shot = job["shots"][0]
     studio = studio_for(job, shot, catalogue, folder, None)
-    tree = studio.scene.compositing_node_group
+    tree = compat.finish(studio.scene)
     raw = next(n for n in tree.nodes if n.bl_idname == "CompositorNodeRLayers")
     wash = next(n for n in tree.nodes if n.bl_idname == "CompositorNodeKuwahara")
-    output = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
+    output = next(n for n in tree.nodes if n.bl_idname in ("NodeGroupOutput", "CompositorNodeComposite"))
     beams = [o for o in studio.scenery.objects if o.name.startswith("beam")]
     assert beams
 
