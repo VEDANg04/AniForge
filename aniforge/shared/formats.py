@@ -17,6 +17,7 @@ try:
     from .cues import reading
     from .design import check_design
     from .effect import check_shown
+    from .face import check_faces
     from .light import check_light
     from .tension import check_tension
     from .view import check_view
@@ -28,6 +29,7 @@ except ImportError:  # inside Blender these files are not a package
     from cues import reading
     from design import check_design
     from effect import check_shown
+    from face import check_faces
     from light import check_light
     from tension import check_tension
     from view import check_view
@@ -180,7 +182,7 @@ def _check_action(action, where, seconds, characters, problems, known, room):
                 problems.append(f"{where}: {action['move']} would land after the shot has ended.")
 
 
-SHOT_FIELDS = ("sfx", "visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins", "view", "light", "shows", "tension")
+SHOT_FIELDS = ("sfx", "visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins", "view", "light", "shows", "tension", "faces")
 
 
 def visible_ids(shot, characters):
@@ -234,6 +236,8 @@ def _check_stage(shot, characters, problems, things=()):
         problems += [f"{where}: {problem}" for problem in check_light(shot["light"])]
     if "shows" in shot:
         problems += [f"{where}: {problem}" for problem in check_shown(shot["shows"], cast)]
+    if "faces" in shot:
+        problems += [f"{where}: {problem}" for problem in check_faces(shot["faces"], cast)]
     if "tension" in shot:
         problems += [f"{where}: {problem}" for problem in check_tension(shot["tension"])]
     again = shot.get("goes_on")

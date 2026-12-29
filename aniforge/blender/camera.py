@@ -267,6 +267,9 @@ class View:
             at = "level"
         if self.lies and SIZES[self.view["size"]] != WHOLE and self.view["show"] not in PARTS:  # a face that looks at the sky
             return [("high", .1), ("top", 0.0), (at, .4)]
+        if "faces" in self.shot and at == "level" and self.view["show"] == "one" and SIZES[self.view["size"]] != WHOLE and not any(skirted(one.person) for one in self.actors):
+            if np.mean([self.lead.frames[n]["face"][2] for n in self.frames]) < -.55:  # from the level of the eyes nobody sees a face that looks at the ground, but only the top of a head
+                return [("low", 0.0), (at, .5)]
         return [(at, 0.0), ({"ground": "low", "low": "level", "level": "high", "high": "level", "top": "high"}[at], .8)]
 
     def _comes_from(self, height):
@@ -537,11 +540,11 @@ class View:
             away = [far(one[0], k) for one, k in zip(each, keys)]
             rests = (rises is None or np.ptp(rises) < .01) and move not in ("follow", "orbit", "drift") and (len(near) < n or np.median([far(resting, k) for k in keys]) < 1.5 * np.median(away))
             if rests:
-                return np.repeat(resting[None], n, 0), np.full(n, up), whole
+                return self._in_sight(np.repeat(resting[None], n, 0), turns, np.full(n, up), roll, size), np.full(n, up), whole
             late = .16 if move == "follow" else .34
             at = smooth(np.array([np.interp(range(n), keys, [one[0][i] for one in each]) for i in range(3)]).T, late)
             rises = smooth(np.interp(range(n), keys, [one[1] for one in each])[:, None], late)[:, 0]
-            return at if closer > 1 else self._keep(points, at, turns, rises, roll), rises, None
+            return self._in_sight(at if closer > 1 else self._keep(points, at, turns, rises, roll), turns, rises, roll, size), rises, None
         at, rises, whole = path(size)
         rolls, fovs, now = np.full(n, float(roll)), np.full(n, self.fov), round(self.moment * FPS)
         if move in ("push_in", "crash_in", "pull_out"):
@@ -578,6 +581,22 @@ class View:
         # What is sharp: the eyes of a face, which are nearer than the middle of the head, the hand, or the middle of everybody.
         sharp = lambda k: self._part(self.first + k)[0] if view["show"] in PARTS else self.lead.frames[self.first + k]["eyes"] if SIZES[size] == FACE else self.shown[size][k].mean(0)
         self.deep = [max(.15, float((sharp(k) - self.path[0][k]) @ axes(turns[k], rises[k])[2])) for k in range(n)]
+
+    def _in_sight(self, path, turns, rises, roll, size):
+        """In a picture of nothing but a face the eyes stay away from the edge: the camera goes along with a head that heaves or bends down. A camera that has waited for a blow does so after it, or the picture ends with nobody in it."""
+        if "faces" not in self.shot or self.through or not self.daring and (SIZES[size] != FACE or self.view["show"] != "one"):
+            return path
+        wide, more, begins, most = math.tan(math.radians(self.fov) / 2), np.zeros_like(path), self.moment * FPS + 3 if self.daring else 0, .8 if self.daring else .6
+        for k, (at, turn, rise) in enumerate(zip(path, turns, rises)):
+            if k < begins:
+                continue
+            right, up, ahead = axes(turn, rise, math.radians(roll))
+            way = (self.shown[size][k].mean(0) if self.daring else self.lead.frames[self.first + k]["eyes"]) - at
+            half = max(.1, float(way @ ahead)) * wide  # metres from the middle of the picture to its side
+            for side, half in ((right, half), (up, half / self.aspect)):
+                there = float(way @ side) / half
+                more[k] += side * half * (there - max(-most, min(most, there)))
+        return path + smooth(more, .10) if more.any() else path
 
     def _keep(self, points, path, turns, rises, roll):
         """A camera that follows is a little late. Where something would leave the picture because of that, it stands farther back."""

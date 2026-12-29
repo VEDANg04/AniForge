@@ -35,7 +35,7 @@ NEARER = {"far": "whole", "whole": "half", "half": "face", "face": "detail", "de
 FAULTS = {
     "cut": "{other} at the edge without a head", "headless": "the head of {who} outside of the picture", "hidden": "something in front of {who}", "veiled": "an effect in front of the face of {who}", "behind": "{other} in front of {who}",
     "crowded": "something large right in front of the camera", "lost": "{who} hardly different from what is behind", "dark": "the face of {who} too dark", "empty": "nothing to see around {who}",
-    "small": "{who} too small", "back": "{who} only from behind", "same": "nearly the same picture as the one next to it",
+    "small": "{who} too small", "back": "{who} only from behind", "unread": "the face of {who} turned away, so nobody sees the feeling in it", "same": "nearly the same picture as the one next to it",
 }
 WEAK = .40  # from here on, with all faults together, it is worth looking for a better picture
 

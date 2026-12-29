@@ -198,6 +198,15 @@ def test_the_ground_where_somebody_goes_stays_free():
     assert left <= -1.2 and right >= 3.8 and near < -.4 and far > .4
     assert layout.free_ground([]) == [-2.2, 2.2, -1.1, 1.1]
     assert layout.free_ground([{"marks": {"a": {"x": 0, "y": 0, "yaw": 90}}, "actions": [{"who": "a", "how": {"metres": 12}}]}])[1] == layout.WIDEST[1]
+    comes = layout.free_ground([{"marks": {"b": {"x": .9, "y": 0, "yaw": -90}}, "actions": [{"who": "b", "how": {"to": "in", "metres": 3}}]}])
+    assert layout.frame({**answer("room"), "free": comes})["right"] > 4.2  # somebody comes in from the right, and not through the wall
+
+
+def test_what_somebody_takes_does_not_lie_there_as_well():
+    sweet, sweets, monument = {**OWN, "name": "big golden jalebi"}, {**OWN, "name": "Plate with jalebi", "count": 3}, {**OWN, "name": "Stone jalebi", "height": 4.0}
+    made = {"own": [OWN, sweet, sweets, monument], "made": [1, 2, 3, 4], "space": "room"}
+    assert layout.without_things(made, [{"name": "Golden Jalebi"}, {"name": "Raghav's sword"}]) == {"own": [OWN, sweets, monument], "made": [1, 3, 4], "space": "room"}
+    assert layout.without_things(made, []) == made and layout.without_things({"own": [sweet]}, [{"name": "jalebi"}]) == {"own": []}
 
 
 def test_own_things_are_built_and_a_failed_one_is_left_out():

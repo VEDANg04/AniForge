@@ -14,6 +14,7 @@ from mathutils import Matrix, Quaternion, Vector
 import look
 import moves
 from moves import tipped
+from faces import FACES
 from look import STYLE, CLOTH_SHADE, INK, SKIN_SHADE, add_outline, face_fields, face_paint, flat, linear, mesh_object, move_points, tint, toon
 
 LEFT, FORWARD, UP = Vector((1, 0, 0)), Vector((0, -1, 0)), Vector((0, 0, 1))
@@ -419,10 +420,6 @@ SHAPES = {
 OUTFITS = {"outfit_1": {"sleeve": .86, "wide": .010, "skirt": (.24, .085), "legs": .006, "boots": .36}, "outfit_2": {"sleeve": .84, "wide": .034, "skirt": (.62, .150), "legs": .010, "boots": .30},
            "outfit_3": {"sleeve": .10, "wide": .004, "skirt": None, "legs": .010, "boots": .26}, "outfit_4": {"sleeve": .66, "wide": .026, "skirt": (.17, .060), "legs": .012, "boots": .16}}
 
-# brow turn, brow height, eye opening, iris size, mouth corners, mouth size, look down, eyes happily closed
-FACES = {"calm": (0, 0, 1, 1, .1, 1, 0, 0), "narrow_eyes_small_mouth": (.25, -.001, .58, 1, -.1, .62, .1, 0), "hard_brows_tight_mouth": (1, -.005, .78, .92, -.7, .95, 0, 0),
-         "wide_mouth_hard_brows": (1.1, -.004, 1.08, .80, -.2, 1.55, 0, 0), "low_brows_eyes_down": (-.95, .002, .62, 1, -.8, .8, .45, 0), "wide_eyes": (-.6, .007, 1.28, .68, -.5, .9, 0, 0),
-         "raised_brows": (-.25, .008, 1.08, .95, -.25, .8, 0, 0), "smile_soft_eyes": (-.2, .003, .80, 1.02, 1, 1.1, 0, .55), "hurt": (.7, -.004, .16, 1, -.9, 1.2, .1, 0), "fight": (.85, -.004, .84, .92, -.35, .8, 0, 0)}
 # width and height of the open mouth for each sound
 MOUTHS = {"aa": (.92, 1.0), "ih": (1.15, .42), "ou": (.50, .55), "ee": (1.10, .62), "oh": (.62, .90)}
 

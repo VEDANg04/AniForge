@@ -15,6 +15,7 @@ from mathutils import Vector
 import motion
 from camera import SIZES, NoPlace, View
 from framing import FACE, WHOLE, axes
+from face import COMIC, WEIGHT
 from view import PARTS, WEAK, tidy
 
 WIDE, HIGH = 64, 36  # spots of a picture for which a ray says what is there
@@ -245,8 +246,11 @@ class Judge:
                 if one.part.person:  # the own arm, or what the hands hold. A hand on the face is nearer to it, and is meant
                     before = disc & (glance.who == k) & (glance.deep < depth[k] - .28 * now["big"])
                     add("hidden", weight * (1.2 if size != WHOLE else .8) * rising(float(before.sum()) / max(1, disc.sum()), *((.03, .18) if near else (.08, .35))), k)
-            if view["size"] != "far" and not self._hugs(name, n):  # who hugs somebody hides the face
-                away = View._away(glance.eye, now)
+            away, felt = View._away(glance.eye, now), WEIGHT.get(play.moods[name].feels(n - play.first), 0) if play.moods and size != WHOLE else 0
+            if felt > 1:  # a feeling that matters, in a picture that is near enough to show it
+                both = show == "all" and len(look.seen) > 1  # in a true profile eye and mouth can be read, and two who look at each other are seen like that
+                add("unread", weight * (.5 + .2 * felt) * rising(away, *((92, 124) if both else (76, 110))), k)
+            elif view["size"] != "far" and not self._hugs(name, n):  # who hugs somebody hides the face
                 add("back", weight * .9 * rising(away, 98, 135) * (1.2 if size != WHOLE else .8), k)
             high = .25 * now["big"] / (max(.05, depth[k]) * 2 * glance.tall)
             add("small", .9 * rising(1 - high / HEADS[view["size"]], .34, .70), k)
@@ -362,11 +366,11 @@ class Judge:
         first, length = self.play.first / 24, shot["frames"] / 24
         large = any(motion.ACTIONS[act["move"]]["kind"] in ("attack", "air", "reaction", "travel") and first - .8 < act["start"] < first + length for act in shot["actions"])  # nobody understands these from a face
 
-        def way(focus=None, light=None, **words):
+        def way(focus=None, light=None, dear=0.0, **words):
             new = tidy({**view, **words}, len(self.play.actors))
             changed = [key for key in new if new[key] != view[key]] + ["focus"] * (focus is not None) + ["light"] * (light is not None)
             if changed:
-                out.append((sum(COSTS[key] for key in changed), {**({"view": new} if new != view else {}), **({"focus": focus} if focus else {}), **({"light": light or None} if light is not None else {})}))
+                out.append((dear + sum(COSTS[key] for key in changed), {**({"view": new} if new != view else {}), **({"focus": focus} if focus else {}), **({"light": light or None} if light is not None else {})}))
         part, size = view["show"] in PARTS or view["show"] == "eyes", view["size"]
         sides = [side for side in ("front", "quarter", "side") if not (side == "front" and view["show"] == "all" and two)] + ["partner"] * (view["side"] == "partner")
         heights = ("ground", "low", "level", "high")[size in ("face", "detail") and not part:]  # nobody looks good from right below the chin
@@ -384,9 +388,11 @@ class Judge:
         if "headless" in faults and part:
             way(size="half")
             way(size="half", side="side")
+        moods, middle = self.play.moods, shot["frames"] // 2
+        told = moods[lead].at(middle)[2] if moods else None  # somebody who winks is exchanged for somebody else only if nothing else helps
         if "behind" in faults and other and not shot["line"] and size in ("face", "half"):  # two who hold each other: one of the two faces can be seen
             for side in ("front", "quarter", "side"):
-                way(focus=[other, lead], side=side)
+                way(focus=[other, lead], dear=.35 if told and {"one_eye", *COMIC} & set(told["more"]) else 0.0, side=side)
         if ("small" in faults or "same" in faults) and not large:
             for side in sides:
                 way(side=side, size={"far": "whole", "whole": "half", "half": "face"}.get(size, size))

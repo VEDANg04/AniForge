@@ -1,6 +1,41 @@
 # Status
 
-Updated 28 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+Updated 29 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
+
+## Film quality, stage 7: faces and eyes, Mac side, 28 and 29 December
+
+Until now a face had ten shapes, always the same on both sides, and was mostly empty. In the kite film the boy said "You are completely mad!" without any expression, and the eyes of everybody looked straight ahead. Now the director says in words what everybody feels and when it changes, and the eyes look at what matters. **A model writes only these words. The faces are made by hand, and their numbers never come from a model.**
+
+| Item | Result |
+|---|---|
+| Feelings | 33 words, from `tender` and `smirk` to `holding_tears` and `grief`. Left and right differ where they do in a real face. With them come nine signs, such as `blush`, `sweat`, `tears`, `shaking_eyes` or `shadowed`, and six from comics, such as `dot_eyes`, `star_eyes` or `huge_mouth`. The comic ones never appear in the big moment, or while somebody grieves or is in fear for their life |
+| A feeling that changes | "Worried, then relieved" inside one shot. It comes just before somebody acts because of it, and a moment after somebody else has done something. Every feeling can be seen for at least 0.9 seconds. It goes on over the cuts, and fades into a milder one in the next shot. Whoever only listens feels something, too |
+| Eyes | They go to whoever speaks, to the hand that does something, to the blow, or to the kite that flies away. They rest there for a second or two, glance somewhere else and come back. Shy people look aside, sad ones down, and frightened ones find no rest. Many of the jumps come with a blink. This is planned for the whole action before anything is drawn, so a cut does not disturb it |
+| Faces are drawn for the camera | From the side a face had hardly an eye, and an open mouth looked like a wound. Now eye and mouth slide round the head after the camera, as in drawn films, so two people who face each other both have a face |
+| Close-ups of eyes | The camera looked for the eyes 2 to 4 cm too high, so they stood at the lower edge of their own picture. Now they are in the middle |
+| Soft faces | Jaw and cheeks of the head move with the mouth. Red cheeks and the shadow over the eyes are paint of the skin, so they go round the head and stand in the same light |
+| An embrace, and two who laugh | Two heads went through each other. Now one looks over a shoulder and the smaller one lays the cheek on the chest, and two who laugh keep their distance |
+| A strong feeling is seen from near | The director asks for it, and the app adds a picture where one is missing. In the five films that the blind viewer has seen, 45 of 81 feelings can be read from near, and only 35 without the app's help |
+| Quick drawings | They notice a new fault: the face of somebody with a strong feeling is turned away. In the seven films 12 of 107 pictures were weak, and 11 of them were corrected |
+| In the app | **Shots** has a new part, **Faces**: what everybody feels in this picture, and what is drawn on top of it. A change counts for all pictures of the same action, and is one step for undo. "Ask Sarvam for a change" knows the feelings as well |
+| The blind viewer is asked what people feel | It sees the films without sound and without the script. Feelings understood, average of three answers: kite 69 % (stage 6: 50), duel 73 (54), football 67 (66), station 85 (84), guitar 71 (56). Three answers about the same film differ by up to 20 points. The new film got 62 %. It still takes the old man who laughs on his back for somebody in pain |
+| A new idea, typed into the app window by a script that presses the app's own buttons | Works: a boy steals the last jalebi in his grandmother's kitchen, with two lines in Hindi. It is funny and then tender, so it uses nearly all of the new things: eyes like stars, a shout with a huge mouth, a drop of sweat, a deadly stare in the shadow, tears in her arms, and laughing together. **The first try showed ten mistakes that no known film had shown.** Eight are fixed, see below. The other two are the first ones under "Still weak" |
+| Words in an Indian script | If the idea has a line in quotation marks in the language of the character, such as Hindi or Marathi, exactly this line is said. Before, it was translated to English and back, and one try lost both lines |
+| Tests | 744 without Blender and 52 with it, all passed on the final code |
+| Broken on purpose | 50 faults were put into the new code one after the other: 33 in plain Python and 17 in the drawing. The tests notice all of them |
+| Old films | 20 pictures of five shots from four older films, drawn with this code and with the one before: the same pixel by pixel. A film in which nobody says what people feel keeps its faces, also if one shot is directed again |
+| Drawing time | With the quick drawings, and nothing else running: 0.37 seconds for a picture of the new film, and 0.57 for the heaviest one, the frozen lake (stage 6: 0.58). The limit that the owners agreed on is 0.56, so **the frozen lake is still just above it**. The other six films were drawn two at a time, so their times say nothing |
+| Cost | 17.3 credits for the whole stage. A new film costs 1 to 2 credits, with its place and its characters. The owner has set no limit for the credits any more, and the limit of 700 in the app stays |
+
+**Found by looking at the pictures, and fixed:** The white of wide eyes and a large mouth sank into the round head. A shout came out below the chin, because the size of the mouth was counted twice. Snow, breath and petals flew in front of the eyes in close-ups. The light behind somebody turned whole locks of black hair white. The head of somebody who is out of breath left the picture, and after an overhead kick the picture was empty. While two people held each other, their eyes wandered about.
+
+**Found with the new idea, and fixed:** Whoever came in walked through a wall, so the kitchen had none. The sweet that the boy picked up and ate still lay on the floor, because the place had one as well. While he ate, it floated between his hands. Stars shone on shut eyes. The shadow over the eyes looked like a blindfold. The hair hid the drop of sweat. In a true profile an open mouth looked like a wound. Two who laughed put their heads into each other.
+
+**Still weak:** Old people look young, because a design has no word for age. The grandmother winks, but nobody sees it, because the boy's head is in front of her. Creatures, imported characters and those of the character maker have only the nearest of the ten older faces, but their eyes move. People with narrow eyes show less than others. A thing that somebody picks up is not in the pictures before that. The local director does not use the new faces yet.
+
+**Changed in `aniforge/shared/`:** the optional field `faces` of a shot, the new file `face.py` with the words, and the fault `unread`. [CONTRACT.md](aniforge/shared/CONTRACT.md) describes them. A film without the field is read and drawn as before. **This needs the yes of both owners before it is merged,** and a new film needs this version on both computers.
+
+**Untested:** Windows. Full quality for a whole film. No owner has seen these films yet.
 
 ## Voices without words: laughing, crying, gasping, Mac side, 28 December
 

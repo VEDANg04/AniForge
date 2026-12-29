@@ -372,8 +372,9 @@ class Swarm:
 
     # --- the picture ---
 
-    def show(self, t, camera):
-        """camera: its world matrix, its field of view in degrees, how far away the actors are in the middle of the shot, and how far they are now."""
+    def show(self, t, camera, faces=()):
+        """camera: its world matrix, its field of view in degrees, how far away the actors are in the middle of the shot, and how far they are now.
+        faces: (middle, radius) of faces in the world, in front of which nothing flies that belongs to the air of the place."""
         view, fov, deep, now = camera
         turn = np.array(view.to_3x3())
         right, up, back, eye = turn[:, 0], turn[:, 1], turn[:, 2], np.array(view.translation)
@@ -391,6 +392,18 @@ class Swarm:
         if self.airy and not self.soft:  # what is right in front of the lens is not a ball
             half = np.minimum(half, away * pixel * (4.6 * SIZE[self.plan["size"]] if self.plan["shape"] in ("flake", "ember", "bubble") else 20))
         half = np.maximum(half, away * pixel * {"flake": 1.5, "ember": 1.5, "star": 4.2, "drop": .9, "spark": 2.2, "petal": 3.0, "leaf": 3.2}.get(self.plan["shape"], .5)) * size * _soft((away - .30) / .45)  # never smaller than a pixel, never on the lens
+        if self.airy and not self.soft:
+            for middle, radius in faces:  # one scrap of paper over an eye, and nobody knows what somebody feels
+                way = np.asarray(middle, float) - eye
+                far = np.linalg.norm(way)
+                beside = np.linalg.norm(at - eye - np.outer((at - eye) @ way / far ** 2, way), axis=1) / np.maximum(away, 1e-6) * far  # metres beside the line to the face, as seen where the face is
+                half = half * np.where(away < far, _soft((beside - radius - half * far / np.maximum(away, 1e-6)) / (.35 * radius)), 1)
+        elif self.soft and self.plan["at"] in ("mouth", "head"):
+            for middle, radius in faces:  # breath leaves the mouth, but it does not hide the eyes
+                way = np.asarray(middle, float) + (0, 0, .35 * radius) - eye
+                far = np.linalg.norm(way)
+                beside = np.linalg.norm(at - eye - np.outer((at - eye) @ way / far ** 2, way), axis=1) / np.maximum(away, 1e-6) * far
+                half = half * np.where(away < far + radius, .22 + .78 * _soft((beside - .55 * radius) / (.7 * radius)), 1)
         c = self.chance
         if self.plan["shape"] == "ring":  # a wave that has just begun at the lens would only be a dot
             half = np.where(away < .85, 0, half)

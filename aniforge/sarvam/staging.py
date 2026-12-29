@@ -7,9 +7,10 @@ actions: a duck is down when the blade passes, a fall starts when the kick lands
 from ..shared import formats, motion
 from ..shared.motion import ACTIONS, ANIMAL, FLAT, LOW, NEAREST
 from ..shared.effect import MOST_SHOWN
+from ..shared.face import COMIC, MOST as MOST_FACES, tidy as tidy_signs
 from ..shared.light import tidy as tidy_light
 from ..shared.view import FIELDS, PARTS, nearest
-from .cutting import around, pictures
+from .cutting import FELT, around, pictures
 
 APART = {"touching": .75, "near": 1.15, "normal": 1.8, "far": 4.4}
 LYING = ("lie_back", "lie_front", "curl")
@@ -22,6 +23,9 @@ LEAD = .15, .40  # seconds before the first action of a shot, and before a blow 
 # Whoever leaps over somebody: (metres between the two at the start, metres of the leap, how much later it starts), so that it goes over them and not through them.
 OVER = {"dive": (3.4, 3.0, .30), "slide": (3.3, 3.0, 0.0), "roll": (2.7, 2.7, 0.0)}
 APPROACH = {"run": 4.2, "walk": 1.9, "sneak": 1.3, "stagger": 1.2, "crawl": 1.0}  # metres that somebody goes at least to reach the other one, or the way is over before it is seen
+FADES = {"surprised": "curious", "shocked": "worried", "pained": "tense", "furious": "angry", "joyful": "happy", "terrified": "afraid", "grief": "sad", "awe": "happy", "cheeky": "happy", "smirk": "proud"}  # what is left of a strong feeling in the next shot
+SEEN = .9  # seconds that a feeling lasts at least before the next one
+HEAVY = ("grief", "holding_tears", "terrified", "sad", "pained", "furious")  # nobody makes a joke while somebody feels like this
 KNOCK = {"thrown_back": 1.9, "knockdown": 1.4, "hit_heavy": .5, "stumble": .9, "swept": .35, "hit_light": .1}  # metres
 
 
@@ -33,6 +37,7 @@ class Body:
         self.posture, self.thing, self.front = "stand", None, .45 if animal else 0.0
         self.near = None  # (the other one, metres between them) at the end of the last shot that showed both
         self.keeps = None  # (action, wishes, target) that goes on in the next shot, such as crossed arms or a hug
+        self.feels = None  # the last thing that they felt, see `felt`
 
 
 def _wishes(act):
@@ -424,6 +429,8 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         goes_on = actions and actions[-1]["how"].get("moving") and actions[-1]["move"] in motion.SPEED  # the cut comes while they still run
         tail = CLOSING if opening and tension and number == len(score) else QUIET.get(tension, TAIL)
         feels = [on_film(touched) + view["touch"] + FACE * tempo for view in raw["views"] if view.get("touch") is not None and (touched := _touches(acts, actions).get(view["from_act"])) is not None]
+        seen_, began = max(FELT, 1.3) * tempo, _spans(acts, actions)  # a face that says something gets its time
+        feels += [max(on_film(began[view["from_act"]][0]) if view["from_act"] in began else long, seen_) + seen_ + .2 for view in raw["views"][1:] if view.get("felt")]
         seconds = max(long + (after if goes_on else max(after, tail * tempo)), 1.2, OPENING * tempo if number == 1 and opening else 0, *feels)
         speaks = on_film(_voice(actions, line["who"])) if line else None
         if line and raw["views"][0].get("keep"):  # first of all everybody sees what burns or glows there
@@ -438,7 +445,7 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         actions = [a for a in actions if a["start"] < seconds - lands(a)]  # a blow that would land after the end is left out
         spans, touches = ({n: on_film(t) if not isinstance(t, tuple) else tuple(map(on_film, t)) for n, t in found.items()} for found in (_spans(acts, actions), _touches(acts, actions)))
         actions = [{key: value for key, value in a.items() if key != "n"} for a in actions]
-        shots += _filmed(raw, {"actions": actions, "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None, "flat": [name for name, thing in holding.items() if known[thing]["hold"] in ("sheet", "body")]}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long, unseen, touches, {n: (on_film(begin), on_film(end)) for begin, end, n in slow})
+        shots += _filmed(raw, {"actions": actions, "faces": felt(raw, acts, spans, here), "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None, "flat": [name for name, thing in holding.items() if known[thing]["hold"] in ("sheet", "body")]}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long, unseen, touches, {n: (on_film(begin), on_film(end)) for begin, end, n in slow})
     return shots, problems
 
 
@@ -461,6 +468,43 @@ def plain_light(shots, setting):
     return out
 
 
+def felt(raw, acts, spans, bodies):
+    """What everybody in one shot feels, on the clock of its action: [{"who", "feels", "start", "more"}]. Whoever has no feeling of their own still feels what was left of the last one.
+
+    A feeling comes just before somebody does something because of it, and a moment after somebody else has done something to them."""
+    rows, by = [], {act["n"]: act for act in acts}
+    joke = raw.get("tension") != "peak" and not any(one["feels"] in HEAVY for one in raw.get("feelings", ()))
+    for one in raw.get("feelings", ()):
+        if one["who"] not in bodies:
+            continue
+        act, span = by.get(one["from_act"]), spans.get(one["from_act"])
+        if one["from_act"] <= 0 or span is None and one["from_act"] <= 1:
+            start = -1.0
+        elif span is None:  # an action that was left out: at the end of what is there
+            start = max((end for _, _, end in spans.values()), default=0.0) - .5
+        else:
+            start = span[0] - .12 if act and act["who"] == one["who"] else (span[1] if span[1] is not None else span[0] + .1) + .16
+        rows.append({"who": one["who"], "feels": one["feels"], "start": round(max(-1.0, start), 3), "more": tidy_signs(one["more"], joke)})
+    for name, body in bodies.items():
+        mine = [row for row in rows if row["who"] == name]
+        if body.feels and not any(row["start"] <= 0 for row in mine):
+            rows.append({"who": name, "feels": FADES.get(body.feels["feels"], body.feels["feels"]), "start": -2.0, "more": [sign for sign in body.feels["more"] if sign in ("blush", "wet_eyes")]})
+    rows.sort(key=lambda row: row["start"])
+    since = {}  # {who: when the last feeling could be seen first}
+    for row in rows:
+        if row["who"] in since:  # a feeling that changes at once was never seen, so each one gets its time
+            row["start"] = round(max(row["start"], since[row["who"]] + SEEN), 3)
+        since[row["who"]] = max(0.0, row["start"])
+        bodies[row["who"]].feels = row
+    return sorted(rows, key=lambda row: row["start"])
+
+
+def _in_picture(rows, begins, end, bodies):
+    """The feelings of one picture, which begins and ends at these moments of the action. What was over before it is left out."""
+    here = [{**row, "start": round(row["start"] - begins, 3)} for row in rows if row["start"] < end and row["who"] in bodies]
+    return [row for n, row in enumerate(here) if row["start"] > 0 or not any(other["who"] == row["who"] and other["start"] <= 0 for other in here[n + 1:])][-MOST_FACES:]
+
+
 def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, before, opening, over, unseen=(), touches=None, slow=None):
     """One piece of action as one or several shots, which show it from different places. All of them play the same action."""
     last = before[-1] if before else None
@@ -477,6 +521,7 @@ def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, b
         words = {key: view[key] for key in FIELDS}
         shot = {"line": line["id"] if line and number == len(cuts) - 1 else None, "camera": nearest(words), "view": words, "seconds": round(end - at + again, 4), "actions": mine,
                 "effects": list(dict.fromkeys(raw.get("effects", []))), "strength": round(raw.get("strength", .7), 2), **({"tension": raw["tension"]} if raw.get("tension") else {}), **shared}
+        shot["faces"] = _in_picture(played["faces"], begins, end, bodies)
         shown = [{"effect": one["effect"], "who": one["who"] if one["who"] in bodies else None, "start": round(at_ - begins, 3)} for one, at_ in flying if at_ < end and (one["effect"]["moves"] != "bursts" or one["effect"]["at"] == "hit" or at_ > begins - 2)]
         if shown:
             shot["shows"] = shown[:MOST_SHOWN]

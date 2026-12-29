@@ -50,9 +50,13 @@ Compare the proposed names, designs, quoted dialogue and shot order with the bri
 
 Every film has one or two big moments, and everything before leads up to them. Write "this is the big moment" if you want to choose it, or "in slow motion" for a single action. Otherwise the model decides. There the film holds its breath for a second, shows the action from head to foot, then the blow or the jump from a daring place and in slow motion, and stays with what it has done. The strongest cameras, colours and flashes are kept for it.
 
+Say what somebody feels, and above all when it changes: "she smiles, but her eyes fill with tears", "his grin freezes when the blade is at his throat". There are 33 feelings, from tender and cheeky to terrified, with tears, red cheeks, a drop of sweat or eyes without light. For a funny moment write "as in a comic": then eyes become dots or stars. Eyes follow whoever speaks and whatever happens by themselves.
+
+The words in quotation marks stay yours. If you write them in the language of the character, such as Hindi or Marathi, they are said exactly like that. Otherwise they are translated.
+
 Say what the light and the air are like, if you care: "petals in the wind", "the sun behind them", "like an old memory", "blue flames on his blade". Otherwise the model decides. The place gives everybody its light, and a few shots get their own: light from behind or from one side, warm, cold or faded colours, and a focus that goes from a face to what the hand holds. Up to four kinds of effects are invented for each film, such as sparks where blades meet or notes that rise from a guitar.
 
-On **Shots** every action can be changed: which one, when, how, where to and with which hand. **Light and focus** has three choices for each picture, and effects that were made for this film can be removed. What is in the air of a place is listed in the **Place** panel on **Idea**. Time and credit use depend on the request and model.
+On **Shots** every action can be changed: which one, when, how, where to and with which hand. **Faces** shows what everybody in the picture feels, and what comes during it. Choose another feeling or a sign such as tears, sweat or a wink, and it changes in every picture of the same action. Films that were directed before this existed keep their faces. **Light and focus** has three choices for each picture, and effects that were made for this film can be removed. What is in the air of a place is listed in the **Place** panel on **Idea**. Time and credit use depend on the request and model.
 
 ## Character workshop
 

@@ -84,14 +84,17 @@ def _rig(name):
             nodes.set(shine.inputs["Scale"], ring)
             done = nodes.add("VectorMath", base, shine.outputs[0], done, operation="MULTIPLY_ADD").outputs[0]
         facing = nodes.add("LayerWeight", .5).outputs["Facing"] if name != HAIR else None
+        fine = name == HAIR and STYLE.get("felt")  # a film that is about faces. On dark hair a broad white band is a streak of white hair
         if name == HAIR:
             normal = start.outputs[3]
-            facing = nodes.math("SUBTRACT", 1.0, _dot(nodes, normal, shape.outputs["Incoming"]))
+            facing = nodes.math("SUBTRACT", .92 if fine else 1.0, _dot(nodes, normal, shape.outputs["Incoming"]))
         edge = _step(nodes, facing, .73, .81, "rim edge")
         side = _step(nodes, _dot(nodes, normal, (0, 0, 1), "rim side"), .10, .34, "rim soft")
-        side = nodes.math("MULTIPLY", side, _step(nodes, nodes.add("SeparateXYZ", normal).outputs[2], -.34, .04))  # nothing shines from below
+        # Nothing shines from below. A lock of dark hair that hangs beside a face is all edge, and in white it would be a scratch across the picture.
+        low = (.10, .46) if fine else (-.34, .04)
+        side = nodes.math("MULTIPLY", side, _step(nodes, nodes.add("SeparateXYZ", normal).outputs[2], *low))
         much = nodes.add("Math", nodes.math("MULTIPLY", edge, side), 0.0, operation="MULTIPLY", name="rim much").outputs[0]
-        done = nodes.mix(much, done, _mix(nodes, .82, base, (1, 1, 1, 1), "rim colour"))
+        done = nodes.mix(much, done, _mix(nodes, .55 if fine else .82, base, (1, 1, 1, 1), "rim colour"))
     strong = STYLE["colour"] * max(STYLE["gain"]) ** .5
     if STYLE["colour"] and strong > 1.12:  # a style that makes all colours stronger would turn every skin orange
         soft = nodes.add("HueSaturation")

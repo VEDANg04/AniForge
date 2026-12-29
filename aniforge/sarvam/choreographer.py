@@ -8,7 +8,7 @@ of its own. The answers are only ever data that is checked, never code.
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from ..shared import effect, formats, light, motion, tension, view, world
+from ..shared import effect, face, formats, light, motion, tension, view, world
 from ..shared.formats import CATALOGUE, _list, _number, _object, _one_of
 from ..shared.job import takes, together
 from . import arc, cutting, staging
@@ -60,6 +60,9 @@ The fields of a shot:
 - effects: usually none. {', '.join(name for name in CATALOGUE['effects'] if name != 'title_card')}. Rain only if it rains in the scene. dust for falls and slides, impact_frame and shake_strong only in the peak, energy_glow only for supernatural power.
 - strength: 0 to 1, how strongly it is acted.
 - light: the place already has its own light, so most shots are natural, none, natural. Change it only in the two to five shots in which the feeling turns or something terrible or wonderful happens, and the audience will feel it without knowing why. from: {'; '.join(f"{name} is {what}" for name, what in light.FROM.items())}. tone, the colours of the whole picture: {'; '.join(f"{name} ({what})" if what else name for name, what in light.TONE.items())}. focus: {'; '.join(f"{name}: {what}" for name, what in light.FOCUS.items())}.
+- feelings: what a face shows. The audience loves a film for its faces, so nobody has an empty one. who: the number of the character. feels: one word from this list, the one that a good actor would choose, and not the first that comes to mind: {'; '.join(f"{name} ({what})" if what else name for name, what in face.FEELS.items())}. from_act: the number of the action with which it begins, or 0 for the whole shot. more: usually empty, or at most 2 of {'; '.join(f"{name}: {what}" for name, what in face.MORE.items())}.
+  Everybody who is seen in a shot has a feeling with from_act 0, also who only listens. Faces live from the change: when something happens, somebody feels something new, so give a second feeling with the number of the action that causes it. Worried, then relieved. Smirk, then shocked. A calm face that only at the end shows holding_tears is stronger than one that cries all the time. Two people in the same moment rarely feel the same.
+  Faces as in a comic are a joke and belong only into light, funny moments, never into the peak, a fight for life or grief: {'; '.join(f"{name}: {what}" for name, what in face.COMIC.items())}. At most two or three in a whole film, and none in a serious one.
 - flies: which of your own_effects can be seen in this shot, at most 2. effect is its number, who is the number of the character it belongs to, from_act the number of the action with which it begins, or 0 for the whole shot. Whatever still burns or glows in the next shots is listed there again. Mostly empty.
 - acts: 1 to {MOST_ACTS} actions, in the order in which they happen.
 
@@ -96,6 +99,7 @@ Pictures that work, to choose from and to vary (show size side height lens tilt 
 - a shock: one face front level wide slight crash_in. A sudden look from one to the other: one half quarter level normal none whip
 - a feeling: one face quarter level long none push_in. A hug, a dance, a stand-off: all half quarter level long none orbit
 - talk: one half quarter level normal none drift, or one face quarter level long none push_in
+- a feeling that changes: one face front level normal none still, long enough to see both. Nobody can read a face with size whole or far, or from behind. Every feeling that matters gets a view with size half or face of the one who feels it.
 
 Rules for the pictures:
 - If the scene says how a shot is filmed, one of its views does exactly that.
@@ -187,7 +191,8 @@ def shot_schema(people, lines, things, views=MOST_VIEWS):
     act = _object(who=whole(1, people), do=_one_of(motion.ACTIONS), when=_one_of(("then", "with")), to=_maybe_one(motion.TO), manner=_maybe_one(motion.MANNERS), at=_maybe_one(motion.HEIGHTS), side=_maybe_one(motion.SIDES), free_hand=_maybe_one(motion.HANDS),
                   metres=_number(0, 12), thing=whole(0, things), slow={"type": "boolean"})
     return _object(shows=text, tension=_one_of(tension.LEVELS), start=_list(_one_of(STARTS), people, people), line=whole(0, lines), visible=_list(whole(1, people), 1, people), stand=_one_of(STANDS), apart=_one_of(staging.APART), first=whole(0, people), views=_list(view_schema(people), 1, views),
-                   effects=_list(_one_of(name for name in CATALOGUE["effects"] if name != "title_card"), 0, 3), strength=_number(0, 1), light=light_schema(), flies=_list(_object(effect=whole(1, effect.MOST), who=whole(1, people), from_act=whole(0, MOST_ACTS)), 0, 2), acts=_list(act, 1, MOST_ACTS))
+                   effects=_list(_one_of(name for name in CATALOGUE["effects"] if name != "title_card"), 0, 3), strength=_number(0, 1), light=light_schema(), feelings=_list(_object(who=whole(1, people), feels=_one_of(face.FEELS), from_act=whole(0, MOST_ACTS), more=_list(_one_of((*face.MORE, *face.COMIC)), 0, 2)), 1, face.MOST - 2),
+                   flies=_list(_object(effect=whole(1, effect.MOST), who=whole(1, people), from_act=whole(0, MOST_ACTS)), 0, 2), acts=_list(act, 1, MOST_ACTS))
 
 
 def light_schema():
@@ -258,6 +263,7 @@ def _shot(raw, people, lines, things, effects=()):
         acts.append({**one, "hand": act["free_hand"]})
     return {**raw, "acts": acts, "start": {who: posture for who, posture in zip(people, raw["start"]) if posture != "as_before"}, "line": lines[int(raw["line"]) - 1]["id"] if 1 <= int(raw["line"]) <= len(lines) else None, "visible": [name(n) for n in raw["visible"] if name(n)], "first": name(raw["first"]),
             "views": [{**one, "on": name(one["on"]), "from_act": int(one["from_act"])} for one in raw["views"]],
+            "feelings": [{"who": name(one["who"]), "feels": one["feels"], "from_act": int(one["from_act"]), "more": list(one["more"])} for one in raw.get("feelings", ()) if name(one["who"])],
             "shows": [{"effect": effects[int(one["effect"]) - 1], "who": name(one["who"]), "from_act": int(one["from_act"])} for one in raw.get("flies", ()) if 1 <= int(one["effect"]) <= len(effects) and effects[int(one["effect"]) - 1]]}
 
 
@@ -292,7 +298,7 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
         tries.append(1)
         found = _wanted_things(answer["things"], people, characters, words)
         own = [None if effect.is_rain(row) else effect.settle(row) for row in answer.get("own_effects", ())]
-        score = cutting.noticed(arc.shape(cutting.thrill([_shot(raw, people, lines, found, own) for raw in answer["shots"]])))
+        score = cutting.read_faces(cutting.noticed(arc.shape(cutting.thrill([_shot(raw, people, lines, found, own) for raw in answer["shots"]]))), {line["id"]: line["who"] for line in lines})
         things = _carried(list(found.values()), score)
         for shot in score:
             shot["effects"] = [e for e in shot["effects"] if (e != "energy_glow" or aura) and (e not in ("rain", "rain_slow") or rain)]
@@ -338,6 +344,17 @@ def _filmed_now(shot, everybody):
     return " ".join(f"{key}={word}" for key, word in shot["view"].items()) + on
 
 
+def feels_now(run, characters):
+    """What everybody feels in all pictures of one action, in words. It is told to the director before a change."""
+    names, clock, rows = {c["id"]: c["name"] for c in characters}, 0.0, {}
+    for one in run:
+        begin = clock - (one.get("goes_on") or 0)
+        for row in one.get("faces", ()):
+            rows.setdefault((round(max(0.0, begin + row["start"]), 1), row["who"], row["feels"]), row)
+        clock = begin + one["seconds"]
+    return "; ".join(f"{face.sentence(row, names.get(who, who))}{f' from {at:g} s on' if at else ''}" for (at, who, _), row in sorted(rows.items(), key=lambda one: one[0][:2])) or "nothing special"
+
+
 def redirect(sarvam, project, shot, wish):
     """What the user asks for, either only for this picture or for the whole action that it shows. Returns (sentence about the change, the shots that take the place of all pictures of this action)."""
     characters, everybody = project["characters"], [c["id"] for c in project["characters"]]
@@ -379,6 +396,8 @@ def redirect(sarvam, project, shot, wish):
             names.append(next(name for name in (f"shot_{n:02}" for n in range(1, 1000)) if name not in taken and name not in names))
         stays = {key: first[key] for key in ("look", "cinematic", "story_time", "expressions") if key in first}
         shots = [{"id": name, **stays, **one} for name, one in zip(names, shots)]
+        if not any("faces" in one for one in project["shots"]):  # a film from before keeps its faces, or this shot would look like another film
+            shots = [{key: value for key, value in one.items() if key != "faces"} for one in shots]
         return (answer["summary"], shots), problems or formats.check_shots(shots, [line["id"]] if line else [], everybody, None, things)
 
     listed = "\n".join(f"{n}. {thing['name']}" for n, thing in enumerate(things, 1)) or "none"
@@ -389,7 +408,7 @@ def redirect(sarvam, project, shot, wish):
         {"role": "system", "content": SCENE_RULES + "\n\nYou now change one single shot of the film as the user asks, and nothing else. summary is one short English sentence about the change. There are no new objects. "
          "If everybody does the same as before and only the chosen picture is to look different, give one view with from_act 1 and on_hit false, or a light, or new own_effects that begin with this picture, or several of these, and leave shot empty. "
          "If somebody is to do something else, or the user wants more, fewer or other pictures of the action, leave view empty and give the whole shot with all its views, where everything that the user does not mention stays as it is."},
-        {"role": "user", "content": f"Characters:\n{cast}\nObjects:\n{listed}\nEffects that this shot has already, with their numbers. New ones in own_effects get the numbers after them:\n{flying}\nThe light of the chosen picture: {light.sentence(shot.get('light'))}\nThe line of this shot: {line['meaning'] if line else 'none, line is 0'}\nThe tension of this shot: {first.get('tension', 'none')}\nAt the start: {', '.join(f'{name} {posture}' for name, posture in first.get('begins', {}).items())}. Actions: {now or 'none'}\nThe pictures of the shot now:\n{pictures}\nThe user asks: {wish}"}],
+        {"role": "user", "content": f"Characters:\n{cast}\nObjects:\n{listed}\nEffects that this shot has already, with their numbers. New ones in own_effects get the numbers after them:\n{flying}\nThe light of the chosen picture: {light.sentence(shot.get('light'))}\nThe line of this shot: {line['meaning'] if line else 'none, line is 0'}\nThe tension of this shot: {first.get('tension', 'none')}\nWhat they feel now: {feels_now(run, characters)}\nAt the start: {', '.join(f'{name} {posture}' for name, posture in first.get('begins', {}).items())}. Actions: {now or 'none'}\nThe pictures of the shot now:\n{pictures}\nThe user asks: {wish}"}],
         build, 3200)
 
 

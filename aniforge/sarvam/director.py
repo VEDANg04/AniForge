@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ..shared import cues, formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
 from ..shared.job import together
-from ..shared.layout import free_ground
+from ..shared.layout import free_ground, without_things
 from .client import SarvamError, Unfinished
 from .staging import plain_light, speaking_seconds
 
@@ -264,12 +264,22 @@ def who_says(idea, words, characters):
     return next(iter(named)) if len(named) == 1 else None
 
 
+INDIAN = re.compile("[\u0900-\u0dff]")  # any of the scripts from Devanagari to Malayalam
+
+
 def own_words(quoted, lines):
-    """The lines of the answer with the words that the user has written, in the user's order. A model once wrote "[growl]" in their place."""
-    plain = lambda text: re.sub(r"\W+", " ", text.lower()).strip()
-    if not lines or any(re.search("[\u0900-\u0dff]", words) for words in quoted):  # words in an Indian script are translated first
-        return lines
-    return [{**next((line for line in lines if plain(line["meaning"]) == plain(words)), lines[min(n, len(lines) - 1)]), "meaning": words.strip()} for n, words in enumerate(quoted)]
+    """The lines of the answer with the words that the user has written, in the user's order. A model once wrote "[growl]" in their place.
+
+    Words in an Indian script are in `own`, and meaning is what they mean in English as far as the model has said it. Their order counts, and not whom the model has given them to, because it often mixes that up."""
+    plain, out = lambda text: re.sub(r"\W+", " ", text.lower()).strip(), []
+    for n, words in enumerate(quoted if lines else ()):
+        line, words = next((line for line in lines if plain(line["meaning"]) == plain(words)), lines[min(n, len(lines) - 1)]), words.strip()
+        if INDIAN.search(words):
+            said = cues.parse(line["meaning"]).words
+            out.append({**line, "own": words, "meaning": said or words, "sound": line["sound"] if said else None})
+        else:
+            out.append({**line, "meaning": words})
+    return out
 
 
 def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), silent=False, roles=None, episode=None, direct=None, scout=None):
@@ -295,6 +305,7 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
     if quoted:  # the user has written the words
         fewest = most = len(quoted)
     line_count = "as many lines as the story needs" if most is None else f"{fewest} to {most} lines"
+    kept = {}  # {ID of a line: the words of the user}
 
     def described(person):
         words, said = _own_words(idea, person["name"].strip()), _one_person(person["description"])
@@ -310,12 +321,18 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
                 continue
             characters.append({"id": _name_id(person["name"], [*(episode or {}).get("series_cast", []), *(c["id"] for c in [*roles.values(), *characters])]), "name": person["name"].strip(),
                                "language": language, "description": described(person), "voice_brief": person.get("voice_brief", "")})
-        for number, line in enumerate(own_words(quoted, answer["lines"]) if quoted else answer["lines"], 1):
-            speaker = quoted and who_says(idea, line["meaning"], characters)  # a model once gave the words of the brother to the sister
+        said = own_words(quoted, answer["lines"]) if quoted else answer["lines"]
+        for number, line in enumerate(said, 1):
+            speaker = quoted and who_says(idea, line.get("own") or line["meaning"], characters)  # a model once gave the words of the brother to the sister
             lines.append({"id": f"line_{number:02}", "who": speaker or characters[int(line["who"]) - 1]["id"], "direction": line["direction"],
                           "sound": line["sound"], "text": line["meaning"], "meaning": line["meaning"]})
         if silent and lines:
             return None, ["Return an empty lines array for a silent film."]
+        kept.clear()  # what the user has written in the language of the speaker is said like that, and not translated there and back
+        for line, raw in zip(lines, said):
+            spoken_in = next(c["language"] for c in characters if c["id"] == line["who"])
+            if raw.get("own") and spoken_in != "en-IN" and formats.in_script(raw["own"], spoken_in):
+                kept[line["id"]] = raw["own"]
         style = answer["style"] if answer["style"] in CATALOGUE["styles"] else None
         story = {"title": answer["title"], "story": answer["story"], "style": style, "characters": characters, "lines": lines}
         story["fight"] = answer.get("conflict", "fight") == "fight"
@@ -339,7 +356,7 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
     story_tokens = max(2600, 1600 + len(languages) * 230, (most if most is not None else beats) * 100)
     story = _ask(sarvam, "story", formats.story_schema(len(languages), fewest, most, studio), [
         {"role": "system", "content": rules},
-        {"role": "user", "content": f"Write {len(languages)} character(s) and {line_count}.\nThe idea:\n{idea}"}], build_story, story_tokens)
+        {"role": "user", "content": f"Write {len(languages)} character(s) and {line_count}.\nThe idea:\n{idea}" + ("\n\nThe lines are exactly these, in this order. meaning is what the words mean in English:\n" + "\n".join(f"{n}. {words}" for n, words in enumerate(quoted, 1)) if any(map(INDIAN.search, quoted)) else "")}], build_story, story_tokens)
     characters, lines, waiting, asked = story["characters"], story["lines"], None, None
     if studio:
         looks = " ".join(f"{c['name']}: {c.get('description', '')}" for c in characters)
@@ -363,7 +380,10 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         script["setting"] = story["setting"]
 
     for person in characters:
-        own = [line for line in lines if line["who"] == person["id"]]
+        for line in lines:
+            if line["who"] == person["id"] and line["id"] in kept:
+                line["text"] = kept[line["id"]]
+        own = [line for line in lines if line["who"] == person["id"] and line["id"] not in kept]
         spoken = [line for line in own if cues.reading(line).words]
         if episode and spoken:
             context = continuity.knowledge(episode, person["id"], episode.get("episode", 1) * 100)
@@ -400,7 +420,7 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
         else:
             settle_place()
             if "place" in script.get("setting", {}):  # nothing stands where somebody goes in this film
-                script["setting"]["place"]["free"] = free_ground([full_shot(shot) for shot in made["shots"]])
+                script["setting"]["place"] = {**without_things(script["setting"]["place"], made["things"]), "free": free_ground([full_shot(shot) for shot in made["shots"]])}
                 made["shots"] = plain_light(made["shots"], script["setting"])
             return {**script, **{part: made[part] for part in ("shots", "things")}, "notes": [*story.get("notes", []), *made["notes"]]}
 

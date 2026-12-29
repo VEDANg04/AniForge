@@ -387,6 +387,23 @@ def test_the_words_in_quotation_marks_are_the_lines():
     assert (lines["minItems"], lines["maxItems"]) == (2, 2) and "word for word" in director.WRITER_RULES
 
 
+def test_words_in_the_language_of_the_speaker_are_said_as_they_are_written():
+    """A model once wrote "[growl]" for a grandmother who asks for her sweet in Hindi, and nobody said a word."""
+    said, answered = "कबीर! मेरी जलेबी कहाँ गई?", "मुझे नहीं पता।"
+    idea = f'The tiled roof of an old house. Asha, 25, a woman, and Bela, 50, a man. Asha shouts: "{said}" Bela says: "{answered}"'
+    lines = lambda *words: {**STORY, "setting": SETTING, "lines": [{"who": 1, "direction": "angry", "sound": sound, "meaning": meaning} for meaning, sound in words]}
+    story = lines(("[growl]", "growl"), ("I do not know.", None))
+    film = director.write_script(Fake(story=story), idea, 40, ("hi-IN", "hi-IN"), direct=choreographer.direct)  # nothing is translated: this stand-in has no answer for it
+    assert [(line["text"], line["meaning"], line["sound"], line["who"]) for line in film["lines"]] == [(said, said, None, "asha"), (answered, "I do not know.", None, "bela")]
+    asked = Fake(story={**story, "lines": [{"who": 2, "direction": "angry", "sound": None, "meaning": "Where is it?"}, {"who": 1, "direction": "confused", "sound": None, "meaning": "I do not know."}]})
+    film = director.write_script(asked, idea, 40, ("hi-IN", "hi-IN"), direct=choreographer.direct)  # it has given both lines to the wrong person
+    assert [(line["text"], line["meaning"], line["direction"], line["who"]) for line in film["lines"]] == [(said, "Where is it?", "angry", "asha"), (answered, "I do not know.", "confused", "bela")]
+    assert f"1. {said}\n2. {answered}" in asked.asked[0][1]  # so that it keeps the order
+    words = {"words": {"line_02": {"english": "I do not know.", "marathi": "मला माहीत नाही."}}}
+    film = director.write_script(Fake(story=lines(("Where is it?", None), ("I do not know.", None)), **words), idea.replace(answered, "I do not know."), 40, ("hi-IN", "mr-IN"), direct=choreographer.direct)
+    assert [line["text"] for line in film["lines"]] == [said, "मला माहीत नाही."] and film["lines"][0]["meaning"] == "Where is it?"
+
+
 def test_a_place_only_has_what_belongs_there():
     train = {"kind": "platform", "colour": "#445566", "x": 0, "depth": 6, "base": 0, "height": 3, "width": 14, "span": 0, "count": 1, "profile": []}
     api = Fake(location=[{**SETTING, "layers": [*SETTING["layers"], train]}, copy.deepcopy(SETTING)])
