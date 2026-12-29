@@ -16,11 +16,12 @@ from aniforge import config  # noqa: E402
 from aniforge.app import blender as launcher  # noqa: E402
 from aniforge.app import recorder  # noqa: E402
 from aniforge.app.scene import ART  # noqa: E402
+from aniforge.app.settings import PreviewSetup  # noqa: E402
 from aniforge.app.store import Store  # noqa: E402
 from aniforge.app.ui import choose  # noqa: E402
 from aniforge.app.window import SAMPLES, Window  # noqa: E402
 from aniforge.sarvam import designer, director  # noqa: E402
-from aniforge.sarvam.voices import Flash  # noqa: E402
+from aniforge.sarvam.voices import Flash, Preview, basic_preview  # noqa: E402
 from aniforge.shared import design, formats  # noqa: E402
 
 from test_app_logic import vrm_file  # noqa: E402
@@ -410,6 +411,88 @@ def test_settings(qt, window):
     choose(page.voice, "preview")
     page.pick_voice()
     assert "preview.local.json" in window.failures[0] and page.voice.currentData() == "flash"
+
+
+def test_create_preview_in_settings(qt, window, monkeypatch):
+    window.show_page("Settings")
+    page = window.pages["Settings"]
+    option = page.voice.model().item(page.voice.findData("preview"))
+    assert not option.isEnabled() and not page.save_rate.isEnabled()
+    assert page.preview_path.toPlainText() == str(config.PREVIEW_FILE)
+    opened = []
+    monkeypatch.setattr("aniforge.app.settings.QDesktopServices.openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    page.open_preview_folder()
+    assert os.path.samefile(opened[0], config.PREVIEW_FILE.parent)
+    dialog = PreviewSetup(page)
+    dialog.model_id.setText("local-test-model")
+    dialog.save()
+    assert "price" in dialog.problem.text() and not config.PREVIEW_FILE.exists()
+    dialog.rate.setText("4.2")
+    dialog.save()
+    assert "speaker" in dialog.problem.text() and not config.PREVIEW_FILE.exists()
+    dialog.speakers["en-IN"].setText("one, two")
+    dialog.speakers["hi-IN"].setText("three")
+    dialog.save()
+    assert dialog.result() and option.isEnabled() and page.voice.currentData() == "flash"
+    assert config.settings()["voice_model"] == "flash" and not config.LEDGER_FILE.exists()
+    choose(page.voice, "preview")
+    page.pick_voice()
+    model = window.voice
+    assert isinstance(model, Preview) and model.credits == 4.2 and window._sarvam is None
+    assert model.request("Hello", "en-IN", model.voices["en-IN"][1], "happy", None, 1)["speaker"] == "two"
+    assert model.request("Hi", "hi-IN", model.voices["hi-IN"][0], "neutral", None, 1)["text"] == "Hi"
+
+
+def test_import_preview_validates_before_replace_and_reloads(qt, window, tmp_path, monkeypatch):
+    window.show_page("Settings")
+    page = window.pages["Settings"]
+    source = tmp_path / "from another pc.json"
+    monkeypatch.setattr("aniforge.app.settings.QFileDialog.getOpenFileName", lambda *args: (str(source), ""))
+    data = basic_preview("local-test-model", {"hi-IN": ["one"]}, None)
+    data.update(display_name="Test preview", extra_parameters={"quality": "test"})
+    data["directions"]["happy"] = "<bright>{text}"
+    source.write_text(json.dumps(data), encoding="utf-8-sig")
+    page.import_preview()
+    assert not window.failures and not page.rate.text() and "cannot include" in page.billing.text()
+    assert page.voice.itemText(page.voice.findData("preview")) == "Test preview"
+    previous = config.PREVIEW_FILE.read_bytes()
+    assert json.loads(previous) == data
+    for broken in ("{", "[]", json.dumps({**data, "voices": {"hi-IN": "private-voice"}}),
+                   json.dumps({**data, "directions": {}}), json.dumps({**data, "api_key": "private-key"})):
+        source.write_text(broken)
+        page.import_preview()
+        assert config.PREVIEW_FILE.read_bytes() == previous
+        assert "private-" not in window.failures.pop()
+    source.write_text(json.dumps({**data, "display_name": "Updated"}))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    page.import_preview()
+    assert config.PREVIEW_FILE.read_bytes() == previous
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    page.import_preview()
+    assert Preview().display_name == "Updated" and not window.failures
+    config.PREVIEW_FILE.write_text("null")
+    page.reload_preview()
+    assert "JSON" in page.preview_state.text() and not page.save_rate.isEnabled()
+    config.PREVIEW_FILE.write_bytes(previous)
+    page.reload_preview()
+    assert page.voice.itemText(page.voice.findData("preview")) == "Test preview"
+
+
+def test_preview_setup_requires_explicit_unpriced_choice(qt, window):
+    window.show_page("Settings")
+    page = window.pages["Settings"]
+    config.save_api_key("test-private-key")
+    dialog = PreviewSetup(page)
+    dialog.unpriced.setChecked(True)
+    dialog.speakers["hi-IN"].setText("speaker")
+    for invalid in ("test-private-key", "bulbul:v4-flash"):
+        dialog.model_id.setText(invalid)
+        dialog.save()
+        assert dialog.problem.text() and not config.PREVIEW_FILE.exists()
+    dialog.model_id.setText("local-test-model")
+    dialog.save()
+    assert Preview().credits is None and "cannot include" in page.billing.text()
+    assert "test-private-key" not in config.PREVIEW_FILE.read_text()
 
 
 def test_one_task_at_a_time_and_errors_come_back(qt, window):

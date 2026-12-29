@@ -87,6 +87,8 @@ Free shapes supports up to 24 bones and 48 forms. A focus joint allows a headles
 
 ## Sarvam models
 
+For preview speech, follow [Set up Sarvam preview voices](INSTALL.md#sarvam-preview-voices). The app can create the file from your assigned model and speaker IDs or import an existing configuration.
+
 **Settings → Dialogue translation** selects the translator for new screenplays and **Characters → Translate lines**. Mayura v1 is the default. It translates each distinct spoken English line once per character into colloquial native script. The actor confirmation shows the estimated cost before sending. English and standalone cues stay local. Check the words and the speaker's intended meaning on **Shots** before creating a take. When a translation changes, the earlier recording remains playable. Select **Sarvam 105B** for translation with story context. A failed request never switches providers automatically. See the [Mayura translation guide](MAYURA.md).
 
 | Model | Job |

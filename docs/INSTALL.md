@@ -19,6 +19,18 @@ Download AniForge from [GitHub Releases](https://github.com/byte-banditt/AniForg
 2. In PowerShell, run `Get-FileHash .\AniForge-0.2.1-windows-x64.exe` in the download folder. Compare the result with the [release checksum](https://github.com/byte-banditt/AniForge/releases/download/windows-v0.2.1/AniForge-0.2.1-windows-x64.exe.sha256).
 3. Run the installer and open **AniForge** from Start. Python and Qt are included. Settings and the optional API key stay in `%LOCALAPPDATA%\AniForge`, outside the program directory.
 
+### Sarvam preview voices
+
+Windows 0.2.2 adds **Settings → Preview voices**. You can use Bulbul v4 Flash with an API key without setting up a preview.
+
+1. Save the API key for your preview-enabled Sarvam account in **Settings**. Keep it separate from the voice file.
+2. If you already have a trusted AniForge `preview.local.json`, choose **Import file…**. AniForge checks it before copying it and asks before replacing an existing setup.
+3. If you have access but no file, choose **Create file…**. Enter the exact model ID and one or more speaker IDs from your Sarvam preview guide. Use commas for multiple speakers in one language. If you only have a key, ask your preview contact for these IDs and the rate. The form creates a plain speech configuration. Import a complete file for custom performance tags.
+4. Enter the price in credits per 1,000 characters when creating the file. If you explicitly select the unknown-rate option, Sarvam can still charge for speech and AniForge cannot include it in the local spending limit. You can enter the rate later under **Preview price**.
+5. Select the preview under **Voice model**. File checks are local. They do not verify account access or generate speech.
+
+**Open folder** shows where AniForge reads the file. On Windows the default is `%LOCALAPPDATA%\AniForge\preview.local.json`, regardless of the installer destination. If you copied it manually, choose **Check again**. Windows 0.2.1 users can put the file there and restart. Keep this file private. The public example contains Flash settings.
+
 ### Mac
 
 Drag AniForge into **Applications**. Apple has not checked this version, so macOS stops it the first time. Choose **Done**, open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. The app keeps the API key and the settings in `~/Library/Application Support/AniForge`.

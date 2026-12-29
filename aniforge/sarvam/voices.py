@@ -89,23 +89,78 @@ class Flash(VoiceModel):
 
 # The preview model acts from its tags, but plays a whisper as loud as a shout: 2.4 dB apart, measured in 64 clips. At full strength.
 PREVIEW_LOUDNESS = {"whisper": .45, "sad": .75, "fear": .9, "happy": 1.15, "angry": 1.4, "shout": 1.8}
+PREVIEW_LIMIT = 1024 * 1024
+
+
+def read_preview(path=None):
+    path = path or config.PREVIEW_FILE
+    if not path.exists():
+        raise ValueError(f"Use Settings → Preview voices to create or import preview.local.json.\nExpected file: {path}")
+    with path.open("rb") as source:
+        raw = source.read(PREVIEW_LIMIT + 1)
+    if len(raw) > PREVIEW_LIMIT:
+        raise ValueError("Choose a preview JSON file up to 1 MiB.")
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+        json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid preview file. Choose a valid UTF-8 JSON file.") from None
+    if not isinstance(data, dict):
+        raise ValueError("The preview file must contain a JSON object.")
+    return data
+
+
+def validate_preview(data):
+    """Validate imported files and manual edits before they can replace a working setup."""
+    def identifier(value):
+        return isinstance(value, str) and bool(value.strip()) and value == value.strip()
+
+    if not identifier(data.get("model")):
+        raise ValueError("Enter the preview model ID from Sarvam.")
+    voices = data.get("voices")
+    if not isinstance(voices, dict) or not voices:
+        raise ValueError("Enter at least one speaker ID for a supported language.")
+    for code, speakers in voices.items():
+        if code not in LANGUAGES or not isinstance(speakers, list) or not speakers or not all(map(identifier, speakers)):
+            raise ValueError("Each language needs a supported code and a list of speaker IDs.")
+    for field, tags in (("directions", CATALOGUE["directions"]), ("sounds", set(CATALOGUE["sounds"]) - LOCAL)):
+        values = data.get(field)
+        if not isinstance(values, dict) or any(not isinstance(values.get(k), str) or "{text}" not in values[k] for k in tags):
+            raise ValueError(f"Preview {field} need a {{text}} template for each of {', '.join(sorted(tags))}.")
+    for field in ("descriptions", "bodies"):
+        values = data.get(field, {})
+        if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
+            raise ValueError(f"Invalid preview {field}. Use text values for each speaker.")
+    secrets = data.get("secret_strings", [])
+    if not isinstance(secrets, list) or not all(isinstance(v, str) for v in secrets):
+        raise ValueError("Preview secret_strings must be a list of strings.")
+    if not isinstance(data.get("extra_parameters", {}), dict) or not identifier(data.get("display_name", "Preview")):
+        raise ValueError("Check the preview display name and extra parameters.")
+    for values in (data, data.get("extra_parameters", {})):
+        fields = {k.lower().replace("-", "_") for k in values}
+        if fields & {"api_key", "sarvam_api_key", "api_subscription_key", "authorization"}:
+            raise ValueError("Remove credentials from the preview file. Save your API key separately in Settings.")
+    rate = data.get("credits_per_1000_characters")
+    if rate is None and data.get("account_billing") is True:
+        return
+    if not is_number(rate) or not 0 < rate < 1e9:
+        raise ValueError("Enter a positive preview price in credits per 1,000 characters.")
+
+
+def basic_preview(model, voices, rate):
+    """Start with plain speech. Only an imported guide can supply model-specific tags."""
+    return dict(model=model, voices=voices, credits_per_1000_characters=rate, account_billing=rate is None,
+                directions={k: "{text}" for k in CATALOGUE["directions"]},
+                sounds={k: "{text}" for k in CATALOGUE["sounds"] if k not in LOCAL})
 
 
 class Preview(VoiceModel):
     """Everything private comes from preview.local.json, so the code can be public."""
 
     def __init__(self, path=None):
-        path = path or config.PREVIEW_FILE
-        if not path.exists():
-            raise ValueError("The preview voice model needs preview.local.json. Copy preview.local.example.json and fill it in.")
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = read_preview(path)
+        validate_preview(data)
         rate = data.get("credits_per_1000_characters")
-        account_billing = rate is None and data.get("account_billing") is True
-        if not account_billing and (not is_number(rate) or not 0 < rate < 1e9):
-            raise ValueError("Enter the preview price in credits per 1,000 characters in Settings first.")
-        missing = [d for d in CATALOGUE["directions"] if d not in data["directions"]] + [s for s in CATALOGUE["sounds"] if s not in LOCAL and s not in data["sounds"]]
-        if missing:
-            raise ValueError(f"preview.local.json has no entry for: {', '.join(missing)}")
         # Projects and reports only ever see voice_1, voice_2 and so on. The real names stay in this file.
         self._real = {f"voice_{n}": name for n, name in enumerate(dict.fromkeys(v for names in data["voices"].values() for v in names), 1)}
         public = {name: alias for alias, name in self._real.items()}
