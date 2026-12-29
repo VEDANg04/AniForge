@@ -4,11 +4,13 @@ Plain Python and numpy, no Blender in here. The times come from `fight` in moves
 """
 
 import wave
+from bisect import bisect_right
 from itertools import groupby
 
 import numpy as np
 
 import acting  # noqa: F401  it adds the actions that a director can ask for
+from formats import MAX_SHOT
 from moves import FPS, entry_of, fight
 from foley import BLADE, lines, shown_before, stereo
 from sfx import check_sfx
@@ -205,6 +207,7 @@ def voices(job, folder):
 def mix_windows(job):
     """Mix whole shots in batches. Keep two seconds of decay and one shot of lookahead."""
     shots = job["shots"]
+    starts = [s["first_frame"] for s in shots]
     begin = 0
     while begin < len(shots):
         start = shots[begin]["first_frame"]
@@ -215,10 +218,20 @@ def mix_windows(job):
         left = begin
         while left and start - shots[left]["first_frame"] < 2 * FPS:
             left -= 1
+        # A sustained voice is emitted only by the cut where it begins. Rewind
+        # through the take, bounded by the longest action plus its decay.
+        while left and shots[left].get("take", {}).get("first") and start - starts[left] < (MAX_SHOT + 2) * FPS:
+            left -= 1
         origin = shots[left]["first_frame"]
         # A laugh ends before the own line, also if that line belongs to a shot of the next batch. So it is the same in both batches.
-        window = [dict(s, first_frame=s["first_frame"] - origin, spoken=lines(shots[max(0, n - 8):n + 9], s["first_frame"]))
-                  for n, s in enumerate(shots[left:end + 1], left)]
+        window = []
+        for n, shot in enumerate(shots[left:end + 1], left):
+            first, take = starts[n], shot.get("take")
+            # Count frames, not cuts. Several short views can share one action.
+            span = take["frames"] - take["first"] if take else shot["frames"]
+            right = bisect_right(starts, first + span + 2 * FPS, lo=n)
+            spoken = lines(shots[max(0, n - 1):right], first)
+            window.append(dict(shot, first_frame=first - origin, spoken=spoken))
         yield start, stop, dict(job, shots=window, frames=window[-1]["first_frame"] + window[-1]["frames"],
                                 preroll=start - origin)
         begin = end

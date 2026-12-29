@@ -151,6 +151,25 @@ def test_a_laugh_is_the_same_in_two_batches_of_the_mix():
     assert len(seen) == 2 and set(map(str, seen.values())) == {str([("a", "laugh", 0, 4.12)])}
 
 
+@pytest.mark.parametrize("cut", [24, 12])
+def test_a_continuous_laugh_survives_the_mix_boundary(cut):
+    # The laugh starts at 12s, four seconds before the batch changes. The
+    # speaker talks in the last second, up to ten camera cuts after the start.
+    lead = [shot(first=n * 72) for n in range(4)]
+    run = [acted(("a", "laugh", 0, {"seconds": 6.0}), frames=cut, first=288 + at, seed=5,
+                 take={"frames": 144, "first": at}, focus=["a"]) for at in range(0, 120, cut)]
+    run.append({**run[0], "first_frame": 408, "frames": 24, "take": {"frames": 144, "first": 120},
+                "line_start": 0, "audio": {"seconds": 1.0}})
+    job = film(*lead, *run)
+    samples = RATE // FPS
+    whole = sounds.stereo(job, REACTIONS, job["frames"] * samples)
+    assert np.abs(whole[16 * RATE:17 * RATE]).max() > .02
+    for start, stop, block in sounds.mix_windows(job):
+        track = sounds.stereo(block, REACTIONS, block["frames"] * samples)
+        offset = block["preroll"] * samples
+        assert np.allclose(track[offset:offset + (stop - start) * samples], whole[start * samples:stop * samples])
+
+
 @pytest.mark.parametrize("late", [0, 24])
 def test_a_laugh_that_is_shown_twice_is_heard_once(late):
     """The second picture shows the whole laugh once more, or begins in the middle of it."""
