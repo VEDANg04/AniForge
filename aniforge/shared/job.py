@@ -19,6 +19,7 @@ from pathlib import Path
 from . import continuity
 from .sfx import SOUND_VERSION
 from .timing import staging_sources
+from .view import front_to_quarter, presentation
 from .cues import reading
 from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
@@ -39,7 +40,7 @@ def design_inputs(project):
     inputs = [RENDER_VERSION, project.get("setting")]
     shots = project.get("shots", ())
     if any(thing["hold"] == "sheet" for shot in shots for thing in made_for(project, shot)):
-        inputs.append("sheet-presentation-1")
+        inputs.append("sheet-presentation-2")
     if any(a.get("how", {}).get("loose") for shot in shots for a in shot.get("actions", ())):
         inputs.append("catch-grip-2")
     place = (project.get("setting") or {}).get("place", {})
@@ -254,6 +255,11 @@ def build_job(project_dir, job_dir, mode="preview", shots=None, *, memory=None, 
         # A full replay can start at zero and occupy the entire take.
         if origin is not None:
             entry |= {"actions": actions, "take": {"frames": whole, "first": first}}
+            if (first and shot.get("goes_on") == 0 and shot.get("view", {}).get("move") == "orbit"
+                    and len(visible) == 1 and front_to_quarter(job_shots[-1].get("view"), shot["view"])
+                    and presentation(actions) and any(t["hold"] == "sheet" for t in made_for(project, shot))):
+                before = job_shots[-1]
+                entry["take"]["from_front"] = {"view": before["view"], "first": before["take"]["first"], "frames": before["frames"]}
         if directions is not None:
             entry["direction_notes"] = directions[shot["id"]]
             entry["board"] = board

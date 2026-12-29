@@ -11,7 +11,7 @@ from ..shared.motion import ACTIONS, ANIMAL, FLAT, LOW, NEAREST
 from ..shared.effect import MOST_SHOWN
 from ..shared.face import COMIC, MOST as MOST_FACES, tidy as tidy_signs
 from ..shared.light import tidy as tidy_light
-from ..shared.view import FIELDS, PARTS, nearest
+from ..shared.view import FIELDS, PARTS, front_to_quarter, nearest, presentation
 from .cutting import FELT, around, pictures
 
 APART = {"touching": .75, "near": 1.15, "normal": 1.8, "far": 4.4}
@@ -450,8 +450,28 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
         actions = [a for a in actions if a["start"] < seconds - lands(a)]  # a blow that would land after the end is left out
         spans, touches = ({n: on_film(t) if not isinstance(t, tuple) else tuple(map(on_film, t)) for n, t in found.items()} for found in (_spans(acts, actions), _touches(acts, actions)))
         actions = [{key: value for key, value in a.items() if key != "n"} for a in actions]
-        shots += _filmed(raw, {"actions": actions, "faces": felt(raw, acts, spans, here), "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None, "flat": [name for name, thing in holding.items() if known[thing]["hold"] in ("sheet", "body")]}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long, unseen, touches, {n: (on_film(begin), on_film(end)) for begin, end, n in slow})
+        filmed = _filmed(raw, {"actions": actions, "faces": felt(raw, acts, spans, here), "begins": begin, "holds": holding, "visible": seen if len(seen) < len(bodies) else None, "flat": [name for name, thing in holding.items() if known[thing]["hold"] in ("sheet", "body")]}, acts, spans, seconds, here, distance, line, speaks, shots, opening, long, unseen, touches, {n: (on_film(begin), on_film(end)) for begin, end, n in slow})
+        if shots and len(seen) == 1 and not raw.get("start") and holding and known[holding[seen[0]]]["hold"] == "sheet":
+            _continue_presentation(shots[-1], filmed[0])
+        shots += filmed
     return shots, problems
+
+
+def _continue_presentation(previous, current):
+    """Play a stationary presentation as one take across a change of camera."""
+    if any(previous.get(key) != current.get(key) for key in ("holds", "marks", "begins", "visible")):
+        return
+    if not previous["actions"] or previous["actions"][-1]["move"] not in ("admire", "show"):
+        return
+    if not presentation(previous["actions"] + current["actions"]):
+        return
+    current["goes_on"] = 0
+    before, view = previous["view"], current["view"]
+    if front_to_quarter(before, view) and view["move"] == "still" and current["seconds"] >= 1.5:
+        view.update(move="orbit", lens=before["lens"])
+        if "light" in previous and "light" not in current:
+            current["light"] = dict(previous["light"])
+        current["camera"] = nearest(view)
 
 
 def plain_light(shots, setting):

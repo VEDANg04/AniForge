@@ -126,7 +126,7 @@ def test_short_presentation_keeps_action_and_both_grips_in_view():
         return [seen(1, "one", size, side)]
     asked = score(shot("Opening", act(1, "stay"), act(1, "admire"), visible=[1], views=[seen(1, "all", "far", "front", "low", move="rise")]),
                   shot("Raise it", act(1, "show", to="camera"), visible=[1], views=view("half")),
-                  shot("Smile", act(1, "stay", thing=1), act(1, "nod"), visible=[1], views=view("half","quarter")),
+                  shot("Smile", act(1, "stay", thing=1), act(1, "nod"), visible=[1], views=[seen(1, "one", "half", "quarter", lens="long")]),
                   words=["calm","rising","release"])
     asked[0]["feelings"] = [dict(who="asha", from_act=2, feels="tender", more=[])]
     before = copy.deepcopy(asked)
@@ -138,6 +138,12 @@ def test_short_presentation_keeps_action_and_both_grips_in_view():
     assert all(s["holds"] == {"asha": "own_kite"} for s in shots)
     assert [a["move"] for s in shots for a in s["actions"] if a["move"] != "stay"] == ["admire","show","nod"]
     assert shots[0]["faces"][0]["start"] < .2
+    assert [s.get("goes_on") for s in shots] == [None, 0, 0]
+    assert shots[2]["view"]["move"] == "orbit"
+    assert shots[2]["view"]["lens"] == shots[1]["view"]["lens"]
+    asked[2]["start"] = {"asha": "stand"}
+    separate, issues, _ = staging.fit(asked, [], [dict(id="asha")], [KITE], (), 7)
+    assert not issues and "goes_on" not in separate[2]
 
 
 def staged(*shots, words=()):

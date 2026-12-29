@@ -14,7 +14,7 @@ from mathutils import Vector
 
 from framing import FACE, FPS, HALF, WHOLE, axes, ease, landing_view, smooth, stand
 from moves import tipped
-from view import NEARER, PARTS, tidy
+from view import NEARER, PARTS, presentation, tidy
 
 FOV = {"extreme": 90.0, "wide": 64.0, "normal": 40.0, "long": 21.0}
 FILL = {"far": .50, "whole": .82, "half": .92, "face": .80, "detail": .66}  # the share of the picture that the subject may fill
@@ -84,6 +84,9 @@ class View:
         self.view = view = tidy(shot["view"], len(actors))
         self.first, self.count = (shot.get("take") or {"first": 0})["first"], shot["frames"]
         self.lead = actors[focus[0]]
+        self.presentation = (shot.get("take") is not None and len(actors) == 1 and view["show"] == "one"
+                             and self.lead.holder.thing is not None and self.lead.holder.thing.hold == "sheet"
+                             and presentation(shot["actions"]))
         self.other = next((one for name, one in actors.items() if one is not self.lead and (len(focus) < 2 or name == focus[1])), None)
         if view["show"] == "partner" and self.other:
             self.lead, self.other = self.other, self.lead
@@ -101,6 +104,8 @@ class View:
         self.daring = bool(waited) and (view["side"] == "partner" or view["move"] == "still" and (view["lens"] == "extreme" or self.strikes))
         self.reach = self._reach()
         self.gaze = np.mean([self.lead.frames[n]["face"] + self.lead.frames[n]["ahead"] for n in self.frames], 0) / 2
+        if self.presentation:
+            self.gaze = np.array(self.lead.ahead)
         self.lies = np.mean([tipped(self.lead.poses[n]) > 50 for n in self.frames]) > .6
         self.fov = FOV[view["lens"]]
         self.leaps = {id(one): self._leaps(one.poses) for one in self.seen} if SIZES[view["size"]] == WHOLE else {}
@@ -110,7 +115,19 @@ class View:
         self.sample = sorted({round(f * (self.count - 1)) for f in ((0, .25, .5, .75, 1) if not rough else (.12, .88))} | {min(self.count - 1, round(self.moment * FPS))})
         self.place = self._best()
         if not rough:
-            self._plan()
+            # Each shot can render on its own. Recreate the end of the
+            # frontal shot from the same poses, without a previous render.
+            start = None
+            before = shot["take"].get("from_front") if self.presentation and view["move"] == "orbit" else None
+            if before:
+                prior = dict(shot, view=before["view"], frames=before["frames"],
+                             take={"first": before["first"], "frames": shot["take"]["frames"]})
+                try:
+                    last = View(prior, actors, focus, 0, walls, aspect)
+                    start = [part[-1] for part in last.path]
+                except NoPlace:
+                    pass  # The earlier shot used a fallback camera.
+            self._plan(start)
 
     # --- what has to be in the picture ---
 
@@ -237,7 +254,9 @@ class View:
             way = self.other.frames[self.first]["head"] - self.lead.frames[self.first]["head"]
             bases = (math.degrees(math.atan2(way[0], -way[1])),)
         else:
-            ahead = middle["ahead"]
+            # Use the standing direction across cuts. A shoulder turn while
+            # lifting an object should not turn the camera along with it.
+            ahead = self.lead.ahead if self.presentation else middle["ahead"]
             if self.blows and self.other:  # whoever strikes may spin round, but the blow goes to the other one
                 ahead = self.other.frames[self.first]["hips"] - self.lead.frames[self.first]["hips"]
             facing = math.degrees(math.atan2(ahead[0], -ahead[1]))
@@ -518,7 +537,7 @@ class View:
 
     # --- how it moves ---
 
-    def _plan(self):
+    def _plan(self, start=None):
         """Place, turn, rise, roll and field of view for every frame."""
         view, n = self.view, self.count
         turn, height, roll = self.place
@@ -526,11 +545,16 @@ class View:
         keys = sorted({*range(0, n, step), n - 1})
         times = np.arange(n) / max(1, n - 1)
         turns = np.full(n, float(turn))
-        if move == "orbit":
+        if start is not None:
+            turns = start[1] + round_turn(turn - start[1]) * np.array([ease(t) for t in times])
+        elif move == "orbit":
             way = 26 if turn <= 0 else -26  # towards the front of the stage, never behind it
             turns = turn + way * (np.array([ease(f) for f in times]) * 1.6 - .6)
         elif move == "drift":
-            turns = turn + 5 * (times - .5) * (1 if self.shot["seed"] % 2 else -1)
+            drift = times - .5
+            if self.presentation and view["side"] == "front":
+                drift = np.array([ease(t) - 1 for t in times])
+            turns = turn + 5 * drift * (1 if self.shot["seed"] % 2 else -1)
         turns = np.clip(turns, -96, 96) if len(self.actors) > 1 else turns
 
         def path(size, rises=None, closer=1.0):
@@ -551,6 +575,14 @@ class View:
             return self._in_sight(at if closer > 1 else self._keep(points, at, turns, rises, roll), turns, rises, roll, size), rises, None
         at, rises, whole = path(size)
         rolls, fovs, now = np.full(n, float(roll)), np.full(n, self.fov), round(self.moment * FPS)
+        if start is not None and start[4] == self.fov:
+            # Keep the last composition as the hands begin to lower, then
+            # let the orbit follow the action. Retain the framing limits.
+            fade = np.array([1 - ease(k / (.65 * FPS)) for k in range(n)])
+            at += (start[0] - at) * fade[:, None]
+            rises += (start[2] - rises) * fade
+            rolls += (start[3] - rolls[0]) * fade
+            at = self._keep(self.shown[size], at, turns, rises, roll, 1 - fade)
         if move in ("push_in", "crash_in", "pull_out"):
             goal, *_ = path(size, rises, CLOSER) if size in ("face", "detail") else path(NEARER[size], rises)
             if move == "crash_in":
@@ -605,7 +637,7 @@ class View:
                 more[k] += side * half * (there - max(-most, min(most, there)))
         return path + smooth(more, .10) if more.any() else path
 
-    def _keep(self, points, path, turns, rises, roll):
+    def _keep(self, points, path, turns, rises, roll, anticipate=1.0):
         """A camera that follows is a little late. Where something would leave the picture because of that, it stands farther back."""
         tx, back = math.tan(math.radians(self.fov) / 2) * .96, np.zeros((len(path), 1))
         for n, (at, turn, rise) in enumerate(zip(path, turns, rises)):
@@ -615,7 +647,9 @@ class View:
         if not back.any():
             return path
         most = np.array([back[max(0, n - 11):n + 12].max(0) for n in range(len(back))])  # it goes back early enough to do so without a jerk
-        back = np.maximum(smooth(most, .24), back)
+        # At a matched cut the earlier camera is fixed. Fade in the
+        # look-ahead without relaxing any frame's actual clearance.
+        back = np.maximum(smooth(most, .24) * np.asarray(anticipate).reshape(-1, 1), back)
         return np.array([at - axes(turn, rise)[2] * float(much) for at, turn, rise, much in zip(path, turns, rises, back)])
 
     def _above_ground(self, points, path, rises):

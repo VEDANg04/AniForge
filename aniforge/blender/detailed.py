@@ -134,6 +134,7 @@ class Detailed(Features, Body):
         self._measures(rest, parents)
         self.frames = {side: self.hand_frame(rest, side) for side in ("left", "right")}
         self.curls = {side: dict(EASE) for side in ("left", "right")}
+        self.opposition = 0.0
         armature = self.armature_for({name: rest[name] for name in ("hips", *parents)}, parents)
         super().__init__(armature, {name: name for name in ("hips", *parents)}, rest)
         self.big = self.build["head"] * d["head"]
@@ -266,7 +267,14 @@ class Detailed(Features, Body):
                     else:
                         axis = np.cross(ahead, palm)
                     name = side + finger + link
-                    follow(name, before, turns[before] @ Quaternion(Vector(unit(axis)), math.radians(bend_now)))
+                    bend = Quaternion(Vector(unit(axis)), math.radians(bend_now))
+                    if finger == "Thumb" and number == 0 and self.opposition:
+                        # The base swings below the bar and rotates the pad
+                        # towards the fingertips. Mirror in each hand's own frame.
+                        swing = Quaternion(Vector(np.cross(ahead, palm)), math.radians(39) * self.opposition)
+                        roll = Quaternion(Vector(np.cross(thumb, palm)), math.radians(73) * self.opposition)
+                        bend = swing @ roll @ bend
+                    follow(name, before, turns[before] @ bend)
                     before = name
         super().apply()
         for name in ("head", "leftEar", "rightEar"):
@@ -278,6 +286,7 @@ class Detailed(Features, Body):
         fist = face.get("fist", 1.0 if face.get("face") in ("fight", "hard_brows_tight_mouth") else 0.0)
         fist = max(fist, .85 * face.get("thinking", 0))  # under the chin, not in front of the face
         opened = face.get("open_hand", 0)
+        self.opposition = face.get("opposition", 0.0)
         for side in ("left", "right"):
             own = face.get(f"{side}_curl")
             for number, finger in enumerate(FINGERS):

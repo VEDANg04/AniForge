@@ -79,6 +79,18 @@ def settle(view, key, people):
     return next((out for way in ways if (out := tidy({**view, **way}, people))[key] == view[key]), tidy(view, people))
 
 
+def presentation(actions):
+    """A stationary display of an object, without travel or a body turn."""
+    return all(a["move"] in ("stay", "look", "nod", "admire", "show") for a in actions)
+
+
+def front_to_quarter(previous, current):
+    """A change of angle from a frontal medium shot to a three-quarter view."""
+    before, after = tidy(previous, 1), tidy(current, 1)
+    return (before["show"] == after["show"] == "one" and before["size"] == after["size"] == "half"
+            and before["side"] == "front" and after["side"] == "quarter" and before["move"] in ("still", "push_in"))
+
+
 def nearest(view):
     """The one of the twelve simple cameras that comes closest. It is used where words are not understood, and if no place fits them."""
     show, size, side, height, move = (view[key] for key in ("show", "size", "side", "height", "move"))

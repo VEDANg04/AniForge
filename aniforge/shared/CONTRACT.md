@@ -45,7 +45,7 @@ job/
 | `leave` | Optional, only read by `--check`, see below: shot IDs that somebody has filmed by hand |
 | `shots[].holds` | Which character has which own object in this shot |
 | `things` | Optional. Objects written for this film, see below |
-| `shots[].take` | The shot is part of an action that runs through several shots: `frames` is the length of the whole action, `first` the frame of it at which this shot starts. `actions` then lists the whole action, counted from its beginning, and all its shots have the same seed. In the project this is `goes_on`: how many seconds of the shot before are shown again |
+| `shots[].take` | The action spans several shots. `frames` gives its total length and `first` gives the starting frame for this shot. `actions` covers the whole action and all shots share a seed. The project's `goes_on` gives the number of seconds replayed from the preceding shot. Optional `from_front` carries the preceding frontal view, first frame and frame count so a presentation orbit can reproduce the opening camera position independently. |
 | `shots[].audio` | `file` and `seconds`. It starts `line_start` seconds into the shot |
 | `shots[].mouth` | Starts at the same moment as the audio |
 | `shots[].seed` | The only source of randomness allowed in this shot |

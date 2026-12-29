@@ -16,7 +16,7 @@ from shoot import Shot, Studio
 import look
 import scenery
 import surroundings
-from holding import Thing
+from holding import Thing, hand_axes
 from performance import details
 from world import check_thing
 from formats import check_setting
@@ -68,6 +68,7 @@ shot = dict(id="show", frames=43, actions=[action], camera="push_in_gentle", vie
 take = Shot(studio, shot, words_and_moves())
 holder = take.actors["a"].holder
 rim = holder.thing
+assert not rim.handles
 for n in range(shot["frames"]):
     take.frame(n)
     for side, sign in (("left", 1), ("right", -1)):
@@ -88,5 +89,48 @@ for n in range(shot["frames"]):
     top = world_to_camera_view(studio.scene, studio.camera, rim.matrix @ Vector((0, rim.high[1], 0)))
     assert head.y > top.y + .02, (n, head.y, top.y)
     assert studio.camera.location.z < actor.person.head_point().z, "A chest hidden by a held rim should not force an overhead shot."
+take.remove()
+
+# A pair of transverse handles calls for an opposed thumb. Keep the same
+# take across the cut, then lower the prop while easing around the actor.
+bars = dict(shape="box", finish="metal", colour="#805020", points=[[-24, 0, 0], [3, 1.6, 1.6]],
+            copies=2, step=[48, 0, 0], triangles=[])
+studio.things[sheet["id"]] = dict(sheet, forms=sheet["forms"] + [bars], second=[24, 0, 0])
+stay = dict(action, move="stay", start=1.9, how=dict(seconds=1.1))
+joined = dict(shot, actions=[action, stay], take=dict(first=0, frames=103))
+take = Shot(studio, joined, words_and_moves())
+take.frame(42)
+last = take.actors["a"].holder.thing.matrix.translation.copy()
+front = take.look.path[1][-1]
+eye = take.look.path[0][-1].copy()
+take.remove()
+quarter = dict(view, side="quarter", move="orbit")
+before = dict(view=view, first=0, frames=43)
+take = Shot(studio, dict(joined, frames=60, view=quarter, take=dict(first=43, frames=103, from_front=before)), words_and_moves())
+actor = take.actors["a"]
+rim = actor.holder.thing
+assert rim.handles
+turns = take.look.path[1]
+assert abs(turns[0] - front) < .1 and abs(turns[-1] - front) >= 30
+assert np.linalg.norm(take.look.path[0][0] - eye) < .01
+assert np.max(np.abs(np.diff(turns))) < 1.5 and np.max(np.abs(np.diff(turns, n=2))) < .15
+for n in range(60):
+    take.frame(n)
+    here = rim.matrix.translation.copy()
+    assert (here - last).length < (.01 if n == 0 else .09), (n, here, last)
+    last = here
+    for side, sign in (("left", 1), ("right", -1)):
+        assert (actor.holder.grip(side) - rim.matrix @ (rim.second * sign)).length < .001
+        # The thumb stays opposite the fingertips as the wrist rolls.
+        along, _, palm = hand_axes(actor.person, side)
+        grip = actor.holder.grip(side)
+        arm = actor.person.point(side + "Hand") - actor.person.point(side + "LowerArm")
+        assert arm.angle(along) < np.radians(50), (n, side, np.degrees(arm.angle(along)))
+        assert (actor.person.point(side + "ThumbIntermediate") - grip).dot(along) < -.023
+        assert (actor.person.point(side + "ThumbDistal") - grip).dot(palm) > .020
+        assert len(set(actor.person.curls[side].values())) == 5
+    for p in product(*zip(rim.low, rim.high)):
+        x, y, z = world_to_camera_view(studio.scene, studio.camera, rim.matrix @ Vector(p))
+        assert z > 0 and 0 < x < 1 and 0 < y < 1, (n, x, y, z)
 take.remove()
 print("SCULTA_OK")

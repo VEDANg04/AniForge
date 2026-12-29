@@ -15,11 +15,15 @@ from constructed import geometry
 from look import STYLE, add_outline, glow, linear, mesh_object
 from moves import ease, tipped
 from paint import paint
-from people import FORWARD, LEFT, UP, elbow_way, join, toward, turned
+from people import FORWARD, LEFT, UP, elbow_way, join, reach, toward, turned
 from performance import steer
 
 GRIP = .060, .027  # from the wrist to the middle of a closed hand: along the hand, and out of the palm
-CURLS = {"weapon": .96, "fist": .96, "hang": .96, "palm": .22, "sheet": .60, "body": .55, "ground": 0}
+CURLS = {"weapon": .96, "fist": .96, "hang": .96, "palm": .22, "body": .55, "ground": 0}
+# From index to little finger, then the opposed thumb. Each row bends
+# the base, middle and tip independently. Flat edges need less curl.
+EDGE_GRIP = ((.58, .54, .36), (.63, .63, .46), (.65, .66, .48), (.70, .64, .43), (.60, .48, .32))
+BAR_GRIP = ((.84, .50, .92), (.94, .62, .64), (.85, .60, .66), (.61, .60, .60), (.39, .47, .63))
 FALL = 9.81
 LOB = 1.45  # metres that a ball goes up before somebody kicks it over the own head
 FADE = .28  # seconds in which a hand goes from what one action wants to what the next one wants
@@ -81,6 +85,21 @@ def has_hands(person):
     return getattr(person, "stance", "person") in ("person", "upright") and all(f"{side}{part}" in person.rest for side in ("left", "right") for part in ("UpperArm", "LowerArm", "Hand"))
 
 
+def _side_handles(groups, second):
+    """Find a separate horizontal hand-sized bar at each grip anchor."""
+    if second is None or not second.x:
+        return False
+    anchors = np.array([(sign * second.x, second.y, second.z) for sign in (-1, 1)])
+    found = np.zeros(2, dtype=bool)
+    for shapes in groups.values():
+        for vertices, _ in shapes:
+            low, high = vertices.min(0), vertices.max(0)
+            width, height, depth = high - low
+            if max(height, depth) < width <= .18 and width < 2 * abs(second.x) and .006 <= min(height, depth) and max(height, depth) <= .06:
+                found |= ((low <= anchors) & (anchors <= high)).all(axis=1)
+    return bool(found.all())
+
+
 class Thing:
     """One object in one shot."""
 
@@ -97,6 +116,7 @@ class Thing:
         where.objects.link(self.root)
         everything = np.concatenate([points for shapes in groups.values() for points, _ in shapes])
         self.low, self.high = everything.min(0), everything.max(0)
+        self.handles = self.hold == "sheet" and _side_handles(groups, self.second)
         self.room = [end.clip(-.35, .35) if self.hold == "sheet" else end for end in (self.low, self.high)]  # what belongs into the picture: a kite, and not the end of its tail
         near = everything[(np.abs(everything[:, :2]) < .22).all(1)]
         self.back = max(0.0, -float(near[:, 2].min())) if len(near) else 0.0  # how thick it is behind the place where it is held
@@ -430,8 +450,21 @@ class Holder:
             for hand in ("rh", "lh") if self.thing.second is not None else ("rh",):
                 pose[hand] = between(pose[hand], (-.16, .50, -.44), much)
         if self.thing.hold == "sheet":
+            # Lower a raised object in one arc. Blending twice, first into
+            # dangling arms and then into a carry, pulls it through the chest.
+            start, arc = pose, 0.0
+            part = self.actor.part
+            now = part.act_at(body)
+            if now and now["move"] == "stay" and body - now["start"] < .85:
+                n = part.acts.index(now)
+                if n and part.acts[n - 1]["move"] == "show":
+                    end = min(now["start"] + .85, part.acts[n + 1]["start"]) if n + 1 < len(part.acts) else now["start"] + .85
+                    much = ease((body - now["start"]) / (end - now["start"]))
+                    start = self.actor.pose(now["start"])
+                    arc = .24 * math.sin(math.pi * much)
             for hand in ("rh", "lh"):
-                pose[hand] = between(pose[hand], (-.05, .54, -.38), much)
+                x, y, z = between(start[hand], (-.05, .54, -.38), much)
+                pose[hand] = x, y + arc, z
 
     def _places(self, act, body):
         """{(side, place): how much}: where one action alone wants the hands, with what they hold."""
@@ -509,16 +542,26 @@ class Holder:
         for side, sign in (("left", 1), ("right", -1)):
             shoulder = person.point(side + "UpperArm")
             offset = thing.matrix.to_3x3() @ Vector((sign * width, thing.second.y, thing.second.z))
-            lift = max(0., (thing.matrix.translation + offset - shoulder).dot(up))
-            along = (front + up * (lift / (.25 * person.scale))).normalized()
-            palm = across * -sign
+            upper, elbow, hand = (person.rest[side + part] for part in ("UpperArm", "LowerArm", "Hand"))
+            a, b = (elbow - upper).length * person.scale, (hand - elbow).length * person.scale
+            if thing.handles:
+                # Roll around the handle as it rises. Estimate the elbow
+                # with the hand included, then solve to the actual wrist.
+                goal = thing.matrix.translation + offset
+                joint, _ = reach(shoulder, goal, a, b + GRIP[0] * person.scale, person.point(side + "LowerArm") - shoulder)
+                arm = goal - joint
+                along = (front * max(.01, arm.dot(front)) + up * arm.dot(up)).normalized()
+                palm = across.cross(along)
+            else:
+                lift = max(0., (thing.matrix.translation + offset - shoulder).dot(up))
+                along = (front + up * (lift / (.25 * person.scale))).normalized()
+                palm = across * -sign
             offset -= (along * GRIP[0] + palm * GRIP[1]) * person.scale
             if weight == 1:
-                upper, elbow, hand = (person.rest[side + part] for part in ("UpperArm", "LowerArm", "Hand"))
-                reach = ((elbow - upper).length + (hand - elbow).length) * person.scale * .999
+                limit = (a + b) * .999
                 arm = thing.matrix.translation + offset - shoulder
-                if arm.length > reach:
-                    thing.matrix.translation -= arm.normalized() * (arm.length - reach)
+                if arm.length > limit:
+                    thing.matrix.translation -= arm.normalized() * (arm.length - limit)
             wrists.append((side, offset, along, palm))
         for side, offset, along, palm in wrists:
             steer(person, side, thing.matrix.translation + offset, along, palm, weight)
@@ -651,6 +694,17 @@ class Holder:
                 if act["entry"]["fingers"] != "point" or (side == "left") == left:
                     face[f"{side}_curl"] = shape
         if self.thing is None or self.mouth or self._flight(body) is not None:
+            return
+        if self.thing.hold == "sheet":
+            pressure = self._has(body)
+            if pressure:
+                grip = BAR_GRIP if self.thing.handles else EDGE_GRIP
+                if self.thing.handles:
+                    face["opposition"] = pressure
+                for side in ("left", "right"):
+                    key = side + "_curl"
+                    free = face.get(key, FINGERS["open"])
+                    face[key] = [[a + (b - a) * pressure for a, b in zip(start, end)] for start, end in zip(free, grip)]
             return
         waits = self._waiting(body)
         if waits and waits[1] > .5:

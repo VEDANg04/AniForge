@@ -75,6 +75,34 @@ def test_named_back_props_keep_the_requested_side_and_sheet_grips_change_cache_k
     assert design_inputs(dict(shots=[dict(actions=[dict(move="catch", how=dict(loose=True))])])) != design_inputs({})
 
 
+def test_presentation_orbit_cache_depends_on_the_previous_camera(tmp_path):
+    board = dict(shape="box", points=[[0, 0, 0], [20, 15, 1]], colour="#996633",
+                 finish="cel", copies=1, step=[0, 0, 0], triangles=[])
+    sheet = dict(id="own_board", name="Board", because="show the board", hold="sheet",
+                 second=[20, 0, 0], end=[-20, 0, 0], forms=[board])
+    design = blank(stance="person", like="human", covering="skin")
+    actor = dict(id="a", name="Asha", language="en-IN", source=dict(type="design", design=design))
+    front = dict(show="one", size="half", side="front", height="level", lens="normal", tilt="none", move="push_in")
+    show = dict(who="a", move="show", start=.1, target=None, how=dict(to="camera"))
+    first = dict(id="first", seconds=2, actions=[show], camera="push_in_gentle", view=front,
+                 marks={"a": dict(x=0, y=0, yaw=0)}, begins={"a": "stand"}, holds={"a": sheet["id"]})
+    second = dict(first, id="second", goes_on=0, actions=[dict(show, move="stay", how={})],
+                  view=dict(front, side="quarter", move="orbit"), camera="orbit")
+    project = dict(formats.new_project(), things=[sheet], characters=[actor], shots=[first, second])
+
+    def orbit():
+        write_json(tmp_path / "source/project.json", project)
+        return build_job(tmp_path / "source", tmp_path / "job", "still")["shots"][1]
+
+    joined = orbit()
+    assert joined["take"]["from_front"] == dict(first=0, frames=48, view=front)
+    first["view"] = dict(front, lens="long")
+    assert orbit()["key"] != joined["key"]
+    first["view"] = dict(front, side="quarter")
+    changed = orbit()
+    assert "from_front" not in changed["take"] and changed["key"] != joined["key"]
+
+
 def test_no_program_uses_original_vocabulary(tmp_path, monkeypatch):
     monkeypatch.setattr(sculta, "PROGRAM", tmp_path / "missing")
     api = Fake(own=FORMS)
