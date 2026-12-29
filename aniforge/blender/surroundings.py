@@ -855,7 +855,9 @@ def own(shapes, row):
     kit = Kit(.003)
     for form in shapes:
         p, shape = np.asarray(form["points"], float) / 100, form["shape"]
-        if shape == "box":
+        if shape == "sculta":
+            made = p, np.asarray(form["triangles"], np.int32)
+        elif shape == "box":
             made = box(p[0], p[1] * 2)
         elif shape == "ball":
             made = forms.ball(p[0], p[1], 16, 10)

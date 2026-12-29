@@ -82,6 +82,12 @@ A shot with `begins` is directed: its actions come from the vocabulary of [motio
 
 An own object is checked by `check_thing` in `world.py`. It has `hold` (`weapon`, `fist`, `hang`, `palm`, `sheet`, `body` or `ground`), the words of the idea it comes from in `because`, and 1 to 40 `forms` in centimetres around the place where it is held. `second` is the place of the other hand, `end` its far end.
 
+### Baked Sculta props
+
+For custom set and hand props, `shape="sculta"` carries welded XYZ `points` in centimetres and zero-based `triangles` with outward winding. Each closed part has at most 1,536 triangles. An object has at most 32,000 baked triangles including copies and mirrors. Other fields keep the parent form's normal colour, finish or paint, and placement rules. The small character mesh limits remain unchanged.
+
+Local director shots can include `direction_notes.world.models`, mapping up to eight IDs from `world.objects` to lists of object forms. The object's position in metres moves the whole model. A position without a model retains the simple box. These fields travel in the job and participate in shot cache keys. Build Sculta geometry only during authoring. A renderer never runs a recipe, follows external model paths or needs Sculta installed.
+
 ### A place in words
 
 Optional. A setting has either `layers` of simple shapes, as before, or a `place`, never both. `check_place` in [place.py](place.py) refuses everything that it does not know.

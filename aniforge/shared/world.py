@@ -20,6 +20,8 @@ HOLDS = {
     "ground": "stands or lies on the ground right in front of the person, like a stove, a low table or a football",
 }
 MAX_FORMS, MAX_COPIES, FARTHEST = 40, 24, 300  # centimetres
+PART_TRIANGLES = 1536
+OBJECT_TRIANGLES = 32000
 
 
 def is_number(value):
@@ -36,6 +38,25 @@ def _is_triangle(face, points):
     a, b, c = [points[i] for i in face]
     v, w = ([p - q for p, q in zip(point, a)] for point in (b, c))
     return any(abs(v[i] * w[i-1] - v[i-1] * w[i]) > 1e-5 for i in range(3))
+
+
+def valid_part(form, limit):
+    """Bound baked solid geometry separately from small hand-drawn meshes and character forms."""
+    points, faces = form.get("points"), form.get("triangles")
+    if (not isinstance(points, list) or not 4 <= len(points) <= PART_TRIANGLES // 2 + 2
+            or not all(is_vector(p, 3, limit) for p in points)
+            or not isinstance(faces, list) or not 4 <= len(faces) <= PART_TRIANGLES):
+        return False
+    edges = set()
+    for face in faces:
+        if not _is_triangle(face, points):
+            return False
+        for start, end in zip(face, (face[1], face[2], face[0])):
+            if (start, end) in edges:
+                return False
+            edges.add((start, end))
+    return ({start for start, _ in edges} == set(range(len(points)))
+            and all((end, start) in edges for start, end in edges))
 
 
 def check_shape(form, number):
@@ -69,14 +90,25 @@ def check_thing(thing):
         return [f"{where}: give the object a name and the words of the idea it comes from."]
     if thing["hold"] not in HOLDS or thing["second"] is not None and not is_vector(thing["second"], 3) or not is_vector(thing["end"], 3):
         return [f"{where}: say how it is held, and where the second hand and its far end are."]
-    forms = thing["forms"]
+    return check_object_forms(thing["forms"], where)
+
+
+def check_object_forms(forms, where):
     if not isinstance(forms, list) or not 1 <= len(forms) <= MAX_FORMS:
         return [f"{where}: use 1 to {MAX_FORMS} forms."]
+    triangles = 0
     for number, form in enumerate(forms):
-        if (not isinstance(form, dict) or set(form) != {"shape", "finish", "colour", "points", "triangles", "copies", "step"} or form["shape"] not in SHAPES
+        if (not isinstance(form, dict) or set(form) != {"shape", "finish", "colour", "points", "triangles", "copies", "step"} or form["shape"] not in (*SHAPES, "sculta")
                 or form["finish"] not in FINISHES or not isinstance(form["colour"], str) or not COLOUR.fullmatch(form["colour"])
                 or type(form["copies"]) is not int or not 1 <= form["copies"] <= MAX_COPIES or not is_vector(form["step"], 3)):
             return [f"{where}: check shape, finish, hex colour, copies and step of form {number}."]
+        if form["shape"] == "sculta":
+            if not valid_part(form, FARTHEST):
+                return [f"{where}: check the solid mesh of form {number}."]
+            triangles += len(form["triangles"]) * form["copies"]
+            if triangles > OBJECT_TRIANGLES:
+                return [f"{where}: too many triangles in repeated parts."]
+            continue
         problems = check_shape(form, number)
         if problems:
             return [f"{where}: {problems[0]}"]
@@ -91,7 +123,18 @@ def check_things(things):
     return problems + (["Two own objects have the same ID."] if len(set(names)) < len(names) else [])
 
 
-def thing_schema():
+def check_models(place):
+    """Optional local director meshes follow their corresponding object positions."""
+    if "models" not in place:
+        return []
+    models = place["models"]
+    if (not isinstance(models, dict) or len(models) > 8 or not isinstance(place.get("objects"), dict)
+            or not models.keys() <= place["objects"].keys()):
+        return ["Use up to eight custom models with matching object positions."]
+    return [problem for name, forms in models.items() for problem in check_object_forms(forms, name)]
+
+
+def thing_schema(extra_shapes=()):
     """The fixed answer format for the model that builds one object."""
     def closed(properties):
         return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
@@ -99,7 +142,7 @@ def thing_schema():
     def listed(items, low, high):
         return {"type": "array", "items": items, "minItems": low, "maxItems": high}
     size = {"type": "number", "minimum": -FARTHEST, "maximum": FARTHEST}
-    form = closed({"shape": {"type": "string", "enum": list(SHAPES)}, "finish": {"type": "string", "enum": list(FINISHES)}, "colour": {"type": "string", "pattern": f"^{COLOUR.pattern}$"},
+    form = closed({"shape": {"type": "string", "enum": [*SHAPES, *extra_shapes]}, "finish": {"type": "string", "enum": list(FINISHES)}, "colour": {"type": "string", "pattern": f"^{COLOUR.pattern}$"},
                    "points": listed(listed(size, 3, 5), 2, 32), "triangles": listed(listed({"type": "integer", "minimum": 0, "maximum": 31}, 3, 3), 0, 48),
                    "copies": {"type": "integer", "minimum": 1, "maximum": MAX_COPIES}, "step": listed(size, 3, 3)})
     return closed({"two_hands": {"type": "boolean"}, "second": listed(size, 3, 3), "end": listed(size, 3, 3), "forms": listed(form, 1, MAX_FORMS)})

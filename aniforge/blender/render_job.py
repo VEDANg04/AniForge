@@ -20,7 +20,7 @@ sys.dont_write_bytecode = True
 
 from camera import View  # noqa: E402
 from formats import FPS, check_setting, check_generated, menu, speech_frames, voice_seconds  # noqa: E402
-from world import check_things  # noqa: E402
+from world import check_models, check_things  # noqa: E402
 from film import make_film, pictures  # noqa: E402
 from judge import Judge  # noqa: E402
 from sfx import SOUND_VERSION, check_sfx  # noqa: E402
@@ -60,6 +60,9 @@ def read_job(folder):
         raise ValueError("Rebuild the job in AniForge at 24 fps.")
     first = 0
     for shot in job["shots"]:  # these become names of folders
+        problems = check_models(shot.get("direction_notes", {}).get("world", {}))
+        if problems:
+            raise ValueError(problems[0])
         if "shine" in shot and type(shot["shine"]) is not bool:
             raise ValueError("The shot's shine flag must be true or false.")
         if not re.fullmatch(r"[\w-]{1,64}", shot["id"]) or not re.fullmatch(r"[0-9a-f]{64}", shot["key"]):

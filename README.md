@@ -46,6 +46,25 @@ python3 -m venv .venv
 
 In **Settings**, verify the Blender executable. If you want online features, add a [Sarvam API key](https://www.sarvam.ai/) and check the spending limits before sending a request. You can also supply `SARVAM_API_KEY` through the environment.
 
+### Optional Sculta props
+
+Use [Sculta v0.6.0](https://github.com/wrong-nebula/sculta/releases/tag/v0.6.0) to build custom hard-surface props. Extract the native CLI for your system into `local/sculta/` under the repository root. On Windows x64, use `sculta.exe` from `sculta-windows-x86_64.zip` (archive SHA-256 `0467e5962d864999de5ab58f8b05f6f985e385308d80cd35a3e6652e7548efba`). On macOS, use the executable named `sculta`. The CLI stays local. Neither an MCP server nor an API key is needed for offline modeling.
+
+* **Idea → Write a new script** and **Place** use the existing Sarvam studio workflow. Describe an unfamiliar object, its distinctive features, and whether an actor should hold it. For example, try “A brass tide gauge with two holes stands beside the window. Rei holds a small toothed dial with a hollow centre.” Sarvam can combine Sculta parts with the existing shapes. Stock set pieces still use their original builders. Without Sculta, Sarvam receives the original shape choices. If a native build fails, check the notes for simpler replacement solids.
+* **Idea → Direct locally → Production plan → Build Sculta prop** opens a numeric recipe for a custom set object. Edit the example, then save the revision and review the board. Use a new short lowercase ID and a place ID from the plan. Under `objects`, edit the position in metres or delete the entry to remove the prop. Local modeling is offline and does not interpret free-text prop descriptions.
+
+Each part uses centimetres. X points right, Y goes away from the audience and Z points up. Start `points` with the centre `[x,y,z]`. All shapes accept a hex `colour`, a `finish` of `facet`, `cel`, `metal` or `light`, and optional `copies` with a `step` vector.
+
+| Shape | Remaining points |
+| --- | --- |
+| `panel` | `[halfWidth,halfDepth,halfHeight]` followed by up to six `[localX,localZ,holeRadius]` entries |
+| `frame` | `[halfWidth,halfDepth,halfHeight]`, then `[openingHalfWidth,0,openingHalfHeight]` |
+| `gear` | `[outerRadius,halfDepth,teeth]` with 8–24 teeth |
+| `ring` | `[outerRadius,halfDepth,innerRadius]` |
+| `profile` | `[0,halfDepth,0]` followed by 3–14 ordered `[localX,0,localZ]` corners, without repeating the first |
+
+The offline builder also accepts native `box`, `ellipsoid` and `sweep` parts. Use up to 12 distinct Sculta parts per object. AniForge saves checked triangles with the design. The receiving renderer needs this branch's code, and can render those designs without Sculta. Run `python -m pytest -q tests/test_sculta.py` with the CLI installed to exercise the native path.
+
 ## From idea to film
 
 | Goal | Where to start | What happens next |

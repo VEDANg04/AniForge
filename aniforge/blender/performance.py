@@ -34,7 +34,13 @@ def details(where, world):
     kind = world["kind"]
     rng = random.Random(54)
     for key, xyz in world["objects"].items():
-        draw(key, [box(xyz, (.26, .22, .25))], "#bf6746", where)
+        if key in world.get("models", {}):
+            from holding import Thing
+            model = Thing(dict(id=key, hold="ground", end=[0, 0, 0], second=None, forms=world["models"][key]), where)
+            model.put(Matrix.Translation(Vector(xyz)))
+            model.lines(.003)
+        else:
+            draw(key, [box(xyz, (.26, .22, .25))], "#bf6746", where)
     if "place" in world["set"]:
         return
     if kind == "street":

@@ -7,10 +7,10 @@ from simple forms, like the own objects of a film (world.py). Standard library o
 
 try:
     from .effect import AIRY, MOST_AIR, check_effects, sentence as flies
-    from .world import COLOUR, is_number, is_vector
+    from .world import COLOUR, OBJECT_TRIANGLES, is_number, is_vector, valid_part
 except ImportError:  # inside Blender the files of this folder are plain modules
     from effect import AIRY, MOST_AIR, check_effects, sentence as flies
-    from world import COLOUR, is_number, is_vector
+    from world import COLOUR, OBJECT_TRIANGLES, is_number, is_vector, valid_part
 
 SPACES = {
     "open": "open country or any wide ground without walls: a field, a forest, a garden, a beach, a desert, a mountain",
@@ -177,10 +177,22 @@ def check_forms(forms):
     """An own thing of the place: forms in centimetres, x to the right, y away from the audience, z up from the ground."""
     if not isinstance(forms, list) or not 1 <= len(forms) <= MOST_FORMS:
         return [f"use 1 to {MOST_FORMS} forms."]
+    triangles = 0
     for number, form in enumerate(forms):
-        if (not isinstance(form, dict) or set(form) != {"shape", "paint", "colour", "points", "copies", "step", "mirror", "ring"} or form["shape"] not in FORMED or form["paint"] not in PAINTS or not _hex(form["colour"])
+        baked = isinstance(form, dict) and form.get("shape") == "sculta"
+        fields = {"shape", "paint", "colour", "points", "copies", "step", "mirror", "ring"}
+        if baked:
+            fields.add("triangles")
+        if (not isinstance(form, dict) or set(form) != fields or form["shape"] not in (*FORMED, "sculta") or form["paint"] not in PAINTS or not _hex(form["colour"])
                 or type(form["copies"]) is not int or not 1 <= form["copies"] <= 40 or not is_vector(form["step"], 3, 4000) or not isinstance(form["mirror"], bool) or not isinstance(form["ring"], bool)):
             return [f"check shape, paint, colour, copies, step, mirror and ring of form {number}."]
+        if baked:
+            if not valid_part(form, 4000):
+                return [f"check the solid mesh of form {number}."]
+            triangles += len(form["triangles"]) * form["copies"] * (2 if form["mirror"] else 1)
+            if triangles > OBJECT_TRIANGLES:
+                return ["too many triangles in repeated parts."]
+            continue
         points = form["points"]
         size, (least, most) = 4 if form["shape"] == "tube" else 3, FORMED[form["shape"]]
         if not isinstance(points, list) or not least <= len(points) <= most or not all(is_vector(p, size, 4000) for p in points):

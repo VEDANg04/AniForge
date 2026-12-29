@@ -8,6 +8,7 @@ of its own. The answers are only ever data that is checked, never code.
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+from .. import sculta
 from ..shared import effect, face, formats, light, motion, tension, view, world
 from ..shared.formats import CATALOGUE, _list, _number, _object, _one_of
 from ..shared.job import takes, together
@@ -327,7 +328,7 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
 
         def attempt(order):
             try:
-                return build_thing(sarvam, order)
+                return build_thing(sarvam, order, notes)
             except UncertainCharge:
                 raise
             except (PlanError, SarvamError, ValueError):
@@ -467,10 +468,16 @@ def upright(form):
     return {**form, "points": [[*p[:3], p[4], p[3]] for p in points]}
 
 
-def build_thing(sarvam, order):
+def build_thing(sarvam, order, notes=None):
     """One object as forms. order: {"id", "name", "because", "hold", "look"}"""
+    enabled = sculta.PROGRAM.is_file()
     def build(answer):
         forms = [form if form["shape"] == "sweep" else {**form, "points": [p[:3] for p in form["points"]]} for form in answer["forms"]]  # only a sweep has a thickness at each point
+        warnings = []
+        try:
+            forms = sculta.bake(forms, held=True, warnings=warnings)
+        except ValueError as error:
+            return None, [str(error)]
         thing = {"id": order["id"], "name": order["name"], "because": order["because"], "hold": order["hold"], "second": answer["second"] if answer["two_hands"] or order["hold"] == "sheet" else None, "end": answer["end"], "forms": forms}
         problems = world.check_thing(thing)
         if not problems and order["hold"] in ("body", "palm", "sheet"):
@@ -485,8 +492,10 @@ def build_thing(sarvam, order):
                 small = lambda spot: spot and [round(value * LARGEST / max(size), 3) for value in spot]
                 thing |= {"second": small(thing["second"]), "end": small(thing["end"]), "forms": [{**form, "points": [small(p) for p in form["points"]], "step": small(form["step"])} for form in thing["forms"]]}
                 problems = world.check_thing(thing)
+        if not problems and notes is not None:
+            notes.extend(f"{order['name']}: {warning}" for warning in warnings)
         return thing if problems else face_forward(thing), problems
 
-    return _patient(lambda: _ask(sarvam, "thing", world.thing_schema(), [
-        {"role": "system", "content": FORM_RULES + PLACED[order["hold"]]},
+    return _patient(lambda: _ask(sarvam, "thing", world.thing_schema(sculta.SHAPES if enabled else ()), [
+        {"role": "system", "content": FORM_RULES + (sculta.RULES if enabled else "") + PLACED[order["hold"]]},
         {"role": "user", "content": f"{order['name']}: {order['look']}"}], build, 4200))

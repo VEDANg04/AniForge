@@ -10,7 +10,9 @@ from PySide6.QtGui import QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QListWidget,
                                QListWidgetItem, QListView, QMessageBox, QScrollArea, QPlainTextEdit, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
-from ..shared.formats import CATALOGUE
+from .. import sculta
+from ..shared.formats import CATALOGUE, is_id
+from ..shared.world import is_vector
 from ..shared.sfx import SOUND_VERSION
 from ..shared.timing import APPROACHES, panel_frames, retime_tracks
 from .direction import RENDER_VERSION, QUESTIONS, answer, continuity_notes, design_review, manual_reference, question, retime, timeline
@@ -322,7 +324,11 @@ class DirectorDialog(QWidget):
         side.addWidget(label("Production", "heading"))
         side.addWidget(label("Save changes before approving. Local applies to one shot. Events are proposed until separately approved. Check the inferred designs and missing details.", "soft"))
         content.addWidget(label("Advanced direction", "strong"))
-        self.editor(content,plan)
+        # Keep baked vertices out of the editor. The plan still owns them, including
+        # while a revision is being previewed. Removing a position removes its model.
+        editable = deepcopy(plan)
+        self.models = {name: place.pop("models", {}) for name, place in editable["places"].items()}
+        self.editor(content, editable)
         self.edit.textChanged.connect(self.mark_dirty)
         approach_box = QComboBox()
         approach_box.setAccessibleName("Film production approach")
@@ -353,8 +359,10 @@ class DirectorDialog(QWidget):
         cast.addItems([c["name"] for c in plan["cast"]])
         side.addWidget(cast)
         side.addWidget(self.action("Inspect actor and compare revisions",lambda:self.inspect(cast.currentIndex())))
+        if sculta.PROGRAM.is_file() and "proposal" not in data:
+            side.addWidget(self.action("Build Sculta prop", self.build_prop))
         def commit(mode):
-            result = json.loads(self.edit.toPlainText())
+            result = self.edited_plan()
             if not isinstance(result,dict) or not all(k in result for k in plan if k != "approach"):
                 raise ValueError("Keep the plan fields.")
             from .direction import compile_cut
@@ -381,7 +389,7 @@ class DirectorDialog(QWidget):
                     self.editing_cut = False
                     self.refresh()
             def preview_plan():
-                candidate = json.loads(self.edit.toPlainText())
+                candidate = self.edited_plan()
                 if not isinstance(candidate, dict):
                     raise ValueError("Keep the production plan fields.")
                 self.render(proposal=candidate)
@@ -415,8 +423,60 @@ class DirectorDialog(QWidget):
         side.addWidget(self.action("Review permanent events", lambda: commit("history")))
         side.addStretch()
 
-    def inspect(self, index):
+    def edited_plan(self):
         draft = json.loads(self.edit.toPlainText())
+        for name, place in draft["places"].items():
+            models = {key: forms for key, forms in self.models.get(name, {}).items() if key in place["objects"]}
+            if models:
+                place["models"] = models
+        return draft
+
+    def build_prop(self):
+        """Build into the unsaved plan. Saving and approval stay separate."""
+        editor = self.edit
+        draft = json.loads(editor.toPlainText())
+        if not isinstance(draft.get("places"), dict) or not draft["places"]:
+            raise ValueError("Keep at least one place in the plan before building a prop.")
+        example = dict(place=next(iter(draft["places"])), id="clockwork", at=[.85, .4, 0], parts=[
+            dict(shape="panel", colour="#244050", points=[[0, 0, 47], [33, 9, 47], [0, 18, 16]]),
+            dict(shape="gear", colour="#edab46", points=[[0, -11, 65], [21, 3, 16]]),
+            dict(shape="ring", colour="#f9d982", points=[[0, -14, 65], [12, 1, 9]])])
+        text, ok = QInputDialog.getMultiLineText(self, "Build Sculta prop",
+            "Edit the example. Use a new ID and an existing place.\n"
+            "Position in metres, parts in cm. Shapes include panel, ring, frame, gear and profile.",
+            json.dumps(example, ensure_ascii=False, indent=2))
+        if not ok:
+            return
+        request = json.loads(text)
+        if not isinstance(request, dict) or set(request) != {"place", "id", "at", "parts"}:
+            raise ValueError("Give the prop a place, id, at position and parts.")
+        name, key, xyz = request["place"], request["id"], request["at"]
+        if name not in draft["places"] or not is_id(key) or not is_vector(xyz, 3, 30):
+            raise ValueError("Choose an existing place, a short lowercase ID and an XYZ position within 30 metres.")
+        objects = draft["places"][name]["objects"]
+        if key in objects or key in self.models.get(name, {}):
+            raise ValueError("Give the prop an unused ID.")
+        if len(objects) >= 32 or len(self.models.get(name, {})) >= 8:
+            raise ValueError("A place can hold up to 32 objects including eight custom models.")
+        parts = request["parts"]
+        self.busy = True
+        self.body.setEnabled(False)
+        def restore():
+            self.busy = False
+            self.body.setEnabled(True)
+        def done(forms):
+            restore()
+            if self.edit is not editor:
+                return
+            self.models.setdefault(name, {})[key] = forms
+            objects[key] = xyz
+            editor.setPlainText(json.dumps(draft, ensure_ascii=False, indent=2))
+            self.info.setText(f"Built {key} locally. Move it under objects, then save and review the plan.")
+        if not self.app.run("Building Sculta prop", lambda tell: sculta.build_model(parts), done, restore):
+            restore()
+
+    def inspect(self, index):
+        draft = self.edited_plan()
         if draft["cast"][index]["id"] != self.review.data["plan"]["cast"][index]["id"]:
             raise ValueError("Save the new cast order before comparing.")
         blender = self.app.blender()

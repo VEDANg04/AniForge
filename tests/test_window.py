@@ -1092,6 +1092,38 @@ def test_local_director_keeps_idea_choices_without_services(qt, window, monkeypa
     dlg.reject()
 
 
+def test_build_local_prop_and_save_it_with_the_plan(qt, window, monkeypatch):
+    from aniforge import sculta
+    from aniforge.app.review_dialog import DirectorDialog, QInputDialog
+    from aniforge.app.review import Review
+    if not sculta.PROGRAM.is_file():
+        pytest.skip("Sculta 0.6.0 not installed")
+    window.new_project()
+    window.show_page("Idea")
+    page = window.pages["Idea"]
+    page.text.show_text("Rei smiles on a bridge.")
+    review = page.begin_direction("OFFLINE TEST FIXTURE")
+    review.save_interview(dict(review.data["interview"], delegated=True))
+    original = review.prepare()
+    where = next(iter(original["places"]))
+    dlg = DirectorDialog(window, review)
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *args: (args[-1], True))
+    monkeypatch.setattr(window, "sarvam", lambda: pytest.fail("Unexpected service call"))
+    def click(title):
+        next(b for b in dlg.body.findChildren(QPushButton) if b.text() == title).click()
+    click("Build Sculta prop")
+    wait(qt, window)
+    assert not window.failures and dlg.dirty and not dlg.busy
+    assert "triangles" not in dlg.edit.toPlainText() and "models" not in original["places"][where]
+    prop = dlg.edited_plan()["places"][where]["models"]["clockwork"]
+    assert all(part["shape"] == "sculta" for part in prop)
+    click("Save revision")
+    assert not review.plan_approved()
+    assert Review(window.home, window.store).data["plan"]["places"][where]["models"]["clockwork"] == prop
+    assert dlg.edited_plan() == review.data["plan"]
+    dlg.reject()
+
+
 def directed(window):
     """The sample's two people in one action that is shown in two pictures."""
     project = json.loads(json.dumps(window.store.project))

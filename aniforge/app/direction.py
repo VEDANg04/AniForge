@@ -3,7 +3,7 @@ import math
 import re
 from copy import deepcopy
 
-from ..shared import formats, motion
+from ..shared import formats, motion, world
 from ..shared.job import RENDER_VERSION, digest
 from ..shared.timing import APPROACHES, check_inserts, check_sheet, retime_tracks, staging_sources, wrist_sheet
 from .action import check_press, cues, fight_beat, press_roles, sound_events, stage_business
@@ -669,7 +669,7 @@ def compile_cut(plan, past=()):
             raise ValueError("Use a short ID for each place.")
         if place["kind"] not in ("bridge","gate","stage","ridge","woods","canal","clock","street"):
             raise ValueError("Choose a known base set, including street, bridge, gate, stage, ridge, woods, canal or clock.")
-        problems = formats.check_setting(place["set"])
+        problems = formats.check_setting(place["set"]) + world.check_models(place)
         if problems:
             raise ValueError(problems[0])
     for event in plan["events"]:

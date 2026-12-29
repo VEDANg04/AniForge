@@ -10,6 +10,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from .. import sculta
 from ..shared import effect, formats, place
 from ..shared.formats import _list, _number, _object, _one_of
 from ..shared.layout import belongs
@@ -76,7 +77,7 @@ buildings, up to {place.MOST['buildings']} kinds, for a street, a yard, or behin
 
 things, 6 to {place.MOST['things']}, each with one of these words, a count, a size (1 is normal), its two colours: {_things()}.
 
-own: up to {place.MOST['own']} things that the scene names and for which there is no word above, or one that makes this place special. Mostly none or one. look says shape, parts, materials and colours so exactly that somebody can build it. width, depth and height in metres. Never use own for something that has a word, for a being, or for the moon, the sky, light, smoke or cables.
+own: up to {place.MOST['own']} things that the scene names and for which there is no word above, or one that makes this place special. Put requested unfamiliar props here, keeping their names and distinctive details. Do not silently replace them with a similar stock item. look says shape, openings, parts, materials and colours so exactly that somebody can build it. width, depth and height in metres. Never use own for something that has a word, for a being, or for the moon, the sky, light, smoke or cables.
 
 air: up to {effect.MOST_AIR} kinds of small things that are in the air of this place all the time and bring it to life: falling snow, petals or dry leaves in the wind, dust in the light of a window, fireflies, embers over a fire, ash, mist over the ground. Choose one if the scene names it, or if the place, the time and the season clearly have it. Never rain, which has its own field. Quiet and natural, seldom many.
 - name. shape: {_menu({name: what for name, what in effect.SHAPES.items() if name in AIR_SHAPES})}. Mist and smoke are puff. moves: falls, drifts (past, with the wind), rises, swirls or hangs (floats and glitters). at: air, or ground for mist and what blows over the floor. colour, second, glows (fireflies and embers), size, amount, speed.
@@ -135,19 +136,28 @@ Example, a bunch of bananas that hangs from above, 40 wide and 80 high: tube [[0
 Example, a cart: box for the floor at wheel height, wheel with mirror false and copies 2 and a step along y for the two wheels, tubes for the shafts, boxes with copies for the boards."""
 
 
-def own_schema():
+def own_schema(extra_shapes=()):
     colour = {"type": "string", "pattern": f"^{place.COLOUR.pattern}$"}
     size = {"type": "number", "minimum": -4000, "maximum": 4000}
-    form = _object(shape=_one_of(place.FORMED), paint=_one_of(place.PAINTS), colour=colour, points=_list(_list(size, 3, 4), 2, 16), copies=_number(1, 40) | {"type": "integer"}, step=_list(size, 3, 3), ring={"type": "boolean"}, mirror={"type": "boolean"})
+    form = _object(shape=_one_of((*place.FORMED, *extra_shapes)), paint=_one_of(place.PAINTS), colour=colour, points=_list(_list(size, 3, 4), 2, 16), copies=_number(1, 40) | {"type": "integer"}, step=_list(size, 3, 3), ring={"type": "boolean"}, mirror={"type": "boolean"})
     return _object(construction={"type": "string", "minLength": 1, "maxLength": 500}, forms=_list(form, 1, place.MOST_FORMS))
 
 
-def build_own(sarvam, row, where):
+def build_own(sarvam, row, where, notes=None):
     """The forms of one thing that has no word. row: the description from the place."""
+    enabled = sculta.PROGRAM.is_file()
     def build(answer):
-        return answer["forms"], place.check_forms(answer["forms"])
+        warnings = []
+        try:
+            forms = sculta.bake(answer["forms"], warnings=warnings)
+        except ValueError as error:
+            return None, [str(error)]
+        problems = place.check_forms(forms)
+        if not problems and notes is not None:
+            notes.extend(f"{row['name']}: {warning}" for warning in warnings)
+        return forms, problems
     hangs = "It hangs from above." if row["where"] == "above" else "It hangs on a wall." if row["where"].startswith("wall") and row["depth"] < .5 else "It stands on the ground."
-    return _ask(sarvam, "own", own_schema(), [{"role": "system", "content": OWN_RULES},
+    return _ask(sarvam, "own", own_schema(sculta.SHAPES if enabled else ()), [{"role": "system", "content": OWN_RULES + (sculta.RULES if enabled else "")},
                                               {"role": "user", "content": f"{row['name']}, for this place: {where}\n{row['look']}\nIt is {row['width'] * 100:.0f} cm wide, {row['depth'] * 100:.0f} cm deep and {row['height'] * 100:.0f} cm high. {hangs}"}], build, 4600)
 
 
@@ -282,7 +292,7 @@ def _build_all(sarvam, setting, notes, known=()):
         if (row["name"], row["look"]) in known:
             return known[row["name"], row["look"]]
         try:
-            return _patient(lambda: build_own(sarvam, row, setting["name"]))
+            return _patient(lambda: build_own(sarvam, row, setting["name"], notes))
         except UncertainCharge:
             raise
         except (PlanError, SarvamError, ValueError):
