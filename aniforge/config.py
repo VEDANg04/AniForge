@@ -6,9 +6,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCAL = Path(os.environ.get("ANIFORGE_LOCAL", ROOT / "local"))
-ENV_FILE = ROOT / ".env"
-PREVIEW_FILE = ROOT / "preview.local.json"
+HOME = Path(os.environ.get("ANIFORGE_HOME", ROOT))  # an installed app sets this, because it may not write inside itself
+LOCAL = Path(os.environ.get("ANIFORGE_LOCAL", HOME / "local"))
+ENV_FILE = HOME / ".env"
+PREVIEW_FILE = HOME / "preview.local.json"
 SETTINGS_FILE = LOCAL / "settings.json"
 LEDGER_FILE = LOCAL / "ledger.jsonl"
 KEY_NAME = "SARVAM_API_KEY"
@@ -48,6 +49,7 @@ def save_api_key(key):
     if any(c.isspace() for c in key):
         raise ValueError("The API key must not contain spaces or line breaks.")
     kept = [l for l in _env_lines() if l.partition("=")[0].replace("export ", "").strip() != KEY_NAME]
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write("\n".join([*kept, f"{KEY_NAME}={key}"]) + "\n")

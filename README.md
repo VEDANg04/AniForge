@@ -4,7 +4,7 @@
 
 **Direct original anime scenes on your desktop. Render them in Blender.**
 
-[Quick start](#quick-start) · [Production guide](GUIDE.md) · [Local director](DIRECTOR.md) · [Architecture](#architecture) · [Development](#development)
+[Download for Mac](https://aniforge-app.vercel.app) · [Quick start](#quick-start) · [Production guide](GUIDE.md) · [Local director](DIRECTOR.md) · [Architecture](#architecture) · [Development](#development)
 
 <img src="aniforge/app/art/waterlight.jpg" width="32%" alt="Mira crossing a rain-soaked bridge under a full moon"> <img src="aniforge/app/art/impact.jpg" width="32%" alt="A sparring exchange with hand-drawn impact lines"> <img src="aniforge/app/art/jewel.jpg" width="32%" alt="Mira smiling in a close-up with the city lights behind her">
 
@@ -25,6 +25,14 @@ AniForge is a Windows and macOS animation editor for building a cast, staging pe
 To make the scene your own, open **Shots → Cast, positions and camera**, change the camera subject or look, and render again. The sample opens as an editable copy.
 
 ## Installation
+
+### Mac app
+
+Download the disk image from [the newest release](https://github.com/byte-banditt/AniForge/releases/latest) or from the [website](https://aniforge-app.vercel.app). It runs on Apple silicon with macOS 14.4 or later. Drag AniForge into **Applications** and install [Blender 5.3.1](https://download.blender.org/release/Blender5.3/) there as well.
+
+Apple has not checked this version, so macOS stops it the first time. Choose **Done**, open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. The app keeps the API key and the settings in `~/Library/Application Support/AniForge` and the projects in `~/AniForge`.
+
+### From the source
 
 Install [Python](https://www.python.org/downloads/) and [Blender](https://www.blender.org/download/). Run the following commands from the repository root. The virtual environment keeps the desktop dependencies separate from Blender's Python.
 
@@ -48,7 +56,7 @@ In **Settings**, verify the Blender executable. If you want online features, add
 
 ### Optional Sculta props
 
-Use [Sculta v0.6.0](https://github.com/wrong-nebula/sculta/releases/tag/v0.6.0) to build custom hard-surface props. Extract the native CLI for your system into `local/sculta/` under the repository root. On Windows x64, use `sculta.exe` from `sculta-windows-x86_64.zip` (archive SHA-256 `0467e5962d864999de5ab58f8b05f6f985e385308d80cd35a3e6652e7548efba`). On macOS, use the executable named `sculta`. The CLI stays local. Neither an MCP server nor an API key is needed for offline modeling.
+Use [Sculta v0.6.0](https://github.com/wrong-nebula/sculta/releases/tag/v0.6.0) to build custom hard-surface props. Extract the native CLI for your system into `local/sculta/` under the repository root. On Windows x64, use `sculta.exe` from `sculta-windows-x86_64.zip` (archive SHA-256 `0467e5962d864999de5ab58f8b05f6f985e385308d80cd35a3e6652e7548efba`). On macOS, use the executable named `sculta`. The Mac app looks for it in `~/Library/Application Support/AniForge/local/sculta/`. The CLI stays local. Neither an MCP server nor an API key is needed for offline modeling.
 
 * **Idea → Write a new script** and **Place** use the existing Sarvam studio workflow. Describe an unfamiliar object, its distinctive features, and whether an actor should hold it. For example, try “A brass tide gauge with two holes stands beside the window. Rei holds a small toothed dial with a hollow centre.” Sarvam can combine Sculta parts with the existing shapes. Stock set pieces still use their original builders. Without Sculta, Sarvam receives the original shape choices. If a native build fails, check the notes for simpler replacement solids.
 * **Idea → Direct locally → Production plan → Build Sculta prop** opens a numeric recipe for a custom set object. Use a new short lowercase ID and a place ID from the plan. **Edit Sculta prop** reopens a saved recipe. Save the revision and review the board. Local modeling is offline and does not interpret free-text prop descriptions.
@@ -151,6 +159,12 @@ python -m tools.cast_review local/cast-review --cases hero robot rex ring pot --
 Open `local/cast-review/rex/job/out/final/film.mp4` to inspect the dinosaur’s gait. Each case has its own plan, render job and movie.
 
 Run `python tools/secret_scan.py` before sharing changes. To enable the repository's pre-push check in your checkout, run `git config core.hooksPath tools/hooks`.
+
+### Mac installer
+
+`python tools/pack_mac.py` builds `AniForge.app` and its disk image in `local/mac`, from the tracked files and the packages of the virtual environment. Nothing is downloaded. The environment has to be made with the Python from python.org, and the command line tools of Xcode have to be installed.
+
+Publish the disk image in a [GitHub release](https://github.com/byte-banditt/AniForge/releases), together with the SHA-256 that the tool prints. The website links to it there. The website itself is hosted on Vercel and is not part of this repository.
 
 [Windows verification](windows-handoff/README.md) · [Platform and model test history](STATUS.md) · [Test suite](tests/)
 

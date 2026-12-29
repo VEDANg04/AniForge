@@ -17,10 +17,10 @@ from threading import Lock
 
 import numpy as np
 
-from .config import ROOT
+from .config import LOCAL
 from .shared import place, world
 
-PROGRAM = ROOT / "local" / "sculta" / ("sculta.exe" if os.name == "nt" else "sculta")
+PROGRAM = LOCAL / "sculta" / ("sculta.exe" if os.name == "nt" else "sculta")
 SHAPES = ("panel", "frame", "gear", "ring", "profile")
 RULES = """
 For custom hard surfaces use these Sculta forms. Same paint or finish, colour, copies and step as other forms. All dimensions are in cm.

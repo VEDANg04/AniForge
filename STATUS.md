@@ -2,6 +2,25 @@
 
 Updated 29 December 2026. Words used here: **works** (run for real), **failed**, **untested**.
 
+## The Mac installer and the website, Mac side, 29 December
+
+Until now AniForge ran only from its source. Now there is an app in a disk image, and a website that leads to it.
+
+| Item | Result |
+|---|---|
+| The app | `python tools/pack_mac.py` builds it in 15 seconds, from the tracked files, the Python of python.org, the packages of the virtual environment and the parts of Qt in use. Nothing is downloaded. 170 MB, and 46 MB as a disk image |
+| Without the project on the computer | Works. A copy out of the disk image ran with an empty home folder, and could not read the project, the installed Python or Homebrew. It opened Afterglow, drew the preview with Blender in 42 seconds and played it. A request to Sarvam's address arrived, so its certificates are there too |
+| Started as from the Finder | Works. The window is there after 4 seconds, and the signature is still whole afterwards |
+| Where it writes | The key, the settings and the optional Sculta program are in `~/Library/Application Support/AniForge`, the projects in `~/AniForge` as before. The new variable `ANIFORGE_HOME` says where, and only the app sets it |
+| Which Macs | Apple silicon only, because Blender 5.3 has no version for Intel. macOS 14.4 or later, because Qt 6.12 asks for it. Tried on one Mac with macOS 27. **Untested** on an older one. The modules of PySide6 say that they were built for macOS 26, so everything that the app takes from the system, 5,520 names in 115 libraries, was compared with Apple's lists for macOS 15.2: nothing is missing there |
+| The first start of a download | macOS stops it, because nobody has paid Apple for a certificate. The page and the window of the disk image say what to do. Apple's own check finds this and nothing else. With a Developer ID certificate in `SIGNER` and a notarized disk image the step goes away |
+| Private things | The tool searches everything it packs for the key, the names of the preview model and the home folder of this computer, and stops if it finds one |
+| Licences | The licences of Qt, FFmpeg, Python and all packages are inside the app. **The package `sarvamai` names no licence.** Somebody has to ask Sarvam whether it may be passed on |
+| The website | Online since 29 December at [aniforge-app.vercel.app](https://aniforge-app.vercel.app). It is hosted on Vercel and not in this repository, on the owner's word. Its films, faces and the icon were drawn with AniForge. They have no sound, so no clip of the preview voice model is published |
+| Where the installer lies | In a GitHub release, on the owner's word. On the network of the owner, connections to the addresses of `vercel.app` die about every four and a half minutes, and two of four downloads from there stopped halfway. GitHub did not stop once in the same minutes |
+
+**Not made:** an installer for Windows. The page sends Windows users to the source.
+
 ## Film quality, stage 7: faces and eyes, Mac side, 28 and 29 December
 
 Until now a face had ten shapes, always the same on both sides, and was mostly empty. In the kite film the boy said "You are completely mad!" without any expression, and the eyes of everybody looked straight ahead. Now the director says in words what everybody feels and when it changes, and the eyes look at what matters. **A model writes only these words. The faces are made by hand, and their numbers never come from a model.**

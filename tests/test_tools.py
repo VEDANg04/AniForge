@@ -1,4 +1,6 @@
 import json
+import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -103,3 +105,54 @@ def test_the_package_for_windows(tmp_path, monkeypatch):
     assert job["mode"] == "final" and job["resolution"] == [1920, 1080]
     assert {name.split("/")[1] for name in final if name.startswith("mac/shot_")} == {f"{shot['id']}-{shot['key'][:10]}" for shot in job["shots"]}
     assert {name for name in final if name.startswith("code/")} == {name for name in names if name.startswith("code/")}
+
+
+def test_an_installed_app_writes_nothing_inside_itself(tmp_path):
+    home = tmp_path / "Library" / "Application Support" / "AniForge"
+    code = "from aniforge import config; config.save_api_key('test'); config.save_settings(voice_model='flash'); print(config.api_key())"
+    env = {name: value for name, value in os.environ.items() if name not in ("ANIFORGE_LOCAL", config.KEY_NAME)}
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={**env, "ANIFORGE_HOME": str(home)}, capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "test"
+    assert sorted(file.relative_to(home).as_posix() for file in home.rglob("*") if file.is_file()) == [".env", "local/settings.json"]
+    assert os.name == "nt" or (home / ".env").stat().st_mode & 0o777 == 0o600
+
+
+def test_the_window_of_the_mac_installer():
+    """Reads the file as the Finder does: the header, the list of blocks, the start of the tree and its page."""
+    sys.path.insert(0, str(ROOT / "tools/mac"))
+    import finder_window
+    records = [(".", b"icvp", b"blob", b"look"), (".", b"vSrn", b"long", struct.pack(">I", 1)), ("AniForge.app", b"Iloc", b"blob", b"x" * 16)]
+    data = finder_window.ds_store(records[::-1])[4:]
+    magic, root, size, again = struct.unpack(">4sIII", data[:16])
+    assert magic == b"Bud1" and root == again and root + size <= len(data)
+    count, = struct.unpack(">I", data[root:root + 4])
+    blocks = [(address & ~31, 1 << (address & 31)) for address in struct.unpack(f">{count}I", data[root + 8:root + 8 + 4 * count])]
+    directory = root + 8 + 1024
+    assert data[directory:directory + 9] == struct.pack(">I", 1) + b"\x04DSDB"
+    tree, = struct.unpack(">I", data[directory + 9:directory + 13])
+    page, levels, many, pages, room = struct.unpack(">5I", data[blocks[tree][0]:blocks[tree][0] + 20])
+    assert (levels, many, pages, room) == (0, 3, 1, 4096)
+    at, found = blocks[page][0] + 8, []
+    for _ in range(many):
+        length, = struct.unpack(">I", data[at:at + 4])
+        name, code, kind = data[at + 4:at + 4 + 2 * length].decode("utf-16-be"), data[at + 4 + 2 * length:at + 8 + 2 * length], data[at + 8 + 2 * length:at + 12 + 2 * length]
+        at += 12 + 2 * length
+        if kind == b"blob":
+            length, = struct.unpack(">I", data[at:at + 4])
+            at += 4
+        else:
+            length = 4
+        found.append((name, code, kind, data[at:at + length]))
+        at += length
+    assert found == records
+    # the used and the free blocks fill everything behind the header exactly once
+    at, free = directory + 13, []
+    for power in range(32):
+        length, = struct.unpack(">I", data[at:at + 4])
+        free += [(offset, 1 << power) for offset in struct.unpack(f">{length}I", data[at + 4:at + 4 + 4 * length])]
+        at += 4 + 4 * length
+    end = 32
+    for offset, length in sorted(blocks + free):
+        assert offset == end and offset % length == 0
+        end += length
+    assert end == 2 ** 31
