@@ -51,14 +51,12 @@ The Mac and Linux files are also in the [newest release](https://github.com/byte
 </tr>
 </table>
 
-| | |
-| --- | --- |
-| **Direction in words** | Write "from below, very wide lens" or "her smile freezes". AniForge finds the camera position and the face for it. |
-| **Actors that act** | About 110 actions, from a hug to a sword fight, and 33 feelings that can change inside a shot. Eyes follow what happens. |
-| **Characters from a description** | People, animals, robots and stranger bodies, built as editable rigs. |
-| **Voices in Indian languages and English** | Optional Sarvam speech, with takes you can compare and mouths that match the words. |
-| **Sound made on your computer** | Footsteps, blades, laughs, sobs and gasps are generated locally. |
-| **Work without the internet** | The local director films simple English scenes offline. |
+- **Direction in words.** Write "from below, very wide lens" or "her smile freezes". AniForge finds the camera position and the face for it.
+- **Actors that act.** About 110 actions, from a hug to a sword fight, and 33 feelings that can change inside a shot. Eyes follow what happens.
+- **Characters from a description.** People, animals, robots and stranger bodies, built as editable rigs.
+- **Voices in Indian languages and English.** Optional Sarvam speech, with takes you can compare and mouths that match the words.
+- **Sound made on your computer.** Footsteps, blades, laughs, sobs and gasps are generated locally.
+- **Work without the internet.** The local director films simple English scenes offline.
 
 ### From idea to film
 
@@ -78,12 +76,11 @@ The desktop editor checks a project and writes a render job. A separate Blender 
 
 ```mermaid
 flowchart LR
-    A[Desktop editor] --> B[Validated project]
-    B --> C[Render job]
-    C --> D[Blender]
-    D --> E[Frames and MP4]
-    E --> A
-    A <-->|Optional requests| F[Sarvam]
+    A[Desktop editor] --> B[Render job]
+    B --> C[Blender]
+    C --> D[Film]
+    D --> A
+    A <-->|Optional requests| E[Sarvam]
 ```
 
 | Component | Responsibility |

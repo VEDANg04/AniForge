@@ -211,7 +211,8 @@ def test_what_somebody_takes_does_not_lie_there_as_well():
 
 def test_own_things_are_built_and_a_failed_one_is_left_out():
     second = {**OWN, "name": "Brass bird", "look": "a bird of brass"}
-    api = Fake(set=answer(own=[OWN, second]), own=[FORMS, {**FORMS, "forms": []}, {**FORMS, "forms": []}])
+    # Both are built at the same time, so the answer depends on what is asked and not on who asks first.
+    api = Fake(set=answer(own=[OWN, second]), own=lambda text: FORMS if text.startswith("Clay stove") else {**FORMS, "forms": []})
     api.studio = True
     setting, notes = set_designer.design(api, "A classroom with a clay stove and a brass bird")
     assert formats.check_setting(setting) == [] and [row["name"] for row in setting["place"]["own"]] == ["Clay stove"] and setting["place"]["made"] == [FORMS["forms"]]
