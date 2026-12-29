@@ -27,9 +27,9 @@ AniForge is a desktop studio for short anime films. You describe a scene the way
 | **Mac, Apple silicon** · macOS 14.4 or later | [Installer and steps](https://aniforge-app.vercel.app/#mac-apple-silicon) | 5.3.1 |
 | **Mac, Intel** · macOS 14.4 or later | [Installer and steps](https://aniforge-app.vercel.app/#mac-intel) | 4.5 LTS |
 | **Linux, 64-bit** · Ubuntu 22.04 or later | [AppImage and steps](https://aniforge-app.vercel.app/#linux) | 5.3.1 |
-| **Windows 10 or 11, x64** | [GitHub Packages, with steps](docs/INSTALL.md#windows) | 5.3.1 |
+| **Windows 10 or 11, x64** | [Download the installer](https://github.com/byte-banditt/AniForge/releases/download/windows-v0.2.1/AniForge-0.2.1-windows-x64.exe) · [Installation steps](docs/INSTALL.md#windows) | 5.3.1 |
 
-The Mac and Linux files are also in the [newest release](https://github.com/byte-banditt/AniForge/releases/latest). To run AniForge from its source, see [Install AniForge](docs/INSTALL.md#from-the-source).
+All installers are available in [GitHub Releases](https://github.com/byte-banditt/AniForge/releases). To run AniForge from its source, see [Install AniForge](docs/INSTALL.md#from-the-source).
 
 ## Quick start
 
