@@ -3,6 +3,7 @@ import math
 import re
 from copy import deepcopy
 
+from .. import sculta
 from ..shared import formats, motion, world
 from ..shared.job import RENDER_VERSION, digest
 from ..shared.timing import APPROACHES, check_inserts, check_sheet, retime_tracks, staging_sources, wrist_sheet
@@ -574,6 +575,7 @@ def stage_rescue(shots, cues, index, contact):
 
 def resolve(place, past, events, shot):
     state = deepcopy(place)
+    state.pop("recipes", None)  # Only the editor needs the numeric designs.
     changes = sorted([e for e in past + events if e["place"] == shot["place"] and e["time"] <= shot["story_time"]],
                      key=lambda e: e["time"])
     for patch in [e["change"] for e in changes] + [shot["local"]]:
@@ -672,6 +674,11 @@ def compile_cut(plan, past=()):
         problems = formats.check_setting(place["set"]) + world.check_models(place)
         if problems:
             raise ValueError(problems[0])
+        recipes = place.get("recipes", {})
+        if not isinstance(recipes, dict) or not recipes.keys() <= place.get("models", {}).keys():
+            raise ValueError("Keep a matching model for each custom recipe.")
+        for parts in recipes.values():
+            sculta.recipe_forms(parts)
     for event in plan["events"]:
         if not formats.is_number(event["time"]):
             raise ValueError("Give each world change a numeric story time.")

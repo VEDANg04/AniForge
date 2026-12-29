@@ -6,6 +6,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1] / "aniforge"
 sys.path[:0] = [str(root / "blender"), str(root / "shared")]
 import bpy
+import numpy as np
 import look
 import scenery
 import surroundings
@@ -22,6 +23,22 @@ data = setting["place"]
 kit = surroundings.own(data["made"][0], data["own"][0])
 low, high = kit.limits()
 assert abs(high[2] - .24) < .001 and abs(low[2]) < .001
+for anchor in ("above", "wall_back", "back"):
+    row = dict(data["own"][0], where=anchor, width=.27, depth=.055, height=.21)
+    obj = surroundings.own(data["made"][0], row)
+    bottom, top = obj.limits()
+    assert np.allclose(top-bottom, [.27,.055,.21])
+    assert abs(top[2] if anchor == "above" else bottom[2]) < 1e-6
+    if anchor == "wall_back":
+        assert abs(top[1]) < 1e-6
+parts = [*data["made"][0], dict(shape="tube", points=[[0,0,0,2],[0,0,-120,2]], copies=1,
+                                 step=[0,0,0], mirror=False, ring=False, paint="metal", colour="#000000")]
+row = dict(data["own"][0], width=.28, height=1.7)
+fine = surroundings.own(parts, row)
+assert fine.count() > surroundings.own(parts, row, "preview").count()
+assert np.allclose(np.subtract(*fine.limits()[::-1]), [.28,.06,1.7])
+hard = np.ptp(fine.parts[0][0], axis=0)
+assert np.isclose(hard[0] / hard[2], 32/24)
 paints = scenery.set_paint.paints(scenery.mood_of(setting, setting["sun"]))
 mesh = kit.mesh("plate", paints)
 assert not mesh.validate() and mesh.attributes.get("tint")

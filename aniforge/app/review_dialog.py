@@ -324,10 +324,16 @@ class DirectorDialog(QWidget):
         side.addWidget(label("Production", "heading"))
         side.addWidget(label("Save changes before approving. Local applies to one shot. Events are proposed until separately approved. Check the inferred designs and missing details.", "soft"))
         content.addWidget(label("Advanced direction", "strong"))
-        # Keep baked vertices out of the editor. The plan still owns them, including
-        # while a revision is being previewed. Removing a position removes its model.
+        # The editor carries a stable reference with the position. Renaming the
+        # object or its place must not lose the hidden geometry or recipe.
         editable = deepcopy(plan)
-        self.models = {name: place.pop("models", {}) for name, place in editable["places"].items()}
+        self.models = {}
+        for name, place in editable["places"].items():
+            recipes = place.pop("recipes", {})
+            for key, forms in place.pop("models", {}).items():
+                ref = f"{name}/{key}"
+                self.models[ref] = (forms, recipes.get(key))
+                place["objects"][key] = dict(at=place["objects"][key], model=ref)
         self.editor(content, editable)
         self.edit.textChanged.connect(self.mark_dirty)
         approach_box = QComboBox()
@@ -361,6 +367,9 @@ class DirectorDialog(QWidget):
         side.addWidget(self.action("Inspect actor and compare revisions",lambda:self.inspect(cast.currentIndex())))
         if sculta.PROGRAM.is_file() and "proposal" not in data:
             side.addWidget(self.action("Build Sculta prop", self.build_prop))
+            self.edit_prop = self.action("Edit Sculta prop", lambda: self.build_prop(edit=True))
+            self.edit_prop.setEnabled(any(parts for _, parts in self.models.values()))
+            side.addWidget(self.edit_prop)
         def commit(mode):
             result = self.edited_plan()
             if not isinstance(result,dict) or not all(k in result for k in plan if k != "approach"):
@@ -425,13 +434,51 @@ class DirectorDialog(QWidget):
 
     def edited_plan(self):
         draft = json.loads(self.edit.toPlainText())
+        targets = {}
         for name, place in draft["places"].items():
-            models = {key: forms for key, forms in self.models.get(name, {}).items() if key in place["objects"]}
-            if models:
-                place["models"] = models
+            if "models" in place or "recipes" in place:
+                raise ValueError("Edit model references under objects. Use Build or Edit Sculta prop for geometry.")
+            for key, entry in place["objects"].items():
+                if not isinstance(entry, dict):
+                    if f"{name}/{key}" in self.models:
+                        raise ValueError(f"Keep the model reference on {key}. Edit its at position instead.")
+                    continue
+                ref = entry.get("model")
+                if set(entry) != {"model", "at"} or ref not in self.models or ref in targets:
+                    raise ValueError("Each custom prop needs its own original model reference and an at position.")
+                targets[ref] = name, key
+                forms, recipe = self.models[ref]
+                place["objects"][key] = entry["at"]
+                place.setdefault("models", {})[key] = forms
+                if recipe is not None:
+                    place.setdefault("recipes", {})[key] = recipe
+        # Apply renames simultaneously, including swaps. Leaving an orphaned
+        # position override would bring a deleted prop back as a plain box.
+        changes = {}
+        for ref in self.models:
+            name, key = ref.split("/", 1)
+            new_place, new_key = targets.get(ref, (name, None))
+            if name != new_place or key != new_key:
+                changes.setdefault(name, {})[key] = new_key if name == new_place else None
+        for name, moved in changes.items():
+            for event in self.review.data["past"]:
+                if event["place"] == name and (set(moved) | set(moved.values())).intersection(event["change"].get("objects", {})):
+                    raise ValueError("Keep the original prop ID and position history for approved events.")
+            patches = [s["local"] for s in draft["shots"] if s["place"] == name]
+            patches += [e["change"] for e in draft["events"] if e["place"] == name]
+            for patch in patches:
+                if "objects" in patch:
+                    positions = {}
+                    for key, xyz in patch["objects"].items():
+                        target = moved.get(key, key)
+                        if target in positions:
+                            raise ValueError(f"Resolve the conflicting position changes for {target}.")
+                        if target is not None:
+                            positions[target] = xyz
+                    patch["objects"] = positions
         return draft
 
-    def build_prop(self):
+    def build_prop(self, edit=False):
         """Build into the unsaved plan. Saving and approval stay separate."""
         editor = self.edit
         draft = json.loads(editor.toPlainText())
@@ -441,8 +488,21 @@ class DirectorDialog(QWidget):
             dict(shape="panel", colour="#244050", points=[[0, 0, 47], [33, 9, 47], [0, 18, 16]]),
             dict(shape="gear", colour="#edab46", points=[[0, -11, 65], [21, 3, 16]]),
             dict(shape="ring", colour="#f9d982", points=[[0, -14, 65], [12, 1, 9]])])
-        text, ok = QInputDialog.getMultiLineText(self, "Build Sculta prop",
-            "Edit the example. Use a new ID and an existing place.\n"
+        old = None
+        if edit:
+            choices = {f"{name}/{key}": (name, key, entry) for name, place in draft["places"].items()
+                       for key, entry in place["objects"].items() if isinstance(entry, dict)
+                       and self.models.get(entry.get("model"), (None, None))[1] is not None}
+            if not choices:
+                raise ValueError("No editable recipe in this draft. Older props keep their baked meshes.")
+            selected, ok = QInputDialog.getItem(self, "Edit Sculta prop", "Place and object", list(choices), 0, False)
+            if not ok:
+                return
+            location, old, entry = choices[selected]
+            ref = entry["model"]
+            example = dict(place=location, id=old, at=entry["at"], parts=self.models[ref][1])
+        text, ok = QInputDialog.getMultiLineText(self, "Edit Sculta prop" if edit else "Build Sculta prop",
+            ("Edit the parts, ID or position in this place.\n" if edit else "Use a new ID and an existing place.\n") +
             "Position in metres, parts in cm. Shapes include panel, ring, frame, gear and profile.",
             json.dumps(example, ensure_ascii=False, indent=2))
         if not ok:
@@ -454,9 +514,13 @@ class DirectorDialog(QWidget):
         if name not in draft["places"] or not is_id(key) or not is_vector(xyz, 3, 30):
             raise ValueError("Choose an existing place, a short lowercase ID and an XYZ position within 30 metres.")
         objects = draft["places"][name]["objects"]
-        if key in objects or key in self.models.get(name, {}):
+        if edit and name != location:
+            raise ValueError("Keep the original place when editing a prop.")
+        if not edit:
+            ref = f"{name}/{key}"
+        if (key != old and key in objects) or (not edit and ref in self.models):
             raise ValueError("Give the prop an unused ID.")
-        if len(objects) >= 32 or len(self.models.get(name, {})) >= 8:
+        if not edit and (len(objects) >= 32 or sum(isinstance(v, dict) for v in objects.values()) >= 8):
             raise ValueError("A place can hold up to 32 objects including eight custom models.")
         parts = request["parts"]
         self.busy = True
@@ -464,15 +528,22 @@ class DirectorDialog(QWidget):
         def restore():
             self.busy = False
             self.body.setEnabled(True)
-        def done(forms):
+        def done(result):
             restore()
             if self.edit is not editor:
                 return
-            self.models.setdefault(name, {})[key] = forms
-            objects[key] = xyz
+            forms, warnings = result
+            self.models[ref] = forms, parts
+            if edit and old != key:
+                del objects[old]
+            objects[key] = dict(at=xyz, model=ref)
+            self.edit_prop.setEnabled(True)
             editor.setPlainText(json.dumps(draft, ensure_ascii=False, indent=2))
-            self.info.setText(f"Built {key} locally. Move it under objects, then save and review the plan.")
-        if not self.app.run("Building Sculta prop", lambda tell: sculta.build_model(parts), done, restore):
+            self.info.setText(" ".join([f"Built {key} locally. Edit at under objects, then save and review.", *warnings]))
+        def build(tell):
+            forms = sculta.build_model(parts)
+            return forms, sculta.assembly_notes(forms)
+        if not self.app.run("Building Sculta prop", build, done, restore):
             restore()
 
     def inspect(self, index):

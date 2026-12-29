@@ -191,7 +191,7 @@ class Place:
         row, made = self.plan["own"][spot["n"]], self.plan.get("made") or []
         if spot["n"] >= len(made):
             return
-        parts = self.bake((row["name"], spot["n"], 0), lambda: surroundings.own(made[spot["n"]], row))
+        parts = self.bake(("own", spot["n"]), lambda: surroundings.own(made[spot["n"]], row, self.mode))
         z = spot["z"] + (self.ground_at(spot["x"], spot["y"]) if spot["z"] < .1 else 0)
         self.add(row["name"], parts, (spot["x"], spot["y"], z), spot["turn"], spot["size"], "own", spot.get("wall"))
 

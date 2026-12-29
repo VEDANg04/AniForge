@@ -11,6 +11,7 @@ from sarvamai import SarvamAI
 from sarvamai.core.api_error import ApiError
 
 from .. import config
+from ..sculta import PropCache
 from ..shared.formats import voice_seconds
 from ..shared.job import wav_seconds
 from .budget import Ledger
@@ -121,6 +122,7 @@ class Sarvam:
         self.ledger = ledger or Ledger()
         self.voice = voice_model or load_voice_model(config.settings()["voice_model"])
         self._sdk = sdk or SarvamAI(api_subscription_key=key, timeout=120)
+        self.prop_cache = PropCache(16)
 
     def _safe(self, text):
         private = [self._key, *self.voice.private_strings]

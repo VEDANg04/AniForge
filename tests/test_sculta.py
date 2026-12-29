@@ -1,17 +1,22 @@
 """No network. The real CLI tests run when the optional local release is present."""
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from threading import Event
 
+import numpy as np
 import pytest
 
 from aniforge import sculta
 from aniforge.app.direction import compile_cut
 from aniforge.config import write_json
-from aniforge.sarvam import choreographer, set_designer
+from aniforge.sarvam import choreographer, director, set_designer
+from aniforge.sarvam.client import UncertainCharge
 from aniforge.shared import formats, place, world
-from aniforge.shared.job import build_job
-from test_choreographer import Fake, _in_blender
+from aniforge.shared.design import blank
+from aniforge.shared.job import build_job, design_inputs
+from test_choreographer import Fake, _in_blender, SCENE, STORY
 from test_local_director import start, reopen
 from test_place import answer, FORMS, OWN
 
@@ -21,6 +26,8 @@ GEAR = dict(shape="gear", points=[[0, 0, 9], [9, 1, 16]], colour="#e5aa44")
 PANEL = dict(shape="panel", points=[[0, 0, 12], [16, 3, 12], [-8, 0, 3], [8, 0, 3]])
 SET = dict(OWN, name="Tide gauge", look="A plate with two openings", width=.32, height=.24, depth=.06)
 PLATE = {**FORMS["forms"][0], **PANEL}
+FRAME = dict(shape="frame", points=[[2, 3, 4], [16, 1, 21], [14, 0, 19]])
+RIM = dict(shape="ring", points=[[0, 0, 10], [9, 2, 6.5]])
 ANSWER = dict(two_hands=False, second=[0, 0, 0], end=[0, 0, 18],
               forms=[dict(GEAR, finish="metal", copies=1, step=[0, 0, 0], triangles=[])])
 
@@ -72,6 +79,165 @@ def test_corrupt_or_incorrect_output_is_rejected(tmp_path):
         sculta._mesh(path, report, 1)
     with pytest.raises(ValueError, match="incomplete"):
         sculta._mesh(path, report, 0)
+
+
+def test_reject_crossed_outline_overlapping_holes_and_bad_metadata_before_cli(monkeypatch):
+    monkeypatch.setattr(sculta, "_bake", lambda *_: pytest.fail("Invalid numeric recipe reached Sculta"))
+    for part in [dict(PANEL, points=[*PANEL["points"][:3], [-6,0,4]]),
+                 dict(shape="profile", points=[[0,0,0],[0,1,0],[0,0,0],[5,0,5],[5,0,0],[0,0,5]]),
+                 dict(GEAR, copies=0), dict(GEAR, step=[0,0,float("nan")]), dict(GEAR, colour="bad")]:
+        with pytest.raises(ValueError):
+            sculta.build_model([part])
+
+
+def test_shell_must_be_connected_wound_outward_and_have_expected_holes():
+    points = [[0,0,0], [1,0,0], [0,1,0], [0,0,1]]
+    faces = [[0,2,1], [0,1,3], [1,2,3], [2,0,3]]
+    valid = dict(points=points, triangles=faces)
+    assert world.valid_part(valid, 5, 0)
+    assert not world.valid_part(valid, 5, 1)
+    assert not world.valid_part(dict(valid, triangles=[f[::-1] for f in faces]), 5)
+    assert not world.valid_part(dict(valid, points=points[:3]+[[1,1,0]]), 5)
+    assert not world.valid_part(dict(valid, points=points[:3]+[points[0]]), 5)
+
+
+def test_concurrent_cache_reuses_success_and_evicts_without_aliasing():
+    cache = sculta.PropCache(1)
+    started, release = Event(), Event()
+    calls = []
+    def slow():
+        calls.append(True)
+        started.set()
+        assert release.wait(5)
+        return [42], []
+    with ThreadPoolExecutor(2) as pool:
+        one = pool.submit(cache.get, "one", slow)
+        assert started.wait(5)
+        two = pool.submit(cache.get, "one", slow)
+        release.set()
+        one.result()[0].clear()
+        assert two.result()[0] == [42] and len(calls) == 1
+    cache.get("two", slow)
+    cache.get("one", slow)
+    assert len(calls) == 3
+    cache.clear()
+    with pytest.raises(UncertainCharge):
+        cache.get("one", lambda: (_ for _ in ()).throw(UncertainCharge("timeout")))
+    assert cache.get("one", slow) == ([42], [])
+
+
+def test_only_completed_prop_requests_are_reused(monkeypatch):
+    api = Fake(own=FORMS)
+    api.prop_cache = sculta.PropCache(4)
+    one = set_designer.build_own(api, OWN, "Kitchen")
+    one[0]["points"].clear()
+    assert set_designer.build_own(api, OWN, "Kitchen") == FORMS["forms"]
+    set_designer.build_own(api, dict(OWN, height=1.2), "Kitchen")
+    set_designer.build_own(api, OWN, "Roof")
+    assert len(api.asked) == 3
+    def timeout(*args):
+        raise subprocess.TimeoutExpired("sculta", 5)
+    monkeypatch.setattr(sculta, "_bake", timeout)
+    for _ in range(2):
+        api.answers["own"] = {"forms": [PLATE]}
+        assert set_designer.build_own(api, SET, "Room")[0]["shape"] == "box"
+    assert len(api.asked) == 5
+
+
+@native
+@pytest.mark.parametrize("hold", ["body", "sheet", "palm"])
+def test_hand_axes_preserve_anchors_and_current_identity(hold):
+    part = {**ANSWER["forms"][0], **FRAME, "step": [0,4,1]}
+    api = Fake(thing=dict(ANSWER, forms=[part], two_hands=True, second=[16,3,4], end=[18,3,4]))
+    api.prop_cache = sculta.PropCache(4)
+    order = dict(ORDER, hold=hold, name="Picture frame")
+    held = choreographer.build_thing(api, order)
+    points = np.array(held["forms"][0]["points"])
+    assert np.allclose(np.ptp(points, axis=0), [32,2,42] if hold == "palm" else [32,42,2])
+    assert np.allclose((points.min(0)+points.max(0))/2, [2,3,4])
+    assert held["forms"][0]["step"] == [0,4,1] and held["second"] == [16,3,4]
+    assert not world.check_thing(held)
+    held["forms"].clear()
+    second = choreographer.build_thing(api, dict(order, id="own_photo", because="new request"))
+    assert len(api.asked) == 1 and second["forms"] and second["id"] == "own_photo" and second["because"] == "new request"
+
+
+@native
+def test_native_cache_reuses_local_geometry_and_preserves_openings_on_repair(monkeypatch):
+    original, calls = sculta._bake, []
+    def bake(expression, holes):
+        calls.append(expression)
+        if "bevel(" in expression:
+            raise sculta._BuildFailed("edge failed")
+        return original(expression, holes)
+    monkeypatch.setattr(sculta, "_bake", bake)
+    a = sculta.build_model([RIM])[0]
+    assert 256 < len(a["triangles"]) <= world.PART_TRIANGLES
+    a["triangles"][0].clear()
+    b = sculta.build_model([dict(RIM, points=[[1,2,3], RIM["points"][1]])])[0]
+    assert len(calls) == 1 and world.valid_part(b, 300, 1)
+    assert np.allclose(np.array(b["points"]) - a["points"], [1,2,-7])
+    notes = []
+    made = sculta.bake([PLATE], warnings=notes)
+    assert len(calls) == 3 and len(notes) == 1 and world.valid_part(made[0], 300, 2)
+    array = sculta.bake([dict(PLATE, **RIM, copies=40, mirror=True, step=[0,5,0])])
+    assert not place.check_forms(array) and len(array[0]["triangles"]) == 256
+    assert not world.valid_part(dict(points=b["points"]+[[x+30,y,z] for x,y,z in b["points"]],
+        triangles=b["triangles"]+[[i+len(b["points"]) for i in face] for face in b["triangles"]]), 300)
+
+
+@native
+def test_unfamiliar_prop_from_script_to_saved_setting_with_seated_glass(tmp_path):
+    rim = {**PLATE, **RIM}
+    pane = dict(PLATE, shape="wheel", paint="glass", points=[[.1,-1,10],[6.2,.5,0]])
+    glint = dict(PLATE, shape="ball", paint="light", points=[[1,-2.8,11],[1,1,1]])
+    row = dict(SET, name="Signal magnifier", look="An inset glass magnifier with a brass rim. " * 8)
+    api = Fake(story=STORY, set=answer(own=[row]), own={"forms": [rim, pane, glint]})
+    api.studio = True
+    api.prop_cache = sculta.PropCache(4)
+    prompt = SCENE + " A signal magnifier stands here."
+    script = director.write_script(api, prompt, 40, ("en-IN","en-IN"),
+                                   direct=choreographer.direct, scout=set_designer.design)
+    project = director.apply_script(formats.new_project(), script, prompt)
+    for person in project["characters"]:
+        person["source"] = dict(type="design", design=blank(stance="person", like="human", covering="skin"))
+    write_json(tmp_path / "source/project.json", project)
+    job = build_job(tmp_path / "source", tmp_path / "job", "still")
+    setting = job["setting"]
+    assert setting == script["setting"] and len(design_inputs(project)) == 3
+    assert not formats.check_setting(setting)
+    assert setting["place"]["own"][0]["look"] == row["look"]
+    assert sum(name == "own" for name, *_ in api.asked) == 1
+    solid, glass, light = setting["place"]["made"][0]
+    assert world.valid_part(solid, 4000, 1) and glass["points"][1][0] >= 6.5
+    assert glass["points"][0][0] == 0 and light["points"][0][1] > -2.5
+    assert pane["points"][1][0] == 6.2
+    assert not sculta.assembly_notes([solid,glass,light])
+    assert "disconnected" in sculta.assembly_notes([solid,dict(glass, points=[[40,0,0],[6,1,0]])])[0]
+    assert "overlapping" in sculta.assembly_notes([solid,solid])[0]
+    block = dict(PLATE, shape="box", points=[[0,0,0],[5,5,5]])
+    assert "overlap substantially" in sculta.assembly_notes([solid,block,dict(block, points=[[.5,0,0],[5,5,5]])])[0]
+
+
+@native
+def test_saved_design_reuse_is_sensitive_to_dimensions_and_mounting():
+    api = Fake(set=answer(own=[SET]), own={"forms": [PLATE]})
+    setting, _ = set_designer.design(api, "A workshop with a gauge")
+    for changed in (dict(SET, width=.55), dict(SET, where="wall_back")):
+        again = Fake(set=answer(own=[changed]), own={"forms": [PLATE]})
+        new, notes = set_designer.change(again, setting, "Adjust the gauge", "A workshop")
+        assert not notes and new["place"]["own"] == [changed]
+        assert [name for name, *_ in again.asked] == ["set", "own"]
+
+
+def test_fallback_uses_same_local_frame_as_held_mesh(monkeypatch):
+    def missing(*_):
+        raise OSError("unavailable")
+    monkeypatch.setattr(sculta, "_bake", missing)
+    part = {**ANSWER["forms"][0], **FRAME}
+    notes = []
+    made = sculta.bake([part], held=True, front_z=True, warnings=notes)
+    assert len(notes) == 1 and made[0]["points"] == [[2,3,4],[16,21,1]]
 
 
 def test_bad_native_mesh_falls_back_once_for_identical_parts(monkeypatch):

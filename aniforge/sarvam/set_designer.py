@@ -112,6 +112,7 @@ def schema():
             return _number(*rule) | ({"type": "integer"} if whole else {})
         return _one_of(rule)
     rows = {group: _list(_object(**{name: field(rule, name in ("count", "storeys")) for name, rule in fields.items()}), 0, place.MOST[group]) for group, fields in place.FIELDS.items()}
+    rows["own"]["items"]["properties"]["look"] = {**text, "maxLength": place.PROP_DESCRIPTION}
     whole = {name: field(rule) for name, rule in place.WHOLE.items()}
     art = _object(outline=colour, rim=colour, **{name: _number(*limits) for name, limits in formats.ART.items()})
     art["properties"]["hold"]["type"] = "integer"
@@ -143,8 +144,20 @@ def own_schema(extra_shapes=()):
     return _object(construction={"type": "string", "minLength": 1, "maxLength": 500}, forms=_list(form, 1, place.MOST_FORMS))
 
 
+def _design_key(row):
+    return tuple(row[key] for key in ("name", "look", "width", "depth", "height", "where"))
+
+
 def build_own(sarvam, row, where, notes=None):
     """The forms of one thing that has no word. row: the description from the place."""
+    forms = sculta.design(sarvam, ("set", where, *_design_key(row)),
+                          lambda warnings: _build_own(sarvam, row, where, warnings), notes, row["name"])
+    if notes is not None:
+        notes.extend(f"{row['name']}: {note}" for note in sculta.assembly_notes(forms))
+    return forms
+
+
+def _build_own(sarvam, row, where, notes):
     enabled = sculta.PROGRAM.is_file()
     def build(answer):
         warnings = []
@@ -153,8 +166,11 @@ def build_own(sarvam, row, where, notes=None):
         except ValueError as error:
             return None, [str(error)]
         problems = place.check_forms(forms)
-        if not problems and notes is not None:
-            notes.extend(f"{row['name']}: {warning}" for warning in warnings)
+        if not problems and any(f["shape"] == "sculta" for f in forms):
+            sculta.seat_glass(answer["forms"], forms)
+            problems = place.check_forms(forms)
+        if not problems:
+            notes.extend(warnings)
         return forms, problems
     hangs = "It hangs from above." if row["where"] == "above" else "It hangs on a wall." if row["where"].startswith("wall") and row["depth"] < .5 else "It stands on the ground."
     return _ask(sarvam, "own", own_schema(sculta.SHAPES if enabled else ()), [{"role": "system", "content": OWN_RULES + (sculta.RULES if enabled else "")},
@@ -285,12 +301,12 @@ def settle(answer, text, whole=True):
 
 
 def _build_all(sarvam, setting, notes, known=()):
-    """The own things of a place, each with a request of its own. What cannot be built is left out. known: {(name, look): forms} that are there already."""
+    """Reuse saved designs when the appearance, dimensions and mounting match."""
     rows, known = setting["place"]["own"], dict(known)
 
     def attempt(row):
-        if (row["name"], row["look"]) in known:
-            return known[row["name"], row["look"]]
+        if _design_key(row) in known:
+            return known[_design_key(row)]
         try:
             return _patient(lambda: build_own(sarvam, row, setting["name"], notes))
         except UncertainCharge:
@@ -337,5 +353,5 @@ def change(sarvam, setting, wish, text):
         return new, formats.check_setting(new) or ([] if plain(new) != plain(setting) else ["Nothing has changed. Do what the user asks for."])
     new = _patient(lambda: _ask(sarvam, "set", schema(), [{"role": "system", "content": RULES + "\n\nYou now change a place that is there already. Do what the user asks for, everywhere where it shows: autumn changes the leaves, the light and the ground. Copy everything else exactly as it is."},
                                                           {"role": "user", "content": f"The scene: {text}\n\nThe place now:\n{json.dumps(as_answer(setting), ensure_ascii=False)}\n\nThe user asks: {wish}"}], build, 5600))
-    known = {(row["name"], row["look"]): forms for row, forms in zip(setting["place"]["own"], setting["place"].get("made", ()))}
+    known = {_design_key(row): forms for row, forms in zip(setting["place"]["own"], setting["place"].get("made", ()))}
     return _build_all(sarvam, new, notes, known), notes

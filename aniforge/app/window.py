@@ -249,6 +249,8 @@ class Window(QMainWindow):
         self.leave_director(confirmed=True)
         self.pause_media()
         self.store = store
+        if getattr(self._sarvam, "prop_cache", None) is not None:
+            self._sarvam.prop_cache.clear()
         self.pages["Characters"].missing.clear()
         self.pages["Export"].forget()
         self.say("")

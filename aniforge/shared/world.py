@@ -40,23 +40,52 @@ def _is_triangle(face, points):
     return any(abs(v[i] * w[i-1] - v[i-1] * w[i]) > 1e-5 for i in range(3))
 
 
-def valid_part(form, limit):
-    """Bound baked solid geometry separately from small hand-drawn meshes and character forms."""
+def valid_part(form, limit, holes=None):
+    """A single closed, outward-facing shell. Check the actual triangles even on a saved job."""
+    if not isinstance(form, dict):
+        return False
     points, faces = form.get("points"), form.get("triangles")
     if (not isinstance(points, list) or not 4 <= len(points) <= PART_TRIANGLES // 2 + 2
             or not all(is_vector(p, 3, limit) for p in points)
+            or len(set(map(tuple, points))) != len(points)
             or not isinstance(faces, list) or not 4 <= len(faces) <= PART_TRIANGLES):
         return False
-    edges = set()
+    # A closed triangular mesh has 3F/2 edges. Its Euler characteristic
+    # distinguishes a solid disc from an annulus even if a report is stale.
+    genus = 1 + len(faces) / 4 - len(points) / 2
+    if not genus.is_integer() or not 0 <= genus <= 6 or (holes is not None and genus != holes):
+        return False
+    links = [{} for _ in points]
+    volume = 0.
     for face in faces:
         if not _is_triangle(face, points):
             return False
-        for start, end in zip(face, (face[1], face[2], face[0])):
-            if (start, end) in edges:
+        i, j, k = face
+        for centre, start, end in ((i,j,k), (j,k,i), (k,i,j)):
+            if start in links[centre]:
                 return False
-            edges.add((start, end))
-    return ({start for start, _ in edges} == set(range(len(points)))
-            and all((end, start) in edges for start, end in edges))
+            links[centre][start] = end
+        a, b, c = points[i], points[j], points[k]
+        volume += (a[0] * (b[1]*c[2] - b[2]*c[1]) + a[1] * (b[2]*c[0] - b[0]*c[2])
+                   + a[2] * (b[0]*c[1] - b[1]*c[0]))
+    if volume <= 0:
+        return False
+    # The triangles around every vertex must form one cycle, never two
+    # touching shells, an open edge or a pinched vertex.
+    seen, stack = {0}, [0]
+    while stack:
+        link = links[stack.pop()]
+        if len(link) < 3:
+            return False
+        start = point = next(iter(link))
+        while point in link:
+            if point not in seen:
+                seen.add(point)
+                stack.append(point)
+            point = link.pop(point)
+        if point != start or link:
+            return False
+    return len(seen) == len(points)
 
 
 def check_shape(form, number):
@@ -93,14 +122,19 @@ def check_thing(thing):
     return check_object_forms(thing["forms"], where)
 
 
+def valid_object_fields(form):
+    """Fields shared by authored recipes and their portable forms."""
+    return (isinstance(form, dict) and set(form) == {"shape", "finish", "colour", "points", "triangles", "copies", "step"}
+            and form["finish"] in FINISHES and isinstance(form["colour"], str) and COLOUR.fullmatch(form["colour"])
+            and type(form["copies"]) is int and 1 <= form["copies"] <= MAX_COPIES and is_vector(form["step"], 3))
+
+
 def check_object_forms(forms, where):
     if not isinstance(forms, list) or not 1 <= len(forms) <= MAX_FORMS:
         return [f"{where}: use 1 to {MAX_FORMS} forms."]
     triangles = 0
     for number, form in enumerate(forms):
-        if (not isinstance(form, dict) or set(form) != {"shape", "finish", "colour", "points", "triangles", "copies", "step"} or form["shape"] not in (*SHAPES, "sculta")
-                or form["finish"] not in FINISHES or not isinstance(form["colour"], str) or not COLOUR.fullmatch(form["colour"])
-                or type(form["copies"]) is not int or not 1 <= form["copies"] <= MAX_COPIES or not is_vector(form["step"], 3)):
+        if not valid_object_fields(form) or form["shape"] not in (*SHAPES, "sculta"):
             return [f"{where}: check shape, finish, hex colour, copies and step of form {number}."]
         if form["shape"] == "sculta":
             if not valid_part(form, FARTHEST):

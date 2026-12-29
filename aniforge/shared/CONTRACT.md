@@ -88,6 +88,12 @@ For custom set and hand props, `shape="sculta"` carries welded XYZ `points` in c
 
 Local director shots can include `direction_notes.world.models`, mapping up to eight IDs from `world.objects` to lists of object forms. The object's position in metres moves the whole model. A position without a model retains the simple box. These fields travel in the job and participate in shot cache keys. Build Sculta geometry only during authoring. A renderer never runs a recipe, follows external model paths or needs Sculta installed.
 
+The production plan can store numeric `recipes` alongside `models`, keyed by matching object IDs. Compilation removes recipes from the rendered world. The editor temporarily pairs each position with a model reference so an ID change retains the mesh. The saved position remains a three-number array.
+
+Each baked part is one closed, connected, outward-oriented shell with up to six through holes. Its input outline must be simple and panel openings must be separate. Authoring uses local XZ faces with Y thickness. For `sheet` and `body` holds, the builder maps local offsets to `[x,z,-y]` before translation. Object centres, repeated steps and grip anchors remain in the supplied coordinates.
+
+An `own` object's `look` accepts up to 640 characters. A set object containing a Sculta solid fits its full width, depth and height after repetition and mirroring, before ink outlines. Floor objects sit at Z=0, hanging objects meet the ceiling at Z=0, and thin wall objects end at Y=0.
+
 ### A place in words
 
 Optional. A setting has either `layers` of simple shapes, as before, or a `place`, never both. `check_place` in [place.py](place.py) refuses everything that it does not know.

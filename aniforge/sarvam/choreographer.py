@@ -470,12 +470,22 @@ def upright(form):
 
 def build_thing(sarvam, order, notes=None):
     """One object as forms. order: {"id", "name", "because", "hold", "look"}"""
+    key = ("held", order["name"], order["hold"], order["look"])
+    thing = sculta.design(sarvam, key, lambda warnings: _build_thing(sarvam, order, warnings), notes, order["name"])
+    if notes is not None:
+        notes.extend(f"{order['name']}: {note}" for note in sculta.assembly_notes(thing["forms"]))
+    return {**thing, "id": order["id"], "because": order["because"]}
+
+
+def _build_thing(sarvam, order, notes):
     enabled = sculta.PROGRAM.is_file()
+    front_z = order["hold"] in ("sheet", "body")
+    rules = sculta.FRONT_RULES if front_z else sculta.RULES
     def build(answer):
         forms = [form if form["shape"] == "sweep" else {**form, "points": [p[:3] for p in form["points"]]} for form in answer["forms"]]  # only a sweep has a thickness at each point
         warnings = []
         try:
-            forms = sculta.bake(forms, held=True, warnings=warnings)
+            forms = sculta.bake(forms, held=True, front_z=front_z, warnings=warnings)
         except ValueError as error:
             return None, [str(error)]
         thing = {"id": order["id"], "name": order["name"], "because": order["because"], "hold": order["hold"], "second": answer["second"] if answer["two_hands"] or order["hold"] == "sheet" else None, "end": answer["end"], "forms": forms}
@@ -492,10 +502,13 @@ def build_thing(sarvam, order, notes=None):
                 small = lambda spot: spot and [round(value * LARGEST / max(size), 3) for value in spot]
                 thing |= {"second": small(thing["second"]), "end": small(thing["end"]), "forms": [{**form, "points": [small(p) for p in form["points"]], "step": small(form["step"])} for form in thing["forms"]]}
                 problems = world.check_thing(thing)
-        if not problems and notes is not None:
-            notes.extend(f"{order['name']}: {warning}" for warning in warnings)
-        return thing if problems else face_forward(thing), problems
+        if not problems:
+            thing = face_forward(thing)
+            problems = world.check_thing(thing)
+        if not problems:
+            notes.extend(warnings)
+        return thing, problems
 
     return _patient(lambda: _ask(sarvam, "thing", world.thing_schema(sculta.SHAPES if enabled else ()), [
-        {"role": "system", "content": FORM_RULES + (sculta.RULES if enabled else "") + PLACED[order["hold"]]},
+        {"role": "system", "content": FORM_RULES + (rules if enabled else "") + PLACED[order["hold"]]},
         {"role": "user", "content": f"{order['name']}: {order['look']}"}], build, 4200))

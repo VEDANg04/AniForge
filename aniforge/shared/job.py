@@ -37,6 +37,9 @@ def load_project(folder):
 def design_inputs(project):
     """The app's freshness check and the renderer cache share the same design revision."""
     inputs = [RENDER_VERSION, project.get("setting")]
+    if any(f["shape"] == "sculta" for forms in (project.get("setting") or {}).get("place", {}).get("made", [])
+           for f in forms):
+        inputs.append("sculta-fit-2")
     if any((c.get("source") or {}).get("assembly") == "theropod" for c in project.get("characters", [])):
         inputs.append("theropod-stride-2")
     return inputs

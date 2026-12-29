@@ -1092,6 +1092,31 @@ def test_local_director_keeps_idea_choices_without_services(qt, window, monkeypa
     dlg.reject()
 
 
+def test_prop_cache_clears_on_project_change(window):
+    from aniforge.sculta import PropCache
+    cache = window._sarvam.prop_cache = PropCache(2)
+    assert cache.get("frame", lambda: (1, []))[0] == 1
+    window.new_project()
+    assert cache.get("frame", lambda: (2, []))[0] == 2
+
+
+def test_prop_references_follow_swapped_ids_and_protect_approved_positions():
+    from types import SimpleNamespace
+    from aniforge.app.review_dialog import DirectorDialog
+    objects = {"west": dict(at=[0,0,0], model="hall/east"), "east": dict(at=[1,0,0], model="hall/west")}
+    draft = dict(places={"hall": dict(objects=objects)}, events=[],
+                 shots=[dict(place="hall", local=dict(objects={"west": [3,0,0], "east": [4,0,0]}))])
+    editor = SimpleNamespace(edit=SimpleNamespace(toPlainText=lambda: json.dumps(draft)),
+                             models={"hall/east": (["a"], None), "hall/west": (["b"], None)},
+                             review=SimpleNamespace(data=dict(past=[])))
+    saved = DirectorDialog.edited_plan(editor)
+    assert saved["places"]["hall"]["models"] == {"west": ["a"], "east": ["b"]}
+    assert saved["shots"][0]["local"]["objects"] == {"west": [4,0,0], "east": [3,0,0]}
+    editor.review.data["past"].append(dict(place="hall", change=dict(objects={"west": [5,0,0]})))
+    with pytest.raises(ValueError, match="approved"):
+        DirectorDialog.edited_plan(editor)
+
+
 def test_build_local_prop_and_save_it_with_the_plan(qt, window, monkeypatch):
     from aniforge import sculta
     from aniforge.app.review_dialog import DirectorDialog, QInputDialog
@@ -1108,6 +1133,7 @@ def test_build_local_prop_and_save_it_with_the_plan(qt, window, monkeypatch):
     where = next(iter(original["places"]))
     dlg = DirectorDialog(window, review)
     monkeypatch.setattr(QInputDialog, "getMultiLineText", lambda *args: (args[-1], True))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: window.failures.append(args[2]))
     monkeypatch.setattr(window, "sarvam", lambda: pytest.fail("Unexpected service call"))
     def click(title):
         next(b for b in dlg.body.findChildren(QPushButton) if b.text() == title).click()
@@ -1121,6 +1147,41 @@ def test_build_local_prop_and_save_it_with_the_plan(qt, window, monkeypatch):
     assert not review.plan_approved()
     assert Review(window.home, window.store).data["plan"]["places"][where]["models"]["clockwork"] == prop
     assert dlg.edited_plan() == review.data["plan"]
+    # The hidden mesh and recipe follow the reference even if the visible ID changes.
+    entered = json.loads(dlg.edit.toPlainText())
+    objects = entered["places"][where]["objects"]
+    objects["gauge"] = objects.pop("clockwork")
+    objects["gauge"]["at"] = [1, 1, 0]
+    entered["shots"][0]["local"]["objects"] = {"clockwork": [1, 2, 0]}
+    dlg.edit.setPlainText(json.dumps(entered))
+    click("Save revision")
+    saved = Review(window.home, window.store).data["plan"]
+    assert saved["places"][where]["models"] == {"gauge": prop}
+    assert saved["shots"][0]["local"]["objects"] == {"gauge": [1,2,0]}
+    assert saved["places"][where]["recipes"]["gauge"][0]["shape"] == "panel"
+    from aniforge.app.direction import compile_cut
+    world = next(iter(compile_cut(saved)[1].values()))["world"]
+    assert "recipes" not in world and world["models"]["gauge"] == prop
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *args: (args[3][0], True))
+    def edit(*args):
+        recipe = json.loads(args[-1])
+        assert recipe["id"] == "gauge" and recipe["at"] == [1,1,0]
+        recipe["parts"][0]["colour"] = "#bcc330"
+        return json.dumps(recipe), True
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", edit)
+    click("Edit Sculta prop")
+    wait(qt, window)
+    assert dlg.edited_plan()["places"][where]["models"]["gauge"][0]["colour"] == "#bcc330"
+    assert review.data["plan"] == saved
+    click("Save revision")
+    assert Review(window.home, window.store).data["plan"]["places"][where]["recipes"]["gauge"][0]["colour"] == "#bcc330"
+    entered = json.loads(dlg.edit.toPlainText())
+    del entered["places"][where]["objects"]["gauge"]
+    dlg.edit.setPlainText(json.dumps(entered))
+    assert not {"recipes", "models"}.intersection(dlg.edited_plan()["places"][where])
+    assert "gauge" not in dlg.edited_plan()["shots"][0]["local"]["objects"]
+    click("Save revision")
+    assert not window.failures and not dlg.dirty
     dlg.reject()
 
 

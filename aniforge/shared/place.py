@@ -94,6 +94,7 @@ MODERN = frozenset("window whiteboard screen office_desk lockers fridge stage_la
 AGES = {"old": "before cars and electricity, also fairy tales and fantasy", "modern": "today or the last hundred years", "future": "science fiction"}
 MOST = {"plants": 6, "buildings": 4, "things": 18, "own": 4, "far": 3}
 LONGEST_WORDS = 160
+PROP_DESCRIPTION = 640
 
 
 def _hex(value):
@@ -154,7 +155,14 @@ def check_place(place):
             if not isinstance(row, dict) or set(row) != set(fields):
                 problems.append(f"Place, {group} {number}: give exactly {', '.join(fields)}.")
                 continue
-            problems += [f"Place, {group} {number}: check {name}." for name, rule in fields.items() if not _fits(row[name], rule)]
+            for name, rule in fields.items():
+                value = row[name]
+                if group == "own" and name == "look":
+                    valid = isinstance(value, str) and 1 <= len(value.strip()) <= PROP_DESCRIPTION
+                else:
+                    valid = _fits(value, rule)
+                if not valid:
+                    problems.append(f"Place, {group} {number}: check {name}.")
     free = place.get("free")
     if free is not None and (not is_vector(free, 4, 30) or free[0] >= free[1] or free[2] >= free[3]):
         problems.append("Place: free needs four metres: left, right, near and far.")

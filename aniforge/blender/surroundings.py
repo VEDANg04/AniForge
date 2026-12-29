@@ -850,9 +850,14 @@ def build(place):
 
 # --- own things ---
 
-def own(shapes, row):
+def own(shapes, row, mode="final"):
     """A thing that a model has built from forms, in centimetres, brought to the size that it should have."""
     kit = Kit(.003)
+    solid = any(form["shape"] == "sculta" for form in shapes)
+    hard = []
+    # Match the curved parts around the baked rims. Limit detail on repeated arrays.
+    repeats = sum(f["copies"] * (1 + f["mirror"]) for f in shapes)
+    sides = min({"preview": 20, "still": 32, "final": 48}[mode], 24 if repeats > 64 else 48)
     for form in shapes:
         p, shape = np.asarray(form["points"], float) / 100, form["shape"]
         if shape == "sculta":
@@ -860,14 +865,14 @@ def own(shapes, row):
         elif shape == "box":
             made = box(p[0], p[1] * 2)
         elif shape == "ball":
-            made = forms.ball(p[0], p[1], 16, 10)
+            made = forms.ball(p[0], p[1], sides, sides//2 + 1) if solid else forms.ball(p[0], p[1], 16, 10)
         elif shape == "tube":
-            made = tube(p[:, :3], p[:, 3], 10)
+            made = tube(p[:, :3], p[:, 3], sides if solid else 10)
         elif shape == "wheel":
             r, thick = p[1][:2]
-            made = placed(lathe([(r * .96, -thick), (r, -thick * .7), (r, thick * .7), (r * .96, thick)], 26), p[0], tip=90)
+            made = placed(lathe([(r * .96, -thick), (r, -thick * .7), (r, thick * .7), (r * .96, thick)], max(26, sides) if solid else 26), p[0], tip=90)
         elif shape == "turned":  # radius, height, and how deep it is compared with its width
-            made = lathe([(max(.0005, a), b) for a, b, _ in p], 20)
+            made = lathe([(max(.0005, a), b) for a, b, _ in p], sides if solid else 20)
         else:
             made = outline(p[:, [0, 2]], .03)
             made = (made[0] + (0, float(p[:, 1].mean()), 0), made[1])
@@ -886,8 +891,35 @@ def own(shapes, row):
                 points = one[0] * (-1, 1, 1) if mirrored else one[0]
                 faces = [tuple(face)[::-1] for face in one[1]] if mirrored else one[1]
                 kit.add((points, faces, *one[2:]), colour, paint, soft)
+                if shape == "sculta":
+                    hard.append(points)
     low, high = kit.limits()
     size, want = np.maximum(high - low, 1e-3), np.array([row["width"], row["depth"], row["height"]])
+    if solid:
+        # Fit the assembled object once, including all mirrors, feet and overhangs.
+        # Match the placement anchor used by layout for floor, ceiling and wall props.
+        origin = (high + low) / 2
+        origin[2] = high[2] if row["where"] == "above" else low[2]
+        if row["where"].startswith("wall") and row["depth"] < .5:
+            origin[1] = high[1]
+        scale = want / (high - low)
+        fitted = Kit(kit.line).join(kit, at=-origin * scale, size=scale)
+        # Where there is room, let the supports take up the change in aspect
+        # ratio. One continuous map for the whole assembly keeps matching rims,
+        # barrels and glass round and seated together.
+        hard = np.concatenate(hard)
+        start, stop = hard.min(0), hard.max(0)
+        fraction = (stop - start) / (high - low)
+        axis = 0 if fraction[0] < fraction[2] else 2
+        span = stop[axis] - start[axis]
+        free = want[axis] - span * scale[2 - axis]
+        if fraction[axis] < .8 and free > .1 * want[axis]:
+            outer = free / (high[axis] - low[axis] - span)
+            for (p, *_), (q, *_) in zip(kit.parts, fitted.parts):
+                u = p[:, axis] - low[axis]
+                inside = np.clip(p[:, axis] - start[axis], 0, span)
+                q[:, axis] = (u - inside) * outer + inside * scale[2 - axis] + (low[axis] - origin[axis]) * scale[axis]
+        return fitted
     long = int(np.argmax(want))  # its longest side is right, whatever centimetres the model had in mind
     scale = float(want[long] / size[long])
     if not .8 < scale < 1.25:  # a model often mixes up its own centimetres
