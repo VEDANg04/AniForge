@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Website and downloads
+    url: https://aniforge-app.vercel.app
+    about: See films made with AniForge and get the installer for your system.
+  - name: Install guide
+    url: https://github.com/byte-banditt/AniForge/blob/main/docs/INSTALL.md
+    about: Steps for Mac, Windows and Linux, and what to do when the system stops the first start.

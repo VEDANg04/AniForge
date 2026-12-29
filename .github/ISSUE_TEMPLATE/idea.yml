@@ -1,0 +1,20 @@
+name: Suggest an idea
+description: A new look, action, tool or a better way to work.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to make?
+      description: Describe the scene or the step of your work, not only the button.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now, and where does it stop?
+  - type: textarea
+    id: examples
+    attributes:
+      label: Examples
+      description: Links or pictures that you may share. Please name the source.

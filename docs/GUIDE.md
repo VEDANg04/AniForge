@@ -1,6 +1,6 @@
 # AniForge production guide
 
-[Install AniForge](README.md#installation) · [Direct locally](DIRECTOR.md) · [Characters](#character-workshop) · [Episodes](#recurring-casts-and-episodes) · [Sarvam](#sarvam-models) · [Privacy](#privacy-and-safety) · [Art direction](#art-direction)
+[Install AniForge](INSTALL.md) · [Direct locally](DIRECTOR.md) · [Characters](#character-workshop) · [Episodes](#recurring-casts-and-episodes) · [Sarvam](#sarvam-models) · [Privacy](#privacy-and-safety) · [Art direction](#art-direction)
 
 ## Editing a screenplay
 
@@ -140,10 +140,10 @@ The six original looks are still available. Four more use layered lighting and a
 
 | Frame | Look | Try it with |
 |---|---|---|
-| <img src="aniforge/app/art/impact.jpg" width="200" alt="Impact ink frame"> | Impact ink | A jab or kick with a target. Low side tracking pushes toward contact. Radial strokes and sparks follow the hit. |
-| <img src="aniforge/app/art/nocturne.jpg" width="200" alt="Nocturne frame"> | Nocturne | A gentle push toward a face with strong side light, cut shadows and fine outlines. |
-| <img src="aniforge/app/art/waterlight.jpg" width="200" alt="Waterlight frame"> | Waterlight | A wide shot of a city footbridge. Ask for a viaduct, towers, stone paving and rain. Wet reflections require full detail. |
-| <img src="aniforge/app/art/jewel.jpg" width="200" alt="Jewel light frame"> | Jewel light | A slow push toward a smile. Extra iris highlights, fine lines and soft focus around the face. |
+| <img src="../aniforge/app/art/impact.jpg" width="200" alt="Impact ink frame"> | Impact ink | A jab or kick with a target. Low side tracking pushes toward contact. Radial strokes and sparks follow the hit. |
+| <img src="../aniforge/app/art/nocturne.jpg" width="200" alt="Nocturne frame"> | Nocturne | A gentle push toward a face with strong side light, cut shadows and fine outlines. |
+| <img src="../aniforge/app/art/waterlight.jpg" width="200" alt="Waterlight frame"> | Waterlight | A wide shot of a city footbridge. Ask for a viaduct, towers, stone paving and rain. Wet reflections require full detail. |
+| <img src="../aniforge/app/art/jewel.jpg" width="200" alt="Jewel light frame"> | Jewel light | A slow push toward a smile. Extra iris highlights, fine lines and soft focus around the face. |
 
 Lens depth of field follows the look by default. Choose **On** or **Off** to override it for one shot. The four new looks default to **On**. Only maker rigs receive new facial drawings, hair and clothing geometry. Imported actors retain their own meshes. The styles are starting points for original scenes. They do not replicate a reference film.
 
