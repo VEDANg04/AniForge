@@ -114,4 +114,4 @@ if __name__ == "__main__":
     run("codesign", "--verify", "--deep", "--strict", made)
     if "--try" in sys.argv:
         launcher(made, out / "try", "-DTRY")
-    report(finder_window.disk_image(made, out / f"{NAME}-{VERSION}-mac-{CALLED}.dmg", PARTS / "background.png"), searched)
+    report(finder_window.disk_image(made, out / f"{NAME}-{VERSION}-mac-{CALLED}.dmg", PARTS / f"background-{CALLED}.png"), searched)
