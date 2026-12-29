@@ -12,13 +12,16 @@ from sarvamai.core.api_error import ApiError
 
 from .. import config
 from ..sculta import PropCache
-from ..shared.formats import voice_seconds
+from ..shared.formats import LANGUAGES, voice_seconds
 from ..shared.job import wav_seconds
 from .budget import Ledger
 from .voices import load_voice_model
 
 LISTENER = "saaras:v4"
 WRITER = "sarvam-105b"
+MAYURA = "mayura:v1"
+TRANSLATORS = {MAYURA: "Mayura v1", WRITER: "Sarvam 105B"}
+TRANSLATE_PER_1000 = 2.0  # Sarvam pay-as-you-go, per 1,000 input characters
 SAMPLE_RATE = 48000
 MAX_LISTEN_SECONDS = 30.0  # limit of the REST endpoint
 
@@ -53,6 +56,16 @@ class SarvamError(RuntimeError):
 
 class UncertainCharge(SarvamError):
     """A disconnected request may still have reached the service."""
+
+
+def translation_model():
+    return config.settings().get("translator", MAYURA)
+
+
+def translation_cost(text):
+    if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+        raise ValueError("Mayura needs 1–1,000 characters per English line. Split longer lines first.")
+    return len(text) * TRANSLATE_PER_1000 / 1000
 
 
 def _image_uri(picture):
@@ -113,11 +126,14 @@ _MEANING = {
 
 
 class Sarvam:
-    def __init__(self, key=None, ledger=None, voice_model=None, sdk=None, studio=None):
+    def __init__(self, key=None, ledger=None, voice_model=None, sdk=None, studio=None, translator=None):
         key = key if key is not None else config.api_key()
         if not key and sdk is None:
             raise SarvamError("Add your Sarvam API key in Settings first.")
         self.studio = config.settings().get("studio_models", True) if studio is None else studio
+        self.translator = translation_model() if translator is None else translator
+        if self.translator not in TRANSLATORS:
+            raise ValueError("Choose a dialogue translator in Settings.")
         self._key = key
         self.ledger = ledger or Ledger()
         self.voice = voice_model or load_voice_model(config.settings()["voice_model"])
@@ -163,6 +179,29 @@ class Sarvam:
             return reply.transcript, reply.language_code
 
         return self._call(f"{LISTENER}, {seconds:.1f} s", LISTEN_PER_MINUTE * max(1.0, seconds) / 60, purpose, send)
+
+    def translate(self, text, language):
+        """Translate only the spoken English words. No chat context, files or hidden retries."""
+        if language not in LANGUAGES or language == "en-IN":
+            raise ValueError("Choose a supported Indian language for Mayura.")
+        cost = translation_cost(text)
+
+        def send(settle):
+            return self._sdk.text.translate(
+                input=text, source_language_code="en-IN", target_language_code=language,
+                model=MAYURA, mode="modern-colloquial", output_script="spoken-form-in-native",
+                request_options={"max_retries": 0, "timeout_in_seconds": 30})
+
+        try:
+            reply = self._call(f"{MAYURA}, {len(text)} characters", cost, "app", send)
+        except ValueError:
+            # Malformed successful responses can include the body in SDK validation errors.
+            raise UncertainCharge("Mayura returned unreadable data. Check usage before trying again.") from None
+        words = getattr(reply, "translated_text", None)
+        if (getattr(reply, "source_language_code", None) != "en-IN"
+                or not isinstance(words, str) or not words.strip()):
+            raise SarvamError("Mayura returned an incomplete translation. Review usage before trying again.")
+        return words.strip()
 
     # --- Sarvam 105B: writing and directing ---
 

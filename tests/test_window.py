@@ -8,7 +8,7 @@ import time
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QMessageBox, QPushButton, QScrollArea, QSpinBox  # noqa: E402
 
@@ -63,6 +63,10 @@ def window(qt, tmp_path, monkeypatch):
     made.show()
     yield made
     made.close()
+    # close() hides the window. Without a running app.exec() the window,
+    # its media players and timers can survive into subsequent test cases.
+    made.deleteLater()
+    qt.sendPostedEvents(made, QEvent.Type.DeferredDelete)
 
 
 def wait(qt, window, seconds=20):

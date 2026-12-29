@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLineEdit, QI
 
 from .. import config
 from ..sarvam import choreographer, director, set_designer
+from ..sarvam.client import TRANSLATORS, translation_model
 from ..shared.formats import CATALOGUE, DEFAULT_STYLE
 from .place import PlacePanel
 from .recorder import MAX_SECONDS, Recorder
@@ -121,6 +122,8 @@ class IdeaPage(Page):
         column.insertWidget(3, self.auto_style)
         column.addWidget(self.manual)
         column.addWidget(label("Screenplay   ·   Sarvam credits", "heading"))
+        self.translation_note = label("", "soft")
+        column.addWidget(self.translation_note)
         column.addWidget(self.automatic)
         fields = QHBoxLayout()
         fields.setSpacing(16)
@@ -391,6 +394,7 @@ class IdeaPage(Page):
 
     def refresh(self):
         self.offer_languages()
+        self.translation_note.setText("Dialogue translation · " + TRANSLATORS.get(translation_model(), "Check Settings"))
         if self.settings_store is not self.app.store:
             self.settings_store = self.app.store
             limit = self.app.store.project["max_seconds"]

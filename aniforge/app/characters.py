@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QCheckBox, QColorDialog, QFileDialog, QGridLayout,
 
 from ..config import write_json
 from ..sarvam import director
+from ..sarvam.client import MAYURA, TRANSLATORS, translation_cost, translation_model
 from ..shared.cues import translation_source
 from ..shared.formats import CATALOGUE, DEFAULT_STYLE, LANGUAGES, chosen_take
 from ..shared.job import design_inputs, digest
@@ -149,9 +150,24 @@ class Card(Panel):
     def translate(self):
         store = self.app.store
         project, key = store.project, self.id
+        own = [line for line in project["lines"] if line["who"] == key]
+        language = self.character["language"]
+        translate = language != "en-IN" and any(translation_source(line).words for line in own)
+        if translate and translation_model() == MAYURA:
+            try:
+                lines = {item.words for item in director.mayura_lines(own).values() if item.words}
+            except ValueError as error:
+                return self.app.fail(error)
+            cost = sum(map(translation_cost, lines))
+            count = "1 English line" if len(lines) == 1 else f"{len(lines)} distinct English lines"
+            prompt = (f"Send {count} to Mayura v1 for {LANGUAGES[language]}? "
+                      f"Estimated cost ₹{cost:.3f}. No story history or recordings are sent.")
+        elif translate:
+            prompt = "Use Sarvam 105B with the saved English meanings and this speaker’s story context? Uses credits."
+        else:
+            prompt = "Restore the saved English words or local sound cues? No credits will be used."
         if QMessageBox.question(self, "Translate this actor’s lines?",
-                "Use the saved English meanings and this speaker’s story context? "
-                "This replaces their dialogue text. Earlier recordings remain playable.") != QMessageBox.StandardButton.Yes:
+                prompt + "\n\nThis replaces their dialogue text. Earlier recordings remain playable.") != QMessageBox.StandardButton.Yes:
             return
 
         def done(updated):
@@ -161,8 +177,6 @@ class Card(Panel):
             self.app.refresh()
             self.app.say("Review the translation on Shots before making new recordings.")
 
-        translate = self.character["language"] != "en-IN" and any(
-            translation_source(l).words for l in project["lines"] if l["who"] == key)
         self.app.run("Translating dialogue", lambda tell: director.dub_actor(self.app.sarvam() if translate else None, project, key), done)
 
     def direct_voice(self):
@@ -304,7 +318,11 @@ class Card(Panel):
         pending = character.get("audition")
         self.review_voice.setVisible(bool(pending))
         self.audition.setVisible(bool(character.get("cast") or cast) and not pending)
-        self.dub.setEnabled(not self.app.worker.busy and any(l["who"] == self.id for l in self.app.store.project["lines"]))
+        own = [line for line in self.app.store.project["lines"] if line["who"] == self.id]
+        online = spoken != "en-IN" and any(translation_source(line).words for line in own)
+        provider = TRANSLATORS.get(translation_model(), "Check Settings")
+        self.dub.setText(f"Translate lines · {provider}" if online else "Restore words · local")
+        self.dub.setEnabled(not self.app.worker.busy and bool(own))
         self.audition.setEnabled(not self.app.worker.busy)
         self.casting.setText(f"Review sample · {pending['cast']['speaker']}" if pending else
                              f"Cast · {cast['speaker']}" if cast_now else

@@ -53,7 +53,8 @@ class FakeSdk:
 @pytest.fixture
 def make(tmp_path):
     def build(*answers, error=None, voice=None, **limits):
-        return Sarvam(key="secret-key", ledger=Ledger(tmp_path / "ledger.jsonl", **limits), voice_model=voice or Flash(), sdk=FakeSdk(answers, error), studio=False)
+        return Sarvam(key="secret-key", ledger=Ledger(tmp_path / "ledger.jsonl", **limits), voice_model=voice or Flash(),
+                      sdk=FakeSdk(answers, error), studio=False, translator="sarvam-105b")
     return build
 
 

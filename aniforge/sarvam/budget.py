@@ -113,7 +113,7 @@ class Ledger:
         except Exception as error:
             # A refused request (4xx) is not billed. After a timeout or a server error we cannot know, so it counts.
             status = getattr(error, "status_code", None)
-            refused = status is not None and 400 <= status < 500
+            refused = status is not None and 400 <= status < 500 and status != 408
             with self._locked():
                 self._append(id=entry, state="released" if refused else "unknown", error=type(error).__name__, status=status)
             raise

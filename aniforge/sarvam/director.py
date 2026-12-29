@@ -15,7 +15,7 @@ from ..shared import cues, formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
 from ..shared.job import together
 from ..shared.layout import free_ground, without_things
-from .client import SarvamError, UncertainCharge, Unfinished
+from .client import MAYURA, SarvamError, UncertainCharge, Unfinished, translation_cost
 from .staging import plain_light, speaking_seconds
 
 
@@ -539,13 +539,48 @@ def dub_actor(sarvam, project, actor_id):
     return project
 
 
+def mayura_lines(own):
+    """Preflight the whole actor before spending. Preserve individual cue positions."""
+    readings = {}
+    for line in own:
+        delivery = cues.translation_source(line)
+        if delivery.words:
+            if cues.parse(delivery.words).effect or re.search(r"[\[\]<>]", delivery.words):
+                raise ValueError(f"{line['id']}: use a single supported vocal cue outside the spoken words.")
+            translation_cost(delivery.words)
+        elif not delivery.effect:
+            raise ValueError(f"{line['id']}: enter the English meaning before translating.")
+        readings[line["id"]] = delivery
+    return readings
+
+
+def _mayura(sarvam, person, own):
+    language = person["language"]
+    results, translated = {}, {}
+    for key, delivery in mayura_lines(own).items():
+        source = delivery.words
+        if source and source not in translated:
+            words = sarvam.translate(source, language)
+            if (not formats.in_script(words, language) or cues.parse(words).effect
+                    or re.search(r"[\[\]<>\r\n]", words)):
+                raise SarvamError(f"{key}: Mayura returned unexpected text for {formats.LANGUAGES[language]}. "
+                                  "Review the source or choose Sarvam 105B in Settings.")
+            translated[source] = words
+        results[key] = delivery.translated(translated.get(source, ""))
+        if len(results[key]) > 300:
+            raise SarvamError(f"{key}: the Mayura translation exceeds 300 characters. Split the line first.")
+    return results
+
+
 def _translate(sarvam, story, person, own):
+    if any(line["who"] != person["id"] for line in own):
+        raise ValueError("Translate only one speaker at a time.")
+    if person["language"] != "en-IN" and getattr(sarvam, "translator", None) == MAYURA:
+        return _mayura(sarvam, person, own)
     # A flashback must never share a prompt with a later scene that reveals a secret.
     times = {s.get("line"): continuity.time_of(story, s) for s in story.get("shots", [])}
     batches, readings, words = {}, {}, {}
     for line in own:
-        if line["who"] != person["id"]:
-            raise ValueError("Translate only one speaker at a time.")
         delivery = cues.translation_source(line)
         if person["language"] == "en-IN":
             words[line["id"]] = delivery.translated(delivery.words)
