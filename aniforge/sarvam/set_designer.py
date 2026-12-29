@@ -127,7 +127,7 @@ First write construction: which large parts it has, how high each one stands, wh
 - tube: points=[[x,y,z,radius],...], 2 to 16 of them: a bar, pipe, rope, bone, branch, horn or cable, also bent and tapered.
 - turned: points=[[radius,z,0],...], 3 to 16 from bottom to top: everything round that stands upright in the middle, such as pots, domes, vases, columns, bells, tyres that lie flat.
 - wheel: points=[[centreX,centreY,centreZ],[radius,halfThickness,0]]: a disc that stands on its edge and looks to the front, such as a wheel, a clock face, a target, a shield, a gong.
-- plate: points=[[x,y,z],...], 4 to 16 corners of a flat shape that looks to the front, all with the same y: gables, sails, fins, leaves, cloth.
+- plate: points=[[x,y,z],...], 3 to 16 corners of a flat shape that looks to the front, all with the same y: gables, sails, fins, leaves, cloth.
 - paint: matte for wood, stone, clay and cloth, gloss for lacquer and glazed things, metal, glass for windows, light for everything that glows by itself. colour as #rrggbb in daylight, with clear contrast between the parts.
 - copies and step: the form repeated, each time moved by step. 1 and [0,0,0] for a single one.
 - ring true: the copies stand in a circle round the axis x=0, y=0, so put the form beside the middle, at the radius of the circle: spokes, petals, columns, stones round a fire.
@@ -162,12 +162,13 @@ def _build_own(sarvam, row, where, notes):
     def build(answer):
         warnings = []
         try:
-            forms = sculta.bake(answer["forms"], warnings=warnings)
+            parts = sculta.set_parts(answer["forms"])
+            forms = sculta.bake(parts, warnings=warnings)
         except ValueError as error:
             return None, [str(error)]
         problems = place.check_forms(forms)
         if not problems and any(f["shape"] == "sculta" for f in forms):
-            sculta.seat_glass(answer["forms"], forms)
+            sculta.seat_glass(parts, forms)
             problems = place.check_forms(forms)
         if not problems:
             notes.extend(warnings)

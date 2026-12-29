@@ -873,6 +873,16 @@ def own(shapes, row, mode="final"):
             made = placed(lathe([(r * .96, -thick), (r, -thick * .7), (r, thick * .7), (r * .96, thick)], max(26, sides) if solid else 26), p[0], tip=90)
         elif shape == "turned":  # radius, height, and how deep it is compared with its width
             made = lathe([(max(.0005, a), b) for a, b, _ in p], sides if solid else 20)
+        elif shape == "plate" and len(p) == 3:
+            # A triangular fin can face any direction. Projecting onto XZ
+            # collapses an edge-on triangle to a line.
+            x = p[1] - p[0]
+            z = np.cross(x, p[2] - p[0])
+            x /= np.linalg.norm(x)
+            z /= np.linalg.norm(z)
+            axes = np.stack((x, np.cross(z, x), z))
+            vertices, faces = outline((p - p[0]) @ axes[:2].T, .03, plane="xy")
+            made = vertices @ axes + p[0], faces
         else:
             made = outline(p[:, [0, 2]], .03)
             made = (made[0] + (0, float(p[:, 1].mean()), 0), made[1])

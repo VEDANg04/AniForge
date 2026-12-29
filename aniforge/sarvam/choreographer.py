@@ -299,6 +299,10 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
         tries.append(1)
         found = _wanted_things(answer["things"], people, characters, words)
         own = [None if effect.is_rain(row) else effect.settle(row) for row in answer.get("own_effects", ())]
+        # A physical rim or a painted accent is not a wave of energy.
+        # Preserve indices for the model's references to other effects.
+        if not aura and not re.search(r"\b(?:waves?|ripples?|puls\w*|sonic|sound\w*|music\w*|shockwave\w*|rings? of light)\b", idea, re.I):
+            own = [None if row and row["shape"] == "ring" and row["at"] == "thing" and row["moves"] == "waves" else row for row in own]
         score = cutting.read_faces(cutting.noticed(arc.shape(cutting.thrill([_shot(raw, people, lines, found, own) for raw in answer["shots"]]))), {line["id"]: line["who"] for line in lines})
         things = _carried(list(found.values()), score)
         for shot in score:

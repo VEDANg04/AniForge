@@ -455,7 +455,11 @@ class View:
                 else:
                     add("hidden", 3 * share * weight * self._hidden(eye, n, now["head"] + now["face"] * .05, one, .9))
                     if SIZES[size] != FACE:
-                        add("hidden", 1.2 * share * weight * self._hidden(eye, n, now["chest"], one, .8))
+                        # The arms and the object intentionally cover the chest.
+                        # Score the visibility of the presentation itself.
+                        sheet = now["thing"] is not None and one.holder.thing.hold == "sheet"
+                        spot = now["thing"].mean(0) if sheet else now["chest"]
+                        add("hidden", 1.2 * share * weight * self._hidden(eye, n, spot, one, .8))
                 add("wall", 4 * share * self._wall(eye, now["head"] if view["show"] not in PARTS else self._part(n)[0]))
                 if view["side"] != "behind" and view["show"] not in PARTS:
                     whole = (.5 if "knees" in now else 1.0) * (1.6 if view["show"] == "one" else 1.0)  # whoever is alone in the picture is not shown from behind
@@ -554,6 +558,9 @@ class View:
             else:
                 f = np.array([ease(t) for t in (times if move == "push_in" else 1 - times)]) * (.72 if move == "push_in" else .9)
             at = at + (goal - at) * f[:, None]
+            # A push towards the face must still show what is being presented.
+            if size == "half" and view["show"] == "one" and self.lead.holder.thing is not None and self.lead.holder.thing.hold == "sheet":
+                at = self._keep(self.shown[size], at, turns, rises, roll)
             if move == "crash_in":  # it goes a little too far and swings back
                 over = np.array([math.exp(-max(0, k - now - 3) / 5) * math.sin(max(0, k - now - 3) * .9) if k > now + 3 else 0 for k in range(n)])
                 fovs = fovs * (1 - .05 * over)

@@ -7,10 +7,10 @@ from simple forms, like the own objects of a film (world.py). Standard library o
 
 try:
     from .effect import AIRY, MOST_AIR, check_effects, sentence as flies
-    from .world import COLOUR, OBJECT_TRIANGLES, is_number, is_vector, valid_part
+    from .world import COLOUR, OBJECT_TRIANGLES, is_number, is_triangle, is_vector, valid_part
 except ImportError:  # inside Blender the files of this folder are plain modules
     from effect import AIRY, MOST_AIR, check_effects, sentence as flies
-    from world import COLOUR, OBJECT_TRIANGLES, is_number, is_vector, valid_part
+    from world import COLOUR, OBJECT_TRIANGLES, is_number, is_triangle, is_vector, valid_part
 
 SPACES = {
     "open": "open country or any wide ground without walls: a field, a forest, a garden, a beach, a desert, a mountain",
@@ -177,7 +177,7 @@ def check_place(place):
 # --- things that a model builds from forms for this one place ---
 
 PAINTS = ("matte", "gloss", "metal", "glass", "light")
-FORMED = {"box": (2, 2), "ball": (2, 2), "tube": (2, 16), "turned": (3, 16), "wheel": (2, 2), "plate": (4, 16)}  # how many points each form has
+FORMED = {"box": (2, 2), "ball": (2, 2), "tube": (2, 16), "turned": (3, 16), "wheel": (2, 2), "plate": (3, 16)}  # how many points each form has
 MOST_FORMS = 48
 
 
@@ -209,6 +209,8 @@ def check_forms(forms):
             return [f"form {number} needs sizes above 0."]
         if form["shape"] == "tube" and any(sum((a - b) ** 2 for a, b in zip(p[:3], q[:3])) < .01 for p, q in zip(points, points[1:])):
             return [f"the points of tube {number} must be apart from each other."]
+        if form["shape"] == "plate" and len(points) == 3 and not is_triangle([0, 1, 2], points):
+            return [f"plate {number} needs three distinct corners enclosing an area."]
     return []
 
 

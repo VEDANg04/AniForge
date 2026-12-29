@@ -135,6 +135,7 @@ class Holder:
         self.met = {}  # {moment: where it is in the hands that catch it then}
         self.marks = []  # (moment, place) of everything it hits
         self.free = None  # (moment, where each hand is before it goes to any place)
+        self.sheet_pose = None
         self.mouth = not has_hands(actor.person)
 
     def weapon(self):
@@ -274,6 +275,8 @@ class Holder:
             place.z = max(place.z, .01 - float(thing.low[2]))
             return Matrix.Translation(place) @ axes(ahead if ahead.length > .3 else self.actor.ahead, UP).to_4x4()
         if thing.hold == "sheet":  # its face to the front, and what belongs to it hangs down
+            if self.sheet_pose is not None and self.sheet_pose[:2] == (thing, person.clock):
+                return self.sheet_pose[2]
             left, right = self.grip("left"), self.grip("right")
             return Matrix.Translation((left + right) / 2) @ axes(left - right + turn @ LEFT * .4, turn @ FORWARD + UP * .15).to_4x4()  # the hands of a child nearly meet
         if thing.hold == "palm":
@@ -378,7 +381,9 @@ class Holder:
         if self.thing is None or self._flight(body) is not None:
             return 0.0
         waits = self._waiting(body)
-        go = next((act["start"] + act["entry"]["release"] for act in self.actor.part.acts if act["entry"].get("release") is not None), None)
+        # A past release must not keep the hands open after a catch.
+        go = next((act["start"] + act["entry"]["release"] for act in self.actor.part.acts
+                   if act["entry"].get("release") is not None and act["start"] + act["entry"]["release"] >= body), None)
         return (1 - waits[1] if waits else 1.0) * (1.0 if go is None else ease((go - body) / .12))
 
     def _carries(self, act, body):
@@ -456,6 +461,7 @@ class Holder:
     def touch(self, body, others):
         """Brings hands to the ground, to the own body, to another person or to the object. After the body is placed, before it is drawn."""
         person = self.actor.person
+        self.sheet_pose = None
         if self.mouth or not has_hands(person):
             return
         has, gone = self._has(body), self.thing is not None and self._flight(body) is not None
@@ -471,6 +477,11 @@ class Holder:
             steer(person, "right", wrist, along, palm, has)
         if self.thing is not None and not gone:
             self.thing.matrix = self.carried()
+        if has and self.thing.hold == "sheet" and self.thing.second is not None:
+            width = min(abs(self.thing.second.x), float(self.thing.high[0]), -float(self.thing.low[0]))
+            if width > 0:
+                self._hold_sheet(width, has)
+                return
         for side, places in self._wanted(body).items():
             goals = [(much, goal) for place, much in sorted(places.items()) for goal in [self._goal(place, side, others, gone)] if goal]
             if goals:
@@ -480,6 +491,40 @@ class Holder:
                 if side == "right" and has and self.thing.hold == "body" and STYLE.get("placed"):  # the arm lies over the edge of a guitar and does not go through it
                     elbow = lambda way: root @ toward(-.85, .62, .42)
                 steer(person, side, spot - (along * GRIP[0] + palm * GRIP[1]) * person.scale, along, palm, much, elbow)
+
+    def _hold_sheet(self, width, weight):
+        """Fit the upright prop within reach before solving both arms."""
+        person, thing = self.actor.person, self.thing
+        across, up, front = thing.matrix.to_3x3().col
+        # Leave the face visible while looking down at a wide object. Ease
+        # out of this constraint when the next action raises it overhead.
+        def admiring(act, body):
+            return {"amount": 1.0 if act and act["move"] == "admire" else 0.0}
+        amount = self._blended(admiring, person.clock, FADE)["amount"]
+        if amount:
+            top = thing.matrix.translation.z + float(thing.room[1][1]) * up.z
+            chin = person.head_point().z - .18 * person.scale
+            thing.matrix.translation.z -= max(0., top - chin) * amount
+        wrists = []
+        for side, sign in (("left", 1), ("right", -1)):
+            shoulder = person.point(side + "UpperArm")
+            offset = thing.matrix.to_3x3() @ Vector((sign * width, thing.second.y, thing.second.z))
+            lift = max(0., (thing.matrix.translation + offset - shoulder).dot(up))
+            along = (front + up * (lift / (.25 * person.scale))).normalized()
+            palm = across * -sign
+            offset -= (along * GRIP[0] + palm * GRIP[1]) * person.scale
+            if weight == 1:
+                upper, elbow, hand = (person.rest[side + part] for part in ("UpperArm", "LowerArm", "Hand"))
+                reach = ((elbow - upper).length + (hand - elbow).length) * person.scale * .999
+                arm = thing.matrix.translation + offset - shoulder
+                if arm.length > reach:
+                    thing.matrix.translation -= arm.normalized() * (arm.length - reach)
+            wrists.append((side, offset, along, palm))
+        for side, offset, along, palm in wrists:
+            steer(person, side, thing.matrix.translation + offset, along, palm, weight)
+        if weight == 1:
+            # Recomputing the tilt from the solved wrists would move the grips again.
+            self.sheet_pose = (thing, person.clock, thing.matrix)
 
     def middle(self, side):
         """The middle of a hand at this moment, before it goes to any place."""

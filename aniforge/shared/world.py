@@ -32,7 +32,7 @@ def is_vector(value, size, limit=FARTHEST):
     return isinstance(value, list) and len(value) == size and all(is_number(n) and abs(n) <= limit for n in value)
 
 
-def _is_triangle(face, points):
+def is_triangle(face, points):
     if not isinstance(face, list) or len(face) != 3 or any(type(i) is not int or not 0 <= i < len(points) for i in face):
         return False
     a, b, c = [points[i] for i in face]
@@ -58,7 +58,7 @@ def valid_part(form, limit, holes=None):
     links = [{} for _ in points]
     volume = 0.
     for face in faces:
-        if not _is_triangle(face, points):
+        if not is_triangle(face, points):
             return False
         i, j, k = face
         for centre, start, end in ((i,j,k), (j,k,i), (k,i,j)):
@@ -96,7 +96,7 @@ def check_shape(form, number):
             or not isinstance(triangles, list) or (shape != "mesh" and triangles)):
         return [f"Check the points of form {number}. Only sweep has five numbers per point. Only mesh takes triangles."]
     if shape == "mesh":
-        if (not 1 <= len(triangles) <= 48 or not all(_is_triangle(f, points) for f in triangles)
+        if (not 1 <= len(triangles) <= 48 or not all(is_triangle(f, points) for f in triangles)
                 or {v for face in triangles for v in face} != set(range(len(points)))):
             return [f"Mesh {number} needs nondegenerate triangles with zero-based indices using every vertex."]
     elif shape == "sweep":

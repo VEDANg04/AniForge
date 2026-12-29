@@ -121,6 +121,25 @@ def test_an_instrument_is_never_seen_from_its_edge():
 KITE = {"id": "own_kite", "name": "Kite", "who": "asha", "from_start": True, "hold": "sheet"}
 
 
+def test_short_presentation_keeps_action_and_both_grips_in_view():
+    def view(size, side="front"):
+        return [seen(1, "one", size, side)]
+    asked = score(shot("Opening", act(1, "stay"), act(1, "admire"), visible=[1], views=[seen(1, "all", "far", "front", "low", move="rise")]),
+                  shot("Raise it", act(1, "show", to="camera"), visible=[1], views=view("half")),
+                  shot("Smile", act(1, "stay", thing=1), act(1, "nod"), visible=[1], views=view("half","quarter")),
+                  words=["calm","rising","release"])
+    asked[0]["feelings"] = [dict(who="asha", from_act=2, feels="tender", more=[])]
+    before = copy.deepcopy(asked)
+    shots, issues, left = staging.fit(asked, [], [dict(id="asha")], [KITE], (), 7)
+    assert not issues and not left and before == asked
+    assert [s["view"]["size"] for s in shots] == ["far","half","half"]
+    assert shots[0]["view"]["height"] == "level" and shots[0]["view"]["move"] != "rise"
+    assert [s["marks"]["asha"]["yaw"] for s in shots] == [0,0,0]
+    assert all(s["holds"] == {"asha": "own_kite"} for s in shots)
+    assert [a["move"] for s in shots for a in s["actions"] if a["move"] != "stay"] == ["admire","show","nod"]
+    assert shots[0]["faces"][0]["start"] < .2
+
+
 def staged(*shots, words=()):
     made = arc.shape(score(*shots, words=words))
     for raw in made:

@@ -205,7 +205,9 @@ def both(cuts, acts, spans, seconds):
 def fresh(view, before, calm=False, broad=False):
     """A cut to nearly the same picture looks like a mistake, so it goes to another height and round to another side. calm: nothing large happens, so it can also go nearer. broad: from the side nobody would see what somebody plays or holds."""
     same = lambda *keys: all(view.get(key) == before.get(key) for key in keys)
-    if before is not None and calm and same("size", "show", "on") and view["size"] in ("whole", "half"):
+    if before is not None and broad and view["size"] == "half" and not same("side"):
+        return view
+    if before is not None and calm and same("size", "show", "on") and (view["size"] == "whole" or view["size"] == "half" and not broad):
         return {**view, "size": NEARER[view["size"]]}
     if before is None or not same("size") or view["size"] in ("half", "face", "detail") and not same("show", "on"):
         return view  # two people in turn may be seen in the same way
@@ -243,8 +245,15 @@ def pictures(views, acts, spans, seconds, seen, line=None, speaks=None, first=Fa
         mine = [act for act in acts if act["who"] == view["on"]]
         return (view["show"] == "one" or view["show"] == "all" and len(seen) == 1) and (any(act["do"] == "play" for act in mine) or view["on"] in flat and not any(map(_big, mine)))
     for view in ready:
-        if broad(view) and view["side"] in ("side", "behind"):
+        if not broad(view):
+            continue
+        if view["side"] in ("side", "behind"):
             view["side"] = "quarter"
+        # Looking up past a broad object hides the face admiring it.
+        if view["height"] in ("low", "ground") and any(a["do"] == "admire" and a["who"] == view["on"] for a in acts):
+            view["height"] = "level"
+            if view["move"] == "rise":
+                view["move"] = "drift"
     if ready[0]["show"] == "all" and ready[0]["size"] in ("far", "whole") and not blows:  # everybody is seen, but the camera stands where whoever does something is seen from the front
         busy = [act["who"] for act in acts if act["do"] not in ("stay", "look") and act["who"] in seen]
         ready[0]["on"] = ready[0]["on"] if not busy or ready[0]["on"] in busy else busy[0]

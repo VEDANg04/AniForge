@@ -408,11 +408,17 @@ class _Things:
             return self._along_the_street(name, where, count, w, d, h, put, rng)
         faces = name not in ANYHOW or name == "own" and where != "everywhere"
         turn = rng.choice([0, 180]) + rng.uniform(-4, 4) if name in TRAFFIC and space in ("bridge", "platform") else None
+        # The set vocabulary has only one direction per item. A second
+        # direction can survive in the quoted description of a custom prop.
+        region = None
+        if name == "own" and where == "back" and (side := re.search(r"\b(?:back|rear)[ -]+(left|right)\b", row["because"], re.I)):
+            a, b, c, e = _region(self.floor, where, space, h)
+            region = (a, min(b, -w / 2), c, e) if side[1].lower() == "left" else (max(a, w / 2), b, c, e)
         done = 0
         for smaller, part in ((1.0, where), (1.0, "around" if where != "front" else "front"), (.72, "around" if where != "front" else "front")):  # rather somewhere else or a little smaller than not at all
             if done and done >= .5 * count:
                 break
-            for x, y, t in _scatter(self.floor, rng, w * smaller, d * smaller, h * smaller, count - done, part, space, faces, gap=.25 if smaller == 1 and part == where else .08, turn=turn):
+            for x, y, t in _scatter(self.floor, rng, w * smaller, d * smaller, h * smaller, count - done, part, space, faces, gap=.25 if smaller == 1 and part == where else .08, turn=turn, region=region if part == where else None):
                 put(done, x, y, 0, t, size * smaller if isinstance(size, float) or smaller < 1 else size)
                 done += 1
 

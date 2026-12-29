@@ -318,6 +318,64 @@ def build_model(parts):
     return made
 
 
+def set_parts(forms):
+    """Recover a pierced panel only where the matching trim fixes the hole centres.
+
+    A model can describe a bore with two overlapping [x,0,z,r] offsets and a
+    separate ring at their midpoint. Never guess when there is no matching rim.
+    """
+    if not isinstance(forms, list) or len(forms) > place.MOST_FORMS:
+        raise ValueError("Too many parts in the object.")
+
+    def single(part):
+        return part["copies"] == 1 and not part["mirror"] and not part["ring"]
+
+    def holes(panel):
+        centre, size, *cuts = panel["points"]
+        if (not world.is_vector(centre, 3, 4000) or not world.is_vector(size, 3, 4000)
+                or not 2 <= len(cuts) <= 12 or not all(world.is_vector(c, 4, 4000) and c[1] == 0 for c in cuts)):
+            return cuts
+        x, y, z = centre
+        pairs = {}
+        for u, _, v, radius in cuts:
+            pairs.setdefault((v, radius), []).append(u)
+        result = []
+        for (v, radius), offsets in pairs.items():
+            if len(offsets) != 2 or not 0 < abs(offsets[0] - offsets[1]) < 2 * radius:
+                return cuts
+            u = sum(offsets) / 2
+            rims = [f for f in forms if f["shape"] == "ring" and single(f)
+                    and f["points"][0] == [x+u, y, z+v] and f["points"][1][:2] == [radius, size[1]]]
+            if len(rims) != 1:
+                return cuts
+            result.append([u, v, radius])
+        return result
+
+    parts, covered = [], []
+    for form in forms:
+        if form["shape"] == "panel" and single(form) and len(form["points"]) > 2:
+            base = form["points"][:2]
+            covered.append({**form, "shape": "box", "points": base})
+            form = {**form, "points": base + holes(form)}
+        parts.append(form)
+    # The first segment of a radial array may also have been supplied as
+    # a standalone part. Keep one copy, including for diameters that repeat
+    # exactly after a half turn.
+    for i, part in enumerate(parts):
+        if part["shape"] != "tube" or not part["ring"] or part["copies"] <= 1 or any(part["step"]):
+            continue
+        covered.append({**part, "copies": 1, "ring": False})
+        if part["copies"] % 2 == 0 and len(part["points"]) == 2:
+            a, b = part["points"]
+            if world.is_vector(a, 4, 4000) and world.is_vector(b, 4, 4000) and a == [-b[0], -b[1], *b[2:]]:
+                # Each diameter covers two opposing radii. Keep the step
+                # angle by shortening each spoke to half the diameter.
+                if math.hypot(*a[:2]) >= .1:
+                    parts[i] = {**part, "points": [[0, 0, *a[2:]], b]}
+    # An identical solid backing would fill the openings again.
+    return [part for part in parts if part not in covered]
+
+
 def seat_glass(design, forms):
     """Close small clearances on circular glass inserts and seat their painted glints.
 

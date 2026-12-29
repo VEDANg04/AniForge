@@ -68,6 +68,11 @@ def play(actions, seconds, begins=None, holds=None, marks=None, camera="wide_two
                     ahead, _, palm = hand_axes(person, side)
                     hands[side[0] + "h"], hands[side[0] + "palm"] = person.point(f"{side}Hand") + ahead * .07 * size, palm.copy()
                     hands[side[0] + "shoulder"], hands[side[0] + "f"], hands[side[0] + "knee"] = person.point(f"{side}UpperArm"), person.point(f"{side}Foot"), person.point(f"{side}LowerLeg")
+                thing = actor.holder.thing
+                if thing and thing.hold == "sheet":
+                    # Both grips are on the edges, even when the holder is small.
+                    hands["grip_error"] = max((actor.holder.grip(side) - thing.matrix @ (thing.second * sign)).length
+                                              for side, sign in (("left", 1), ("right", -1)))
             pose = actor.poses[n]
             limbs = {part: person.point(part).copy() for part in LIMBS if part in person.places}
             row[name] = {"limbs": {"head": person.head_point().copy(), "chest": person.point("chest").copy(), **limbs}, "head": person.head_point().copy(), "chest": person.point("chest").copy(), "hips": person.point("hips").copy(), "low": min(actor._heights(pose, person.turns, person.places, max(0, min(1, (tipped(pose) - 14) / 26)))) * person.scale, "pose": pose, "size": size, "ahead": actor.heading(n / 24),
@@ -202,11 +207,18 @@ if BODY != "fox":
             fast = max((y["thing"] - x["thing"]).length * 24 for x, y in zip(a, a[1:]))
             check(fast < 13 * max(1, a[0]["size"]), f"{thing_} {what}: it jumps ({fast:.1f} m/s)")
             smooth(frames, 14, f"{thing_} {what}")
-            in_hand = lambda row: min((row[side] - row["thing"]).length for side in ("lh", "rh")) / row["size"]
-            check(in_hand(a[0]) < .30 and in_hand(a[-1]) < .30 and max(map(in_hand, a)) > .7, f"{thing_} {what}: it is {in_hand(a[0]):.2f} m from the hands, then at most {max(map(in_hand, a)):.2f} m and in the end {in_hand(a[-1]):.2f} m")
+            distance = lambda row: min((row[side] - row["thing"]).length for side in ("lh", "rh")) / row["size"]
+            check(max(map(distance, a)) > .7, f"{thing_} {what}: it never leaves the hands")
+            if thing_ == "kite":
+                check(max(a[0]["grip_error"], a[-1]["grip_error"]) < .01, f"kite {what}: a hand missed its edge grip")
+            else:
+                check(max(distance(a[0]), distance(a[-1])) < .30, f"{thing_} {what}: it starts {distance(a[0]):.2f} m from the hands and ends {distance(a[-1]):.2f} m away")
             check(min(row["thing"].z for row in a) > .15 * a[0]["size"], f"{thing_} {what}: it touches the ground")
     for thing_ in ("bread", "cup", "kite"):
         frames, _ = play([("a", "show", .2, {}, None), ("a", "look", 2.0, {"to": "up"}, None)], 3.6, {}, {"a": thing_}, ALONE)
+        if thing_ == "kite":
+            error = max(row["a"]["grip_error"] for row in frames)
+            check(error < .01, f"show and look with kite: a hand missed its edge grip by {error:.3f} m")
         check(frames[-1]["a"]["thing"].z > .95 * height, f"show and look with {thing_}: it comes down to {frames[-1]['a']['thing'].z:.2f} m")
     frames, _ = play([("a", "lose", .3, {"to": "away"}, None), ("b", "catch", .85, {}, "a")], 2.6, {}, {"a": "bread"})
     check((frames[-1]["a"]["thing"] - frames[-1]["b"]["rh"]).length < .3, "lose: the other one does not catch it")

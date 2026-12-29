@@ -254,7 +254,7 @@ def _touches(acts, actions):
             if ACTIONS[act["do"]]["kind"] == "together" and ACTIONS[act["do"]].get("contact") for n, (_, _, end) in _spans([act], actions).items()}
 
 
-def places(kind, distance, front, bodies, acts, behind=False):
+def places(kind, distance, front, bodies, acts, behind=False, flat=()):
     """Where everybody stands at the start of a shot. The first character of the film is always on the left, so nobody jumps from side to side.
 
     kind: facing, side_by_side, one_behind_the_other or back_to_back. front: who is ahead. behind: somebody alone is seen from the back, and looks into the place."""
@@ -268,7 +268,10 @@ def places(kind, distance, front, bodies, acts, behind=False):
         first = next((a["how"].get("to") for a in acts if a["who"] == name), None)
         sign = {"left": -1, "right": 1}.get(first, sign)  # already turned to where they look or go
         side = bodies[name].posture in ("lie_back", "lie_front") or any(move["kind"] in ("air", "attack", "defence", "reaction") or move.get("ends") in ("lie_back", "lie_front") or move.get("loses") for move in moves)
-        return {name: {"x": round(-sign * far / 2, 2), "y": 0, "yaw": sign * (82 if far else 144 if behind else 74 if side else 42)}}
+        # Keep the front of a stationary presenter's prop facing the audience.
+        facing = name in flat and kind == "facing" and not any(a["how"].get("to") in ("left", "right") for a in acts)
+        yaw = 82 if far else 144 if behind else 74 if side else 0 if facing else 42
+        return {name: {"x": round(-sign * far / 2, 2), "y": 0, "yaw": sign * yaw}}
     marks = {}
     for n, name in enumerate(names):
         sign = -1 if n == 0 else 1
@@ -531,7 +534,8 @@ def _filmed(raw, played, acts, spans, seconds, bodies, distance, line, speaks, b
     told = {**last["view"], "on": last.get("focus_on")} if last and "view" in last else None
     cuts = pictures(raw["views"], acts, spans, seconds, list(bodies), line and line["who"], speaks, last is None and opening, told, over, unseen, raw.get("tension"), touches, slow, played["flat"])
     alone = len(bodies) == 1 and cuts[0][2]["side"] == "behind"
-    shared = {"begins": played["begins"], "marks": places(raw["stand"], distance, raw.get("first"), bodies, played["actions"], alone), **{key: played[key] for key in ("holds", "visible") if played[key]}}
+    marks = places(raw["stand"], distance, raw.get("first"), bodies, played["actions"], alone, played["flat"])
+    shared = {"begins": played["begins"], "marks": marks, **{key: played[key] for key in ("holds", "visible") if played[key]}}
     out, ends = [], [at for at, _, _ in cuts[1:]] + [max(seconds, cuts[-1][0] + .5)]
     flying = [(one, spans.get(one.get("from_act"), (0.0,))[0]) for one in raw.get("shows", ())]  # what flies begins with an action, or with the shot
     calm = max(range(len(cuts)), key=lambda n: (cuts[n][2]["show"] not in PARTS and cuts[n][2]["size"] in ("face", "half", "whole"), ends[n] - cuts[n][0]))  # the focus moves in one picture only: the longest that shows somebody
@@ -576,6 +580,21 @@ def _voice(actions, speaker):
     return round(shout["start"] + .32 if shout else min(start, 3.2), 2)
 
 
+def _without_pause(shot):
+    """Trim an empty beat before its action, retaining cue numbers for that action."""
+    acts = shot["acts"]
+    for n, (act, following) in enumerate(zip(acts, acts[1:]), 1):
+        if (act["do"] != "stay" or act.get("thing") or act["who"] != following["who"]
+                or following["when"] != "then" or act["when"] != "then"):
+            continue
+        shorter = {**shot, "acts": acts[:n-1] + acts[n:]}
+        for group in ("views", "feelings", "shows"):
+            if group in shot:
+                shorter[group] = [{**row, "from_act": row["from_act"] - 1} if (row.get("from_act") or 0) > n else row
+                                  for row in shot[group]]
+        return shorter
+
+
 def fit(score, lines, characters, things, animals, limit):
     """The same scene in the time that there is: first everybody is a little quicker, then the shots go that matter least, and at last every shot has only one picture.
 
@@ -592,7 +611,11 @@ def fit(score, lines, characters, things, animals, limit):
                 return shots, problems, out
         weight = lambda n: (score[n]["line"] is not None, any(ACTIONS[act["do"]]["kind"] not in ("acting", "whole") for act in score[n]["acts"]), len(score[n]["acts"]))
         spare = [n for n in range(1, len(score) - 1) if score[n]["line"] is None and score[n].get("tension") != "peak"]  # the big moment goes last of all
-        if spare:
+        # A pause costs less to lose than the gesture or the shot it introduces.
+        pause = next(((i, shorter) for i, shot in enumerate(score) if (shorter := _without_pause(shot))), None)
+        if pause:
+            score[pause[0]] = pause[1]
+        elif spare:
             score.pop(min(spare, key=weight))
             out += 1
         elif any(len(shot["views"]) > 1 or any(act.get("slow") for act in shot["acts"]) for shot in score):  # a look before and after takes time, and so does slow motion

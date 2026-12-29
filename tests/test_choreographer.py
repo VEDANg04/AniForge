@@ -110,6 +110,17 @@ def moves(one, who=None):
     return [a["move"] for a in one["actions"] if who in (None, a["who"]) and not goes_on(a)]
 
 
+def test_an_ordinary_prop_does_not_emit_power_waves_without_a_cue():
+    wave = flying("Reflection", "ring", "waves", "thing")
+    answer = {**ANSWER, "own_effects": [wave, flying("Sparks", "spark", "bursts", "thing")]}
+    def shown(idea):
+        _, film = script(idea=idea, scene=answer)
+        return {e["effect"]["shape"] for s in film["shots"] for e in s.get("shows", [])}
+    assert shown(SCENE) == {"spark"}
+    assert shown(SCENE + " The sword emits waves of light.") == {"ring", "spark"}
+    assert shown(SCENE + " The sword emits rings of light.") == {"ring", "spark"}
+
+
 def test_every_shot_of_the_director_is_in_the_film_and_in_its_order():
     api, film = script()
     assert len(film["scenes"]) == 6 and [one["line"] for one in film["scenes"]] == [None, "line_01", None, None, "line_02", None]

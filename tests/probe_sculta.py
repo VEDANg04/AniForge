@@ -1,12 +1,18 @@
 """Build the baked geometry without loading the application or native generator."""
 import json
 import sys
+from itertools import product
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1] / "aniforge"
 sys.path[:0] = [str(root / "blender"), str(root / "shared")]
 import bpy
 import numpy as np
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Vector
+from design import blank
+from render_job import words_and_moves
+from shoot import Shot, Studio
 import look
 import scenery
 import surroundings
@@ -15,7 +21,7 @@ from performance import details
 from world import check_thing
 from formats import check_setting
 
-setting, held = json.loads(Path(sys.argv[-1]).read_text(encoding="utf-8"))
+setting, held, sheet = json.loads(Path(sys.argv[-1]).read_text(encoding="utf-8"))
 assert not check_setting(setting) and not check_thing(held)
 scene = bpy.context.scene
 look.use_style("cel", scene, setting["art"])
@@ -39,6 +45,9 @@ assert fine.count() > surroundings.own(parts, row, "preview").count()
 assert np.allclose(np.subtract(*fine.limits()[::-1]), [.28,.06,1.7])
 hard = np.ptp(fine.parts[0][0], axis=0)
 assert np.isclose(hard[0] / hard[2], 32/24)
+fin = dict(shape="plate", points=[[0,-4,7], [0,4,7], [0,0,12]], copies=1, step=[0,0,0],
+           ring=False, mirror=False, paint="metal", colour="#805020")
+assert np.allclose(np.ptp(surroundings.own([fin], dict(row, width=.03, depth=.08, height=.05)).parts[0][0], axis=0), [.03,.08,.05])
 paints = scenery.set_paint.paints(scenery.mood_of(setting, setting["sun"]))
 mesh = kit.mesh("plate", paints)
 assert not mesh.validate() and mesh.attributes.get("tint")
@@ -46,4 +55,38 @@ gear = Thing(held, scene.collection)
 assert abs(gear.high[2] - .18) < .001 and gear.root.children
 details(scene.collection, dict(kind="bridge", set=setting, objects={"gauge": [1, 2, .1]}, models={"gauge": held["forms"]}))
 assert bpy.data.objects["gauge"].children and bpy.data.objects["gauge"].location.x == 1
+
+# A push towards the face must still frame the raised object, both hands on the rim.
+design = blank(stance="person", like="human", covering="skin", outfit="jacket", body="woman", size=1.65)
+actor = dict(id="a", name="A", source=dict(type="design", design=design))
+studio = Studio(dict(mode="still", resolution=[640,360], fps=24, characters=[actor], things=[sheet]), root)
+view = dict(show="one", size="half", side="front", height="level", lens="normal", tilt="none", move="push_in")
+action = dict(who="a", move="show", target=None, start=.11, how=dict(to="camera", manner="proud", seconds=1.35))
+shot = dict(id="show", frames=43, actions=[action], camera="push_in_gentle", view=view, focus=["a"],
+            marks={"a": dict(x=0, y=0, yaw=0)}, begins={"a": "stand"}, holds={"a": sheet["id"]},
+            effects=[], seed=7, strength=.7, line=None, line_start=.2, mouth=None, direction=None)
+take = Shot(studio, shot, words_and_moves())
+holder = take.actors["a"].holder
+rim = holder.thing
+for n in range(shot["frames"]):
+    take.frame(n)
+    for side, sign in (("left", 1), ("right", -1)):
+        assert (holder.grip(side) - rim.matrix @ (rim.second * sign)).length < .01
+    for p in product(*zip(rim.low, rim.high)):
+        x, y, z = world_to_camera_view(studio.scene, studio.camera, rim.matrix @ Vector(p))
+        assert z > 0 and 0 < x < 1 and 0 < y < 1, (n, x, y, z)
+take.remove()
+
+admire = dict(action, move="admire", how=dict(to="down", manner="soft", seconds=1.5))
+wide = dict(view, size="far", lens="wide", move="drift")
+take = Shot(studio, dict(shot, view=wide, actions=[admire]), words_and_moves())
+actor = take.actors["a"]
+for n in range(shot["frames"]):
+    take.frame(n)
+    rim = actor.holder.thing
+    head = world_to_camera_view(studio.scene, studio.camera, actor.person.head_point())
+    top = world_to_camera_view(studio.scene, studio.camera, rim.matrix @ Vector((0, rim.high[1], 0)))
+    assert head.y > top.y + .02, (n, head.y, top.y)
+    assert studio.camera.location.z < actor.person.head_point().z, "A chest hidden by a held rim should not force an overhead shot."
+take.remove()
 print("SCULTA_OK")

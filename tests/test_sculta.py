@@ -13,7 +13,7 @@ from aniforge.app.direction import compile_cut
 from aniforge.config import write_json
 from aniforge.sarvam import choreographer, director, set_designer
 from aniforge.sarvam.client import UncertainCharge
-from aniforge.shared import formats, place, world
+from aniforge.shared import formats, layout, place, world
 from aniforge.shared.design import blank
 from aniforge.shared.job import build_job, design_inputs
 from test_choreographer import Fake, _in_blender, SCENE, STORY
@@ -30,6 +30,49 @@ FRAME = dict(shape="frame", points=[[2, 3, 4], [16, 1, 21], [14, 0, 19]])
 RIM = dict(shape="ring", points=[[0, 0, 10], [9, 2, 6.5]])
 ANSWER = dict(two_hands=False, second=[0, 0, 0], end=[0, 0, 18],
               forms=[dict(GEAR, finish="metal", copies=1, step=[0, 0, 0], triangles=[])])
+
+
+@native
+def test_matched_trim_recovers_two_bores_without_filling_them():
+    panel = dict(PLATE, points=[[0,0,12], [7,1,12], [-1,0,-6,4], [1,0,-6,4], [-1,0,6,4], [1,0,6,4]])
+    backing = dict(panel, shape="box", points=panel["points"][:2])
+    trim = [dict(PLATE, shape="ring", points=[[0,0,z], [4,1,3]]) for z in (6,18)]
+    source = [backing, panel, *trim]
+    before = deepcopy(source)
+    # Missing or ambiguous trim must not silently change a malformed design.
+    for invalid in (source[:-1], [*source, trim[0]]):
+        with pytest.raises(ValueError):
+            sculta.bake(sculta.set_parts(invalid))
+    api = Fake(own={"forms":source})
+    forms = set_designer.build_own(api, SET, "Lookout")
+    assert source == before and len(api.asked) == 1 and not place.check_forms(forms)
+    assert len(forms) == 3 and world.valid_part(forms[0], 4000, holes=2)
+    assert all(world.valid_part(rim, 4000, holes=1) for rim in forms[1:])
+
+
+def test_radial_repeat_and_triangular_fin():
+    single = dict(PLATE, shape="tube", points=[[0,-8,7,.4], [0,8,7,.4]])
+    array = dict(single, copies=6, ring=True)
+    fin = dict(PLATE, shape="plate", points=[[0,-4,7], [0,4,7], [0,0,12]])
+    made = sculta.set_parts([single, array, fin])
+    assert made == [dict(array, points=[[0,0,7,.4], [0,8,7,.4]]), fin]
+    assert not place.check_forms(made)
+    assert place.check_forms([dict(fin, points=[*fin["points"][:2], [0,0,7]])])
+    assert sculta.set_parts([dict(array, copies=5)]) == [dict(array, copies=5)]
+    for untouched in (dict(array, step=[0,0,1]), dict(array, points=[[0,-8,7,.4], [0,"8",7,.4]])):
+        assert sculta.set_parts([untouched]) == [untouched]
+    assert array["points"][0][1] == -8
+
+
+def test_named_back_props_keep_the_requested_side_and_sheet_grips_change_cache_keys():
+    for side, sign in (("left", -1), ("right", 1)):
+        row = dict(SET, where="back", because=f"An instrument at the rear {side}")
+        setting = set_designer.settle(answer("roof", things=[], own=[row]), row["because"])
+        spot, = [s for s in layout.arrange(layout.whole(setting)) if s["group"] == "own"]
+        assert spot["x"] * sign > 0 and spot["y"] > 0
+    project = dict(things=[dict(id="own_map", hold="sheet")], shots=[dict(holds={"a":"own_map"})])
+    assert design_inputs(project) != design_inputs(dict(project, shots=[{}]))
+    assert design_inputs(dict(shots=[dict(actions=[dict(move="catch", how=dict(loose=True))])])) != design_inputs({})
 
 
 def test_no_program_uses_original_vocabulary(tmp_path, monkeypatch):
@@ -325,7 +368,10 @@ def test_local_prop_survives_save_move_and_rebuild(tmp_path, monkeypatch):
 def test_real_blender_builds_both_types_without_executable(tmp_path):
     setting, notes = set_designer.design(Fake(set=answer(own=[SET]), own={"forms": [PLATE]}), "A tide gauge")
     held = choreographer.build_thing(Fake(thing=ANSWER), ORDER, notes)
+    rim = dict(ANSWER["forms"][0], shape="ring", points=[[0,0,0], [22,1,19]])
+    upright = dict(ANSWER, forms=[rim], second=[21,0,0], end=[-21,0,0], two_hands=True)
+    sheet = choreographer.build_thing(Fake(thing=upright), dict(ORDER, hold="sheet"), notes)
     assert not notes
-    write_json(tmp_path / "parts.json", [setting, held])
+    write_json(tmp_path / "parts.json", [setting, held, sheet])
     done, _ = _in_blender("probe_sculta.py", tmp_path / "parts.json")
     assert done.returncode == 0 and "SCULTA_OK" in done.stdout, done.stdout + done.stderr
