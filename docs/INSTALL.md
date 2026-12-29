@@ -8,15 +8,18 @@ Download AniForge from [GitHub Releases](https://github.com/byte-banditt/AniForg
 
 | System | File | Blender |
 | --- | --- | --- |
-| Windows 10 or 11, x64 | [AniForge-0.2.1-windows-x64.exe](https://github.com/byte-banditt/AniForge/releases/download/windows-v0.2.1/AniForge-0.2.1-windows-x64.exe) | [5.3.1](https://download.blender.org/release/Blender5.3/) |
+| Windows 10 or 11, x64 | [AniForge-0.2.2-windows-x64.exe](https://github.com/byte-banditt/AniForge/releases/download/windows-v0.2.2/AniForge-0.2.2-windows-x64.exe) | [5.3.1](https://download.blender.org/release/Blender5.3/) |
 | Mac with Apple silicon, macOS 14.4 or later | `…-mac-apple-silicon.dmg` | [5.3.1](https://download.blender.org/release/Blender5.3/) in Applications |
 | Mac with an Intel processor, macOS 14.4 or later | `…-mac-intel.dmg` | [4.5 LTS](https://download.blender.org/release/Blender4.5/) in Applications. Newer versions do not run on these Macs |
 | 64-bit Linux, Ubuntu 22.04 or of the same age | `…-linux-x86_64.AppImage` | [5.3.1](https://download.blender.org/release/Blender5.3/), unpacked in the home folder, in Downloads or in `/opt` |
 
 ### Windows
 
-1. Download the installer above. Windows may flag it because it is unsigned.
-2. In PowerShell, run `Get-FileHash .\AniForge-0.2.1-windows-x64.exe` in the download folder. Compare the result with the [release checksum](https://github.com/byte-banditt/AniForge/releases/download/windows-v0.2.1/AniForge-0.2.1-windows-x64.exe.sha256).
+> [!WARNING]
+> **The Windows installer is unsigned.** Microsoft Defender SmartScreen may warn or show “Unknown publisher”. A matching SHA-256 confirms that the file matches the published download. It cannot verify the publisher's identity.
+
+1. Download the installer from the [Windows 0.2.2 release](https://github.com/byte-banditt/AniForge/releases/tag/windows-v0.2.2).
+2. In PowerShell, run `Get-FileHash .\AniForge-0.2.2-windows-x64.exe` in the download folder. Compare the result with the [release checksum](https://github.com/byte-banditt/AniForge/releases/download/windows-v0.2.2/AniForge-0.2.2-windows-x64.exe.sha256). If they differ, do not run the file.
 3. Run the installer and open **AniForge** from Start. Python and Qt are included. Settings and the optional API key stay in `%LOCALAPPDATA%\AniForge`, outside the program directory.
 
 ### Sarvam preview voices

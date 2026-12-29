@@ -17,6 +17,8 @@ Only the [newest release](https://github.com/byte-banditt/AniForge/releases/late
 - Code written by a model is never run. Answers are checked against catalogues and limits.
 - The tools that build installers search them for keys and private names, and stop if they find one.
 
-The installers for Mac and Windows are not signed with a paid certificate yet, so the system warns you at the first start. Download them only from this repository or from [aniforge-app.vercel.app](https://aniforge-app.vercel.app), and compare the SHA-256 on the website.
+The Windows installer is unsigned. Microsoft Defender SmartScreen may warn or show “Unknown publisher”. Follow the [Windows checksum instructions](docs/INSTALL.md#windows) and do not run a file whose SHA-256 differs from the release. A matching hash cannot verify publisher identity.
+
+Mac installers may also trigger a first-launch warning. Download installers only from [GitHub Releases](https://github.com/byte-banditt/AniForge/releases) or [aniforge-app.vercel.app](https://aniforge-app.vercel.app).
 
 [What is sent to online services](docs/GUIDE.md#privacy-and-safety)
