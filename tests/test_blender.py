@@ -9,6 +9,7 @@ import pytest
 from aniforge import config
 from aniforge.app.blender import Blender, BlenderError, command
 from aniforge.shared.job import build_job
+from aniforge.shared.timing import render_batches
 
 HERE = Path(__file__).parent
 SAMPLE = HERE.parent / "aniforge/shared/sample_project"
@@ -27,6 +28,51 @@ def test_missing_pieces_are_explained(tmp_path):
     (tmp_path / "blender").write_text("")
     with pytest.raises(BlenderError, match="missing from this copy"):
         Blender(tmp_path / "blender", tmp_path / "none.py").run()
+
+
+def hd_job():
+    shots = [dict(id=f"s{i}", frames=n, story_time=i, direction_notes={})
+             for i,n in enumerate((52, 120, 68, 84, 175, 50))]
+    shots[2]["direction_notes"] = {"positions_from": "s1"}
+    shots[4]["direction_notes"] = {"rubble_from": ["s3"]}
+    return dict(shots=shots[::-1], render=[s["id"] for s in shots], mode="preview", resolution=[1920,1080])
+
+
+def test_hd_director_batches_preserve_shot_boundaries_selection_and_story_order():
+    job = hd_job()
+    assert render_batches(job) == [{"s0","s1","s2"}, {"s3"}, {"s4","s5"}]
+    assert render_batches(dict(job, render=["s4","s2"])) == [{"s2"}, {"s4"}]
+    for changes in (dict(mode="still"), dict(resolution=[640,360])):
+        assert render_batches(dict(job, **changes)) == [set(job["render"])]
+    del job["shots"][0]["direction_notes"]
+    assert render_batches(job) == [set(job["render"])]
+
+
+@pytest.mark.parametrize("interruption", ["stop", "changed", "failed", None])
+def test_batch_runner_keeps_one_manifest_and_honours_stop(tmp_path, monkeypatch, interruption):
+    manifest = tmp_path / "job.json"
+    manifest.write_text(json.dumps(hd_job()))
+    runner = Blender(Path(__file__))
+    calls = []
+
+    def launch(args, on_event):
+        calls.append(args)
+        if interruption == "stop":
+            runner.stop()
+        elif interruption == "changed":
+            manifest.write_text("{}")
+        elif interruption == "failed":
+            raise BlenderError("Failed.")
+
+    monkeypatch.setattr(runner, "_run", launch)
+    if interruption:
+        with pytest.raises(BlenderError, match={"stop":"Stopped", "changed":"changed", "failed":"Failed"}[interruption]):
+            runner.run(tmp_path)
+        assert calls == [("--batch", 0, tmp_path)]
+    else:
+        runner.run(tmp_path)
+        assert calls == [("--batch", i, tmp_path) for i in range(3)]
+        assert json.loads(manifest.read_text()) == hd_job()
 
 
 @real
@@ -63,3 +109,28 @@ def test_real_blender_can_be_stopped(tmp_path):
     with pytest.raises(BlenderError, match="Stopped"):
         blender.run(on_event=lambda e: threading.Thread(target=blender.stop).start())
     assert time.time() - started < 30
+
+def test_stop_survives_preparation(tmp_path, monkeypatch):
+    runner = Blender(Path(__file__))
+    runner.stop()
+    monkeypatch.setattr(runner, "_run", lambda *args: pytest.fail("started after Stop"))
+    with pytest.raises(BlenderError, match="Stopped"):
+        runner.run(tmp_path)
+
+
+@pytest.mark.parametrize("stop,expected", [(False, 2), (True, 1)])
+def test_full_quality_restart_can_be_cancelled(tmp_path, monkeypatch, stop, expected):
+    from aniforge.app.blender import render_movie
+    runner = Blender(Path(__file__))
+    calls = []
+    manifest = tmp_path / "job.json"
+    manifest.write_text('{"mode":"final"}')
+
+    def fail(*args, **kwargs):
+        calls.append(manifest.read_bytes())
+        raise BlenderError("out of memory")
+
+    monkeypatch.setattr(runner, "run", fail)
+    with pytest.raises(BlenderError, match="Stopped" if stop else "Retry to resume"):
+        render_movie(runner, tmp_path, {"mode":"final"}, lambda event: runner.stop() if stop else None)
+    assert calls == [manifest.read_bytes()] * expected

@@ -133,7 +133,17 @@ def test_finished_shots(store):
     folder.mkdir(parents=True)
     assert store.finished(job) == set()  # half finished
     (folder / "done.json").write_text("{}")
+    assert not store.finished(job)
+    from aniforge.shared.render_cache import write_record, fingerprint, finish_shot
+    from aniforge.blender.moves import VERSION
+    for i in range(shot["frames"]):
+        (folder / f"{i+1:04}.png").write_bytes(b"test")
+    images = {p.name: fingerprint(p) for p in folder.glob("*.png")}
+    write_record(folder / "frames.json", dict(key=shot["key"], moves=VERSION, images=images))
+    finish_shot(folder, shot, VERSION, footsteps=[], debris=[], positions={})
     assert store.finished(job) == {shot["id"]}
+    (folder / "0001.png").write_bytes(b"corrupt")
+    assert not store.finished(job)
 
 
 def test_new_project_folders_do_not_collide(tmp_path):

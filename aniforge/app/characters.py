@@ -5,7 +5,7 @@ import shutil
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtWidgets import QCheckBox, QColorDialog, QFileDialog, QGridLayout, QInputDialog, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QColorDialog, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from ..config import write_json
 from ..sarvam import director
@@ -40,10 +40,19 @@ class Card(Panel):
         self.box.setSpacing(0)
         self.picture, below = Poster(), QWidget()
         below.setObjectName("clear")  # otherwise it covers the round corners
-        self.box.addWidget(self.picture)
-        self.box.addWidget(below, 1)
-        self.box = QVBoxLayout(below)
-        self.box.setContentsMargins(16, 14, 16, 16)
+        work = QHBoxLayout()
+        work.setSpacing(12)
+        self.box.addLayout(work)
+        self.picture.setFixedHeight(394)
+        work.addWidget(self.picture, 1, Qt.AlignmentFlag.AlignTop)
+        below.setFixedWidth(432)
+        work.addWidget(below)
+        area, self.box = page.scrolling()
+        area.setFixedHeight(414)
+        aside = QVBoxLayout(below)
+        aside.setContentsMargins(0, 0, 0, 0)
+        aside.addWidget(area)
+        self.box.setContentsMargins(6, 10, 12, 12)
         self.box.setSpacing(10)
         self.name = QLineEdit()
         self.name.editingFinished.connect(lambda: self.name.text().strip() and self.change(name=self.name.text().strip()))
@@ -441,6 +450,6 @@ class CharactersPage(Page):
                 card.deleteLater()
             self.cards = {i: Card(self, i) for i in ids}
             for index, card in enumerate(self.cards.values()):
-                self.holder.addWidget(card, index // 2, index % 2)
+                self.holder.addWidget(card, index, 0)
         for card in self.cards.values():
             card.fill()

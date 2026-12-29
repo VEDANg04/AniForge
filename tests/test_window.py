@@ -2,7 +2,6 @@
 
 import json
 import os
-import stat
 import sys
 import time
 
@@ -281,8 +280,8 @@ def test_idea_to_script(qt, window, monkeypatch):
     assert "could not turn this idea into a script" in str(window.failures[-1]) and window.store.project["shots"] == film["shots"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for Blender is a shell script")
 def test_missing_voices_then_a_video(qt, window, monkeypatch, tmp_path):
+    monkeypatch.setattr("aniforge.app.window.available_mb", lambda: 8000)  # Exercise movie output even on a busy host.
     window.store.apply({**window.store.project, "lines": [{**l, "take": None} for l in window.store.project["lines"]]})
     window.show_page("Export")
     page = window.pages["Export"]
@@ -291,8 +290,8 @@ def test_missing_voices_then_a_video(qt, window, monkeypatch, tmp_path):
     wait(qt, window)
     assert window.store.lines_without_voice() == [] and page.preview.isEnabled()
 
-    fake = tmp_path / "blender"
-    (tmp_path / "fake.py").write_text("""
+    fake = tmp_path / "fake.py"
+    fake.write_text("""
 import json, sys
 from pathlib import Path
 folder = Path(sys.argv[-1]); job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
@@ -302,11 +301,10 @@ for shot in job["shots"]:
     place.mkdir(parents=True); (place / "done.json").write_text("{}")
     print("ANIFORGE " + json.dumps({"event": "shot_done", "shot": shot["id"], "reused": False}), flush=True)
 (folder / "out" / job["mode"] / "film.mp4").write_bytes(b"x")
+print("ANIFORGE " + json.dumps({"event": "film_done"}), flush=True)
 """)
-    fake.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tmp_path}/fake.py" "$@"\n')
-    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-    config.save_settings(blender=str(fake))
-    monkeypatch.setattr(launcher.Blender.__init__, "__defaults__", (fake,))
+    config.save_settings(blender=sys.executable)
+    monkeypatch.setattr(launcher, "command", lambda executable, script, *args: [str(executable), str(fake), *map(str, args)])
     page.render_film("preview")
     wait(qt, window)
     assert window.failures == [] and page.film.is_file() and window.store.film_is_current()
@@ -665,13 +663,19 @@ def test_nothing_moves_when_the_system_asks_for_less_motion(qt, window, monkeypa
     assert window.wipe.isHidden() and not window.next_button.timer.isActive() and not window.pages["Idea"].hero.playing
 
 
-def test_a_finished_film_starts_and_a_refresh_does_not_stop_it(qt, window):
+@pytest.mark.parametrize("reduced", [False, True])
+def test_a_finished_film_starts_and_a_refresh_does_not_stop_it(qt, window, monkeypatch, reduced):
+    monkeypatch.setattr("aniforge.app.export.calm", lambda: reduced)
     window.store.place()
     film = window.store.job_folder / "out/preview/film.mp4"
     film.parent.mkdir(parents=True)
     film.write_bytes((ART / "trailer.mp4").read_bytes())
     page = window.pages["Export"]
     page.show_film("preview")
+    if reduced:
+        QTest.qWait(250)
+        assert not page.stage.playing and not page.player.position()
+        page.play_or_pause()
     window.refresh()  # comes right after a render, before the film is open
     end = time.time() + 10
     while page.player.position() < 200 and time.time() < end:
@@ -1323,3 +1327,128 @@ def test_sound_audition_stereo_and_accept_without_changes(qt, monkeypatch):
     assert editor.value() == settings
     editor.accept()
     assert sink.stopped and not editor.buffer.isOpen()
+
+def test_mixed_workflow_keeps_dirty_edit_and_one_worker(qt, window, monkeypatch):
+    import threading
+    from copy import deepcopy
+    from PySide6.QtWidgets import QListWidget
+    from aniforge.app.review import Review
+    from aniforge.app.direction import interview
+    from test_local_director import Offline
+    monkeypatch.setattr("aniforge.app.review.draw_captions", lambda *a: None)
+    monkeypatch.setattr("aniforge.app.review_dialog.calm", lambda: True)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Cancel)
+    project = deepcopy(window.store.project)
+    r = Review(window.home, window.store)
+    r.start(dict(interview("Uma meets Aria. Aria waves.", ["en-IN"]), delegated=True), "OFFLINE TEST FIXTURE")
+    r.prepare()
+    r.approve_plan()
+    r.render(Offline())
+    window.refresh()
+    window.pages["Idea"].resume.click()
+    editor = window.director
+    assert window.stack.currentWidget() is editor and window.next_step().name == "local"
+    player = editor.player
+    panels = editor.body.findChild(QListWidget)
+    duration = editor.body.findChild(QSpinBox)
+    duration.setValue(55)
+    panels.setCurrentRow(1)
+    assert panels.currentRow() == 0 and duration.value() == 55 and "Unsaved" in window.saved.text()
+    window.show_page("Shots")
+    window.step(window.store.undo)
+    window.open_store(lambda: pytest.fail("made a new store before resolving unsaved changes"))
+    window.close()
+    assert editor is window.director and window.isVisible()
+    stop = threading.Event()
+    window.run("Preparation", lambda tell: stop.wait(5), lambda result: None, stop=stop.set)
+    assert not window.worker.start("Second", None, None, None)
+    assert window.stop_button.isVisible() and window.stop_button.isEnabled()
+    window.new_project()
+    window.refresh()
+    window.stop_button.click()
+    wait(qt, window)
+    assert stop.is_set() and editor.player is player and duration.value() == 55
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Discard)
+    window.screenplay.click()
+    assert window.director is None and window.store.project == project
+    assert window.next_step().name != "local"
+
+
+def test_retimed_comparison_uses_visible_revision(qt, window, monkeypatch):
+    from copy import deepcopy
+    from PySide6.QtWidgets import QListWidget
+    from aniforge.app.review import Review
+    from aniforge.app.direction import interview
+    from test_local_director import Offline
+    monkeypatch.setattr("aniforge.app.review.draw_captions", lambda *a: None)
+    monkeypatch.setattr("aniforge.app.review_dialog.calm", lambda: True)
+    r = Review(window.home, window.store)
+    r.start(dict(interview("Ida nods. Leo smiles.", ["en-IN"]), delegated=True), "OFFLINE TEST FIXTURE")
+    plan = r.prepare()
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    old = deepcopy(r.data)
+    new = deepcopy(plan)
+    new["shots"][0]["frames"] += 16
+    r.render(Offline(), proposal=new)
+    d = window.open_director(r)
+    for title, view, index in (("Before", old, 1), ("After", r.data["proposal"], 0)):
+        next(b for b in d.body.findChildren(QPushButton) if b.text() == title).click()
+        d.position(round((plan["shots"][0]["frames"]+3)*1000/24))
+        assert d.body.findChild(QListWidget).currentRow() == index
+        assert d.body.findChild(QSpinBox).value() == view["plan"]["shots"][index]["frames"]
+        assert d.scrub.maximum()+1 == view["board"]["frames"]
+        assert d.theatre.film[0] == r.media(view["board"])
+    window.screenplay.click()
+    assert Review(window.home, window.store).data["proposal"]["plan"] == new
+    window.pages["Idea"].resume.click()
+    d = window.director
+    next(b for b in d.body.findChildren(QPushButton) if b.text() == "Discard changes").click()
+    assert d.review.data == old
+
+def test_independent_effect_and_paid_take_survive_uncertain_word_check(qt, window, monkeypatch):
+    from aniforge.sarvam.client import UncertainCharge
+    store = window.store
+    project = director.change_line(store.project, "line_04", text="[growl]", meaning="[growl]")
+    store.apply(dict(project, lines=[dict(line, take=None) for line in project["lines"]]))
+    checks = []
+
+    def uncertain(*args, **kwargs):
+        checks.append(True)
+        raise UncertainCharge("Check account usage before retrying.")
+
+    monkeypatch.setattr(window._sarvam, "listen", uncertain)
+    window.pages["Export"].speak_all()
+    wait(qt, window)
+    assert checks == [True] and "recording kept" in window.failures[-1]
+    assert formats.chosen_take(store.line("line_04"))["effect"] == "growl"
+    take = formats.chosen_take(store.line("line_02"))
+    assert take["check"]["ok"] is None
+    original = store.folder / take["file"]
+    backup = original.read_bytes()
+    original.write_bytes(backup[:-2] + b"xx")
+    with pytest.raises(ValueError, match="selected take changed"):
+        store.build("final")
+    original.write_bytes(backup)
+    store.prepare_render()
+    assert formats.chosen_take(store.line("line_02"))["id"] == take["id"]
+
+
+def test_failed_save_keeps_existing_destination(qt, window, tmp_path, monkeypatch):
+    from aniforge.app import export
+    film = window.store.job_folder / "out/final/film.mp4"
+    film.parent.mkdir(parents=True)
+    film.write_bytes(b"current film")
+    destination = tmp_path / "prior.mp4"
+    destination.write_bytes(b"previous film")
+    monkeypatch.setattr(export.QFileDialog, "getSaveFileName", lambda *args: (str(destination), ""))
+
+    def full(source, part):
+        part.write_bytes(b"partial")
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(export.shutil, "copyfile", full)
+    window.pages["Export"].save_film()
+    assert window.failures and destination.read_bytes() == b"previous film"
+    assert film.read_bytes() == b"current film"

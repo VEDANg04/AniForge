@@ -15,6 +15,28 @@ def staging_sources(notes):
     marks = notes.get("positions_from")
     return sources + (marks,) if marks and marks not in sources else sources
 
+
+def render_batches(job):
+    """Partition long HD director renders at shot boundaries, in story order.
+
+    The timeline and all of its dependencies stay in the original job. Each
+    process only limits which of the requested shots it draws.
+    """
+    wanted = set(job["render"])
+    shots = [s for s in job["shots"] if s["id"] in wanted]
+    if (job["mode"] == "still" or job["resolution"][0] < 1920
+            or not all("direction_notes" in s for s in shots)):
+        return [wanted]
+    batches, count = [set()], 0
+    for shot in sorted(shots, key=lambda s: s.get("story_time", 0)):
+        # Release EEVEE and baked drawing data about every ten seconds.
+        if count and count + shot["frames"] > 240:
+            batches.append(set())
+            count = 0
+        batches[-1].add(shot["id"])
+        count += shot["frames"]
+    return batches
+
 # These are elapsed seconds relative to contact, measured at normal action speed.
 WRIST_BEATS = {
     "gaze": (("find", -.57), ("soften", .67)),

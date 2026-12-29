@@ -159,7 +159,8 @@ def make_take(sarvam, folder, project, line_id, casts=None):
         used["seconds"] = add_effect(path, delivery, strength, seed, track, voice_of(person.get("source")))
     mouth = f"mouth/{line_id}_{take_id}.json"
     write_json(folder / mouth, track)
-    return {"id": take_id, "file": name, "mouth": mouth, **used, "check": check, "said": said(line)}
+    return {"id": take_id, "file": name, "mouth": mouth, **used, "check": check, "said": said(line),
+            "audio_digest": digest(path.read_bytes()), "mouth_digest": digest((folder / mouth).read_bytes())}
 
 
 def said(line):

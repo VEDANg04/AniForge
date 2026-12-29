@@ -1,6 +1,7 @@
 """Screen 4: watch the film, render it, and take it out of the app."""
 
 import shutil
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QUrl
@@ -9,10 +10,12 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox, QSlider, QV
 
 from .. import config
 from ..sarvam.client import VIDEO_LIMIT, VIDEO_RESERVE, check_video
+from ..shared.cues import reading
+from ..shared.render_cache import fingerprint
 from ..voice.takes import make_take
 from .captions import draw_captions
 from .consult import report
-from .scene import Theatre
+from .scene import Theatre, calm
 from .steps import in_words, without_look
 from .timeline import Timeline, clips
 from .ui import ICONS, AutoLengthen, Page, Panel, button, label, row
@@ -44,9 +47,9 @@ class ExportPage(Page):
         left.addWidget(self.old)
         left.addWidget(self.stage, 1)
         left.addWidget(self.watch)
-        left.addWidget(self.strip)
 
-        film = Panel("Film")
+
+        film = Panel("Render")
         self.state, self.blocked = label("", "strong"), label("", "warning")
         self.preview = button("Render a fast preview", lambda: self.render_film("preview"))
         self.final = button("Render the final 1080p video", lambda: self.render_film("final"))
@@ -70,8 +73,8 @@ class ExportPage(Page):
         other.add(label("Saves a folder with everything the renderer needs. Copy it to the computer with the stronger graphics card.", "soft"),
                   button("Save the job folder", self.save_job))
         area, column = self.scrolling()
-        area.setFixedWidth(310)
-        for panel in (film, self.voices, self.take_out, other):
+        area.setFixedWidth(298)
+        for panel in (film, self.take_out, self.voices, other):
             column.addWidget(panel)
         column.addStretch(1)
         whole = QHBoxLayout()
@@ -79,6 +82,7 @@ class ExportPage(Page):
         whole.addLayout(left, 1)
         whole.addWidget(area)
         self.outer.addLayout(whole, 1)
+        self.outer.addWidget(self.strip)
 
     @property
     def film(self):
@@ -97,10 +101,15 @@ class ExportPage(Page):
         def work(tell):
             casts = {}
             lines = {line["id"]: line for line in project["lines"]}
-            for number, line in enumerate(missing, 1):
+            # Complete independent local effects even when later speech cannot be charged.
+            order = sorted(missing, key=lambda key: bool(reading(lines[key]).words))
+            for number, line in enumerate(order, 1):
                 tell(self.app.progress, f"Making voice {number} of {len(missing)}")
                 sarvam = self.app.voice_service(lines[line])
-                tell(lambda pair: store.add_take(*pair) and self.app.refresh(), (line, make_take(sarvam, folder, project, line, casts)))
+                take = make_take(sarvam, folder, project, line, casts)
+                tell(lambda pair: store.add_take(*pair) and self.app.refresh(), (line, take))
+                if problem := take.get("check", {}).get("problem"):
+                    raise RuntimeError(f"{line}: recording kept, word check incomplete. {problem}")
 
         self.app.run("Making the voices", work, self.after_voices)
 
@@ -141,7 +150,10 @@ class ExportPage(Page):
         if not (self.app.store.job_folder / "out" / mode / "film.mp4").is_file():
             return self.app.fail("Blender finished, but the video file is missing.")
         self.app.show_page("Export")
-        self.play()
+        if calm():
+            self.stage.load(self.film, 0)
+        else:
+            self.play()
 
     def play(self):
         self.stage.load(self.film, 0)
@@ -180,7 +192,18 @@ class ExportPage(Page):
         if target:
             if any(p and p.resolve() == Path(target).resolve() for p in (self.app.store.film("preview"), self.app.store.film("final"))):
                 return self.app.fail("Choose a destination outside the rendered films.")
-            shutil.copyfile(source, target)
+            destination = Path(target)
+            try:
+                with TemporaryDirectory(dir=destination.parent) as temporary:
+                    staged = Path(temporary) / "film.mp4"
+                    shutil.copyfile(source, staged)
+                    if not staged.stat().st_size or fingerprint(source) != fingerprint(staged):
+                        raise ValueError("Could not verify the copy. Check free space and retry.")
+                    staged.replace(destination)
+            except PermissionError:
+                return self.app.fail("Close the destination in other players or choose another folder. The original is safe.")
+            except (OSError, ValueError) as error:
+                return self.app.fail(error)
             self.app.say(f"Saved: {target}")
 
     def reveal(self):

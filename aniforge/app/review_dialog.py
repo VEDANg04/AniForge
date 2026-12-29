@@ -5,17 +5,16 @@ from copy import deepcopy
 
 import numpy as np
 
-from PySide6.QtCore import Qt, QUrl, QSize
+from PySide6.QtCore import QSignalBlocker, Qt, QUrl, QSize
 from PySide6.QtGui import QDesktopServices, QIcon, QImage, QPixmap
-from PySide6.QtMultimedia import QMediaPlayer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QInputDialog, QHBoxLayout, QListWidget, QListWidgetItem,
-                               QMessageBox, QPlainTextEdit, QSlider, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QListWidget,
+                               QListWidgetItem, QListView, QMessageBox, QScrollArea, QPlainTextEdit, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 from ..shared.formats import CATALOGUE
 from ..shared.sfx import SOUND_VERSION
 from ..shared.timing import APPROACHES, panel_frames, retime_tracks
 from .direction import RENDER_VERSION, QUESTIONS, answer, continuity_notes, design_review, manual_reference, question, retime, timeline
-from .scene import Theatre
+from .scene import Theatre, calm
 from .review import VIEWS, read
 from .ui import button, label, row
 
@@ -67,30 +66,71 @@ def review_issues(report):
     return issues
 
 
-class DirectorDialog(QDialog):
+class DirectorDialog(QWidget):
     def __init__(self, app, review):
         super().__init__(app)
         self.app, self.review = app, review
         self.busy = False
-        self.setWindowTitle("Local director")
-        self.resize(1080, 740)
+        self.dirty = self.before = self.sound_on = False
+        self.stage = "interview"
+        self.task = None
+        self.selected_id = None
+        self.offset = 0
         self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(18, 12, 18, 8)
         self.heading = label("", "heading")
         self.info = label("")
         self.box.addWidget(self.heading)
         self.box.addWidget(self.info)
         self.body = QWidget()
         self.box.addWidget(self.body, 1)
-        self.player = None
-        self.stop = button("Stop Blender", app.worker.stop)
-        self.box.addWidget(self.stop)
+        self.player = self.theatre = None
         self.refresh()
 
+    def can_leave(self):
+        if self.busy or self.app.worker.busy:
+            return False
+        return not self.dirty or QMessageBox.question(
+            self, "Discard unsaved changes?", "Discard your edits and leave the saved draft unchanged?",
+            QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Discard
+
+    def mark_dirty(self):
+        self.dirty = True
+        self.info.setText("Unsaved changes · review your edits before leaving.")
+        self.app.show_state()
+
+    def release(self):
+        if self.player:
+            self.player.positionChanged.disconnect(self.position)
+            self.theatre.forget()
+            self.theatre.hide()
+            self.theatre.setParent(self)
+            self.player = None
+
     def reject(self):
-        if not self.busy:
-            if self.player:
-                self.player.stop()
-            super().reject()
+        if self.app.director is self:
+            self.app.show_page("Idea")
+        elif self.can_leave():
+            self.release()
+            self.hide()
+
+    def focus_task(self):
+        if self.task:
+            self.task.setFocus(Qt.FocusReason.ShortcutFocusReason)
+
+    def column(self, layout, width=None):
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        if width:
+            area.setFixedWidth(width)
+        holder = QWidget()
+        area.setWidget(holder)
+        column = QVBoxLayout(holder)
+        column.setContentsMargins(2, 0, 12, 6)
+        column.setSpacing(8)
+        layout.addWidget(area)
+        return column
 
     def action(self, text, callback, main=False):
         def run():
@@ -100,25 +140,27 @@ class DirectorDialog(QDialog):
                 QMessageBox.warning(self, "Check this draft", str(error))
         control = button(text, run, main)
         control.setAutoDefault(False)
+        if main:
+            self.task = control
         return control
 
     def refresh(self):
         self.busy = False
-        self.stop.hide()
-        if self.player:
-            self.player.positionChanged.disconnect(self.position)
-            self.player.stop()
-            self.player = None
+        self.release()
+        self.dirty = False
+        self.task = None
+        self.stage = "interview"
         old = self.body
         self.body = QWidget()
         self.box.replaceWidget(old,self.body)
         old.hide()
         old.deleteLater()
         content = QVBoxLayout(self.body)
+        content.setContentsMargins(0, 4, 0, 0)
         data = self.review.data
-        self.info.setText("Saved locally. Close to pause. Plan and cut approvals never authorize spending or permanent changes.")
+        self.info.setText("Saved locally · production and asset reuse require separate approval.")
         if "plan" not in data:
-            self.interview(content)
+            self.interview(self.column(content))
         elif "board" not in data or getattr(self, "editing_cut", False):
             self.plan(content)
         elif data["board"].get("sound_version") != SOUND_VERSION:
@@ -128,9 +170,36 @@ class DirectorDialog(QDialog):
             self.plan(content)
             self.info.setText("Character rendering changed. Review the plan and rebuild boards. Your previous film stays available.")
         else:
-            self.cut(content)
-        if "last_final" in data:
-            content.addWidget(self.action("Open saved film", lambda: self.open_file(self.review.media(data["last_final"],True))))
+            try:
+                repair = None
+                self.review.verify_board()
+                if "proposal" in data:
+                    repair = data["proposal"]["plan"]
+                    self.review.verify_board(data["proposal"])
+            except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as error:
+                self.stage = "repair"
+                self.heading.setText("Board needs repair")
+                self.info.setText(f"{error} The plan and previous film are safe.")
+                content.addStretch()
+                if self.review.plan_approved():
+                    content.addWidget(self.action("Rebuild storyboard and animatic", lambda: self.render(
+                        proposal=repair, hd_board=data["board"].get("hd_board", False)), True))
+                else:
+                    def reapprove():
+                        self.review.approve_plan()
+                        self.refresh()
+                    content.addWidget(self.action("Approve revised plan", reapprove, True))
+                content.addStretch()
+            else:
+                self.cut(content)
+        if "last_final" in data and self.stage != "cut":
+            content.addWidget(self.saved_film())
+        if self.app.director is self:
+            self.app.show_state()
+
+    def saved_film(self):
+        title = "Open saved film" if self.review.current_final() else "Open previous film"
+        return self.action(title, lambda: self.open_file(self.review.media(self.review.data["last_final"], True)))
 
     def open_file(self,path):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
@@ -162,14 +231,17 @@ class DirectorDialog(QDialog):
             response.setEditable(True)
             response.setAccessibleName(text)
             response.addItems(options)
+            response.currentTextChanged.connect(self.mark_dirty)
             content.addWidget(response)
             content.addWidget(row(self.action("Use answer",lambda: self.reply(key,response.currentText()),True),
                                   self.action("Choose for me",lambda: self.reply(key,""))))
         content.addWidget(self.action("Delegate remaining choices and review plan" if key else "Review plan",
-                                      lambda: self.reply(None,"")))
+                                      lambda: self.reply(None,""), not key))
         content.addStretch()
 
     def change_answer(self):
+        if not self.can_leave():
+            return
         data = deepcopy(self.review.data["interview"])
         choices = {**data["inferred"], **data["answers"]}
         key, ok = QInputDialog.getItem(self,"Review answers","Choice",list(QUESTIONS),0,False)
@@ -186,6 +258,8 @@ class DirectorDialog(QDialog):
         self.refresh()
 
     def reply(self,key,value):
+        if not key and not self.can_leave():
+            return
         data = deepcopy(self.review.data["interview"])
         if key:
             answer(data,key,value)
@@ -203,15 +277,25 @@ class DirectorDialog(QDialog):
     def editor(self, content, data):
         self.edit = QPlainTextEdit()
         self.edit.setAccessibleName("Editable direction JSON")
+        self.edit.setTabChangesFocus(True)
+        self.edit.setMinimumHeight(132)
+        self.edit.setProperty("role", "code")
         self.edit.setPlainText(json.dumps(data,ensure_ascii=False,indent=2))
         content.addWidget(self.edit,1)
 
     def plan(self, content):
+        self.stage = "plan"
         data = self.review.data
         plan = data["plan"]
         seconds = sum(s["frames"] for s in plan["shots"])/24
         approach = APPROACHES.get(plan.get("approach"), "Legacy")
         self.heading.setText(f"1  Production plan   ·   {seconds:.2f} s   ·   {approach}   ·   {plan['style']}")
+        layout = QHBoxLayout()
+        content.addLayout(layout, 1)
+        main = QVBoxLayout()
+        layout.addLayout(main, 1)
+        side = self.column(layout, 360)
+        content = main
         content.addWidget(self.story_view(plan["story"]))
         content.addWidget(label("Cast   " + "   /   ".join(f"{c['name']} ({c['language']})" for c in plan["cast"])))
         content.addWidget(label("Sets   " + "   /   ".join(p["set"]["name"] for p in plan["places"].values())))
@@ -222,26 +306,24 @@ class DirectorDialog(QDialog):
             report.setReadOnly(True)
             report.setMaximumHeight(90)
             report.setPlainText("\n".join(issues))
-            content.addWidget(report)
+            side.addWidget(report)
             unresolved = any("hinge sweep" not in issue for issue in issues)
             if unresolved and data["interview"].get("manual") and data["review_by"] == "Creator":
-                self.busy = True
-                self.body.setEnabled(False)
-                def finish(note):
-                    report.appendPlainText(note)
-                    self.body.setEnabled(True)
-                    self.busy = False
-                if not self.app.run("Checking Blender Manual",lambda tell: manual_reference(),finish,
-                                    lambda:finish("Reference unavailable.")):
-                    finish("Reference unavailable.")
+                def consult():
+                    self.app.run("Checking Blender Manual", lambda tell: manual_reference(), report.appendPlainText,
+                                 lambda: report.appendPlainText("Reference unavailable."))
+                side.addWidget(self.action("Check Blender Manual online", consult))
         summary = QListWidget()
         summary.setAccessibleName("Proposed shots")
-        summary.setMaximumHeight(112)
+        summary.setMinimumHeight(125)
         for s in plan["shots"]:
             summary.addItem(f"{s['id']}   {s['frames']} frames   {s['camera']}   ·   {s['beat']}")
-        content.addWidget(summary)
-        content.addWidget(label("Save changes before approving. Local applies to one shot. Events are proposed until separately approved. Check the inferred designs and missing details.", "soft"))
+        content.addWidget(summary, 1)
+        side.addWidget(label("Production", "heading"))
+        side.addWidget(label("Save changes before approving. Local applies to one shot. Events are proposed until separately approved. Check the inferred designs and missing details.", "soft"))
+        content.addWidget(label("Advanced direction", "strong"))
         self.editor(content,plan)
+        self.edit.textChanged.connect(self.mark_dirty)
         approach_box = QComboBox()
         approach_box.setAccessibleName("Film production approach")
         approach_box.addItem("Legacy production", None)
@@ -259,16 +341,18 @@ class DirectorDialog(QDialog):
                 else:
                     entered["approach"] = approach_box.currentData()
                 self.edit.setPlainText(json.dumps(entered, ensure_ascii=False, indent=2))
+                self.mark_dirty()
             except ValueError:
                 pass
             finally:
                 self.edit.blockSignals(False)
         approach_box.currentIndexChanged.connect(approach_changed)
-        content.addWidget(row(label("Film production approach"), approach_box))
+        side.addWidget(approach_box)
         cast = QComboBox()
         cast.setAccessibleName("Actor to inspect")
         cast.addItems([c["name"] for c in plan["cast"]])
-        content.addWidget(row(cast, self.action("Inspect actor and compare revisions",lambda:self.inspect(cast.currentIndex()))))
+        side.addWidget(cast)
+        side.addWidget(self.action("Inspect actor and compare revisions",lambda:self.inspect(cast.currentIndex())))
         def commit(mode):
             result = json.loads(self.edit.toPlainText())
             if not isinstance(result,dict) or not all(k in result for k in plan if k != "approach"):
@@ -293,26 +377,43 @@ class DirectorDialog(QDialog):
             self.refresh()
         if getattr(self, "editing_cut", False):
             def return_to_board():
-                self.editing_cut = False
-                self.refresh()
+                if self.can_leave():
+                    self.editing_cut = False
+                    self.refresh()
             def preview_plan():
                 candidate = json.loads(self.edit.toPlainText())
                 if not isinstance(candidate, dict):
                     raise ValueError("Keep the production plan fields.")
-                self.editing_cut = False
                 self.render(proposal=candidate)
             content.addWidget(row(self.action("Return without applying",return_to_board),
                                   self.action("Preview revised plan",preview_plan,True)))
             return
         hd = QCheckBox("Review at 1080p (slower, uses more disk space)")
         hd.setChecked(data.get("board", {}).get("hd_board", False))
-        content.addWidget(hd)
+        side.addWidget(hd)
         def restart():
             if QMessageBox.question(self,"Revise interview?","Return to your answers? New answers replace the working plan. Saved movies stay available.") == QMessageBox.StandardButton.Yes:
                 self.change_answer()
-        content.addWidget(row(self.action("Revisit answers",restart),self.action("Save revision",lambda: commit("save")),
-                              self.action("Review permanent events",lambda: commit("history")),
-                              self.action("Approve plan and build boards",lambda: commit("approve"),True)))
+        side.addWidget(self.action("Approve plan and build boards", lambda: commit("approve"), True))
+        if "proposal" in data:
+            # After a renderer upgrade, rebuild the saved and proposed cuts in order.
+            self.edit.setReadOnly(True)
+            approach_box.setEnabled(False)
+            hd.setEnabled(False)
+            side.addWidget(label("Pending changes are saved. Rebuild both cuts to compare them again.", "soft"))
+            def discard():
+                if QMessageBox.question(self, "Discard pending preview?", "Discard the saved revision and keep the original plan?",
+                                        QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                                        QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Discard:
+                    self.review.confirm(False)
+                    self.refresh()
+            side.addWidget(self.action("Discard changes", discard))
+            side.addStretch()
+            return
+        side.addWidget(self.action("Save revision", lambda: commit("save")))
+        side.addWidget(self.action("Revisit answers", restart))
+        side.addWidget(self.action("Review permanent events", lambda: commit("history")))
+        side.addStretch()
 
     def inspect(self, index):
         draft = json.loads(self.edit.toPlainText())
@@ -321,12 +422,10 @@ class DirectorDialog(QDialog):
         blender = self.app.blender()
         self.busy = True
         self.body.setEnabled(False)
-        self.stop.show()
         self.info.setText("Building local A-pose and matched face views. Your plan stays in the editor.")
         def restore():
             self.busy = False
             self.body.setEnabled(True)
-            self.stop.hide()
             self.info.setText("Fittings are local previews. Save your edits before approval.")
         def done(result):
             restore()
@@ -369,7 +468,8 @@ class DirectorDialog(QDialog):
                 message = f"Previous  ·  Current {folder.name[:10]}  ·  Absolute difference. {count:,} pixels changed by ≥8/255 in any RGB channel."
             for picture,image in zip(pictures,images):
                 size = min(600,(self.screen().availableGeometry().width()-130)//len(pictures))
-                picture.setPixmap(QPixmap.fromImage(image).scaledToWidth(size,Qt.TransformationMode.SmoothTransformation))
+                picture.setPixmap(QPixmap.fromImage(image).scaled(size, max(200, self.screen().availableGeometry().height()-200),
+                                  Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
             note.setText(message)
         view.currentIndexChanged.connect(display)
         previous.currentIndexChanged.connect(display)
@@ -380,39 +480,52 @@ class DirectorDialog(QDialog):
         blender = self.app.blender()
         self.busy = True
         self.body.setEnabled(False)
-        self.stop.show()
+        if self.player:
+            self.player.pause()
         self.info.setText("Rendering locally. Completed frames are kept if you stop.")
         def task(tell):
             def report(event):
+                if event["event"] == "retry":
+                    tell(self.info.setText, event["message"])
                 if event["event"]=="shot":
                     tell(self.info.setText, f"{event['shot']}  ·  {event['frame']} / {event['frames']} frames")
             return self.review.render(blender,final,proposal,report,hd_board=hd_board)
         def failed():
             self.busy = False
             self.body.setEnabled(True)
-            self.stop.hide()
-            self.info.setText("Render stopped. Check the main window for details. The previous cut is safe.")
-        if not self.app.run("Local director",task,lambda path:self.refresh(),failed,blender.stop):
+            self.info.setText("Stopped. Completed frames were kept." if getattr(blender, "stopped", False) else
+                              "Could not finish this render. Your edits and previous cut are safe. Correct the error and retry.")
+        def complete(path):
+            self.editing_cut = self.before = False
+            self.refresh()
+        if not self.app.run("Local director",task,complete,failed,blender.stop):
             failed()
 
     def position(self,ms):
         if not self.scrub.isSliderDown():
-            self.scrub.setValue(round(ms*24/1000))
+            self.scrub.setValue(round(ms * 24 / 1000))
+            if not self.dirty:
+                self.follow(self.scrub.value())
         self.clock.setText(f"{self.scrub.value()} / {self.scrub.maximum()}")
 
     def cut(self,content):
+        self.stage = "cut"
         review, data = self.review,self.review.data
         pending = data.get("proposal")
-        view = pending or data
+        self.before = self.before and bool(pending)
+        view = data if self.before else pending or data
         plan,proof = view["plan"], view["board"]
         self.heading.setText(f"2  Board and animatic   ·   {proof['frames']} frames   ·   {proof['frames']/24:.3f} s   ·   24 fps")
+        if proof.get("reduced"):
+            self.heading.setText(self.heading.text() + "   ·   Reduced preview")
         if pending:
             affected = pending["affected"]
             summary = ", ".join(affected) if len(affected) <= 8 else f"{len(affected)} shots · see Check continuity"
-            self.info.setText(f"Before {data['board']['frames']} frames → after {proof['frames']}. Affected: {summary}")
+            side = "Before" if self.before else "After"
+            self.info.setText(f"Viewing {side}   ·   {data['board']['frames']} → {pending['board']['frames']} frames   ·   Affected: {summary}")
         def compare():
             old = continuity_notes(data["plan"], data["past"])
-            new = continuity_notes(plan, data["past"])
+            new = continuity_notes((pending or data)["plan"], data["past"])
             text = "\n".join(old)
             if pending:
                 text = "Affected shots: " + ", ".join(affected) + "\n\n" + text + "\n\nProposed cut\n" + "\n".join(new)
@@ -432,38 +545,54 @@ class DirectorDialog(QDialog):
         content.addLayout(split,1)
         panels = QListWidget()
         panels.setAccessibleName("Storyboard shots")
-        panels.setIconSize(QSize(152,86))
-        panels.setMinimumWidth(375)
-        split.addWidget(panels,2)
-        right = QVBoxLayout()
-        split.addLayout(right,3)
-        video = Theatre(sound=True)
-        video.output.setMuted(True)
+        panels.setViewMode(QListView.ViewMode.IconMode)
+        panels.setMovement(QListView.Movement.Static)
+        panels.setWrapping(False)
+        panels.setIconSize(QSize(112, 63))
+        panels.setGridSize(QSize(148, 96))
+        panels.setFixedHeight(118)
+        panels.setHorizontalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        panels.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        canvas = QVBoxLayout()
+        split.addLayout(canvas, 1)
+        right = self.column(split, 360)
+        if self.theatre is None:
+            self.theatre = Theatre(sound=True)
+            self.theatre.player.errorOccurred.connect(lambda code, msg: self.info.setText(msg))
+        video = self.theatre
+        video.output.setMuted(not self.sound_on)
         video.setMinimumSize(320,180)
-        right.addWidget(video,2)
+        canvas.addWidget(video, 1)
         self.player = video.player
-        self.player.errorOccurred.connect(lambda code, msg: self.info.setText(msg))
+        video.show()
         self.scrub = QSlider(Qt.Orientation.Horizontal)
         self.scrub.setAccessibleName("Frame")
         self.player.positionChanged.connect(self.position)
         self.clock = label("0", "soft")
         def seek(frame):
-            self.player.setPosition(round(frame*1000/24))
+            self.player.setPosition((frame * 1000 + 23) // 24)
+            self.position((frame * 1000 + 23) // 24)
         self.scrub.sliderMoved.connect(seek)
         self.scrub.actionTriggered.connect(lambda _: seek(self.scrub.sliderPosition()))
-        right.addWidget(row(self.scrub,self.clock,stretch=self.scrub))
-        def show(record):
-            video.load(review.media(record), 0)
-            self.scrub.setRange(0,record["frames"]-1)
-            self.player.play()
+        canvas.addWidget(row(self.scrub,self.clock,stretch=self.scrub))
+        def show(before):
+            if self.before != before:
+                self.before = before
+                self.offset = self.scrub.value() - entries[panels.currentRow()][0]
+                self.refresh()
         playback = [self.action("Play / pause",lambda:self.player.pause() if self.player.isPlaying() else self.player.play())]
         sound = QCheckBox("Sound")
-        sound.toggled.connect(lambda on: video.output.setMuted(not on))
+        sound.setChecked(self.sound_on)
+        def listen(on):
+            self.sound_on = on
+            video.output.setMuted(not on)
+        sound.toggled.connect(listen)
         playback.append(sound)
         def edit_effects():
             from .sound_editor import SoundEditor
             self.player.pause()
             shot = json.loads(self.edit.toPlainText())
+            # Keep the draft on its original clock until the edit is previewed.
             original = plan["shots"][panels.currentRow()]
             value = shot.get("sfx", {})
             editor = SoundEditor(self, original["frames"], value)
@@ -472,7 +601,7 @@ class DirectorDialog(QDialog):
                 self.edit.setPlainText(json.dumps(shot,ensure_ascii=False,indent=2))
                 self.info.setText("Preview the new mix before applying it. Turn on Sound to hear the cut.")
         if not pending:
-            playback.append(self.action("Sound effects…",edit_effects))
+            sound_edit = self.action("Sound effects…",edit_effects)
         jump = QComboBox()
         jump.setAccessibleName("Jump to action")
         jump.setToolTip("Jump to a frame in the reviewed shot")
@@ -483,11 +612,14 @@ class DirectorDialog(QDialog):
                 self.player.pause()
                 seek(jump.itemData(index))
         jump.activated.connect(jump_to)
-        playback.append(jump)
         if pending:
-            playback.extend([self.action("Before",lambda:show(data["board"])),self.action("After",lambda:show(proof))])
-        right.addWidget(row(*playback))
-        show(proof)
+            for title, before in (("Before", True), ("After", False)):
+                control = self.action(title, lambda before=before: show(before))
+                control.setCheckable(True)
+                control.setChecked(before == self.before)
+                playback.append(control)
+        canvas.addWidget(row(*playback))
+        canvas.addWidget(panels)
         entries = list(timeline(plan["shots"]))
         reports = []
         for folder,(start,end,s) in zip(proof["shots"],entries):
@@ -502,10 +634,15 @@ class DirectorDialog(QDialog):
                 action = "midair" if s.get("aerial") else "exchange"
             if issues := review_issues(reports[-1]):
                 line = f"Review frame {issues[0]['frame']} · {issues[0]['issue']} — {line}"
-            panels.addItem(QListWidgetItem(QIcon(str(pic)), f"{s['id']}   {start}–{end-1}   {s['camera']}\n{action} · {line}"))
+            item = QListWidgetItem(QIcon(str(pic)), f"{s['id']}   {start}–{end-1}")
+            item.setToolTip(f"{s['camera']} · {action} · {line}")
+            panels.addItem(item)
         panels.setWordWrap(True)
-        if pending:
-            right.addWidget(label("Compare this preview before applying or discarding it."))
+        shot_label = label("", "heading")
+        detail = label("", "soft")
+        right.addWidget(shot_label)
+        right.addWidget(detail)
+        right.addWidget(jump)
         frames, camera = QSpinBox(), QComboBox()
         frames.setRange(24,192)
         frames.setSuffix(" frames")
@@ -519,10 +656,16 @@ class DirectorDialog(QDialog):
         shot_approach.addItem("Follow film", None)
         for key, title in APPROACHES.items():
             shot_approach.addItem(title, key)
-        right.addWidget(row(frames, camera, shot_approach, balance))
-        self.editor(right,{})
+        right.addWidget(row(frames, balance))
+        right.addWidget(camera)
+        right.addWidget(shot_approach)
+        self.editor(right, {})
         def select(index):
             start,end,s = entries[index]
+            self.selected_id = s["id"]
+            shot_label.setText(f"{s['id']}   ·   {s['frames']/24:.2f} s")
+            sound_label = "Local recording" if s.get("voice") else "Captions only" if s.get("dialogue") else "Action"
+            detail.setText(sound_label + "   ·   " + panels.item(index).toolTip())
             jump.clear()
             names = {c["id"]: c["name"] for c in plan["cast"]}
             points = [(n, event.title()) for event,n in s.get("press",{}).get("events",{}).items()]
@@ -537,13 +680,15 @@ class DirectorDialog(QDialog):
             camera.setCurrentText(s["camera"])
             shot_approach.setCurrentIndex(shot_approach.findData(s.get("approach")))
             self.edit.setPlainText(json.dumps({k:v for k,v in s.items() if k not in ("frames","camera","approach")},ensure_ascii=False,indent=2))
-            seek(start)
         def checks():
             self.player.pause()
             index = panels.currentRow()
+            if not entries[index][0] <= self.scrub.value() < entries[index][1]:
+                raise ValueError("Pause on a frame of the selected shot first.")
             path = review.root/"job"/"out"/"preview"/proof["shots"][index]/"checks.json"
             if not path.is_file():
                 raise ValueError("Revise the plan and rebuild the boards for geometry checks.")
+            review.verify_board(view)
             report = read(path)
             text = ["Projected iris widths in board pixels before occlusion. Hand distances are in millimetres."]
             names = {c["id"]:c["name"] for c in plan["cast"]}
@@ -582,6 +727,7 @@ class DirectorDialog(QDialog):
                 from .consult import scores
                 from ..sarvam.consult import check_still
                 from ..shared.timing import rendered_frames
+                review.verify_board(view)
                 job = read(review.media(proof).with_suffix(".json"))
                 start = entries[index][0]
                 number = self.scrub.value()-start+1
@@ -605,16 +751,44 @@ class DirectorDialog(QDialog):
             dialog.resize(650,460)
             dialog.exec()
         def edited():
-            for button in controls[2:]:
+            self.player.pause()
+            self.mark_dirty()
+            self.task = controls[0]
+            for button in protected:
                 button.setEnabled(False)
-            self.info.setText("Preview edits before approval. Select another shot to discard unpreviewed changes.")
-        def load(index):
+
+        def load(index, navigate=True):
             if index < 0:
                 return
-            select(index)
-            for button in controls[2:]:
+            if self.dirty and not self.can_leave():
+                with QSignalBlocker(panels):
+                    panels.setCurrentRow(next(i for i, (_, _, s) in enumerate(entries) if s["id"] == self.selected_id))
+                return
+            self.dirty = False
+            with QSignalBlocker(frames), QSignalBlocker(camera), QSignalBlocker(shot_approach), QSignalBlocker(self.edit):
+                select(index)
+            for button in protected:
                 button.setEnabled(True)
-        panels.currentRowChanged.connect(load)
+            if navigate:
+                self.task = controls[-1]
+                self.player.pause()
+                seek(entries[index][0])
+                self.info.setText(status)
+                self.app.show_state()
+
+        def follow(frame):
+            index = panels.currentRow()
+            if index >= 0 and entries[index][0] <= frame < entries[index][1]:
+                return
+            for i, (start, end, _) in enumerate(entries):
+                if start <= frame < end:
+                    with QSignalBlocker(panels):
+                        panels.setCurrentRow(i)
+                    load(i, False)
+                    break
+
+        self.follow = follow
+        status = self.info.text()
         def film_defaults():
             dialog = QDialog(self)
             dialog.setWindowTitle("Preview film defaults")
@@ -650,7 +824,7 @@ class DirectorDialog(QDialog):
                 edited_shot["approach"] = shot_approach.currentData()
             retime_tracks(edited_shot, original["frames"], frames.value())
             candidate["shots"][index] = edited_shot
-            self.player.stop()
+            self.player.pause()
             self.render(proposal=candidate)
         def confirm(ok):
             review.confirm(ok)
@@ -679,8 +853,20 @@ class DirectorDialog(QDialog):
                 controls.append(self.action("Produce 1080p",lambda:self.render(True),True))
             else:
                 controls.append(self.action("Approve board and animatic",approve,True))
-        content.addWidget(row(*controls))
-        panels.setCurrentRow(0)
+        if not pending:
+            right.insertWidget(right.count()-1, controls[0])
+        if "last_final" in data:
+            right.addWidget(self.saved_film())
+        right.addWidget(label("Advanced direction", "strong"))
+        right.removeWidget(self.edit)
+        right.addWidget(self.edit)
+        right.addWidget(controls[1])
+        if pending:
+            controls[0].hide()
+            controls[0].setParent(self.body)
+        else:
+            right.addWidget(sound_edit)
+        content.addWidget(row(*controls[2:]))
         if pending:
             for widget in (frames, camera, shot_approach, balance, self.edit, controls[0]):
                 widget.setEnabled(False)
@@ -692,7 +878,6 @@ class DirectorDialog(QDialog):
             prompt, ok = QInputDialog.getMultiLineText(self,"Next episode","Describe the next scene. Only approved reusable assets and world changes carry over.")
             if ok and prompt.strip():
                 store = review.sequel(prompt.strip())
-                self.reject()
                 self.app.open_store(lambda:store)
         def attach_voice():
             value = json.loads(self.edit.toPlainText())
@@ -700,7 +885,11 @@ class DirectorDialog(QDialog):
                 raise ValueError("Enter the dialogue in the shot editor first.")
             file, _ = QFileDialog.getOpenFileName(self,"Attach local voice recording","","16-bit WAV (*.wav)")
             if file:
-                value["voice"] = review.import_voice(file,value)
+                take = review.import_voice(file, value)
+                if take == value.get("voice"):
+                    self.info.setText("Original recording verified. The selected take and timing are unchanged.")
+                    return
+                value["voice"] = take
                 self.edit.setPlainText(json.dumps(value,ensure_ascii=False,indent=2))
                 self.info.setText("Recording attached to this edit. Preview it before applying.")
         bottom = [self.action("Geometry checks",checks),self.action("Open cuts and editable takes",lambda:self.open_file(review.root))]
@@ -709,4 +898,19 @@ class DirectorDialog(QDialog):
             bottom.insert(1,self.action("Film defaults",film_defaults))
         if data.get("cut_ok") and not pending:
             bottom.append(self.action("Start next episode",next_episode))
-        content.addWidget(row(*bottom))
+        for action in bottom:
+            right.addWidget(action)
+        right.addStretch()
+        protected = [] if pending else [*controls[2:], bottom[1], *bottom[4:]]
+        index = next((i for i, (_, _, s) in enumerate(entries) if s["id"] == self.selected_id), 0)
+        panels.setCurrentRow(index)
+        load(index, False)
+        panels.currentRowChanged.connect(load)
+        start, end, _ = entries[index]
+        frame = start + max(0, min(self.offset, end-start-1))
+        self.offset = 0
+        self.scrub.setRange(0, proof["frames"]-1)
+        video.load(review.media(proof), (frame * 1000 + 23) // 24)
+        self.position((frame * 1000 + 23) // 24)
+        if not pending and not calm():
+            self.player.play()

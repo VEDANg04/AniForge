@@ -9,6 +9,8 @@ from copy import deepcopy
 from pathlib import Path
 
 from ..config import write_json
+from ..blender.moves import VERSION as MOVES_VERSION
+from ..shared.render_cache import completed, fingerprint
 from ..shared import continuity, formats, light, motion, tension, world
 from ..shared.effect import MOST_SHOWN, check_shown
 from ..shared.face import MOST as MOST_FACES, check_faces
@@ -446,8 +448,17 @@ class Store:
     def finished(self, job):
         """IDs of the shots whose pictures for exactly this version are already on disk."""
         out = self.job_folder / job["output"] / job["mode"]
-        done = lambda s: (out / f"{s['id']}-{s['key'][:10]}.png" if job["mode"] == "still" else out / f"{s['id']}-{s['key'][:10]}" / "done.json").exists()
-        return {s["id"] for s in job["shots"] if done(s)}
+        def done(shot):
+            place = out / f"{shot['id']}-{shot['key'][:10]}"
+            if job["mode"] != "still":
+                return completed(place, shot, MOVES_VERSION) is not None
+            try:
+                record = json.loads(place.with_suffix(".json").read_text(encoding="utf-8"))
+                return record == dict(key=shot["key"], moves=MOVES_VERSION, image=fingerprint(place.with_suffix(".png")))
+            except (ValueError, OSError):
+                return False
+
+        return {shot["id"] for shot in job["shots"] if done(shot)}
 
     # What was drawn from which version of the project, so that the app can tell when a picture or the film is old.
 
@@ -487,7 +498,7 @@ class Store:
             note = job.get("notes", {}).get(shot["id"]) or (before.get("note") if before.get("mark") == made["mark"] else None)  # nothing was drawn again, so nothing was said again
             if note:
                 made["note"] = note
-        if job["mode"] != "still" and ("render" not in job or len(self.finished(job)) == len(job["shots"])):
+        if job["mode"] != "still" and ("render" not in job or job.get("assembled")):
             marks["film"][job["mode"]] = self._mark(project)
         write_json(self.job_folder / "made.json", marks)
         if job["mode"] != "still":  # somebody has seen the film now, so nothing in it changes by itself any more

@@ -1,5 +1,4 @@
 """Private director drafts, immutable approval evidence and local production."""
-import hashlib
 import json
 import shutil
 from contextlib import contextmanager
@@ -15,7 +14,10 @@ from ..shared.formats import is_id, voice_seconds
 from ..voice.mouth import mouth_track
 from ..shared.job import available_mb, build_job, digest
 from ..shared.sfx import SOUND_VERSION
+from ..blender.moves import VERSION as MOVES_VERSION
+from ..shared.render_cache import fingerprint as movie_digest, receipt
 from ..shared.timing import rendered_frames
+from .blender import BlenderError, render_movie
 from .captions import draw_captions
 from .direction import RENDER_VERSION, changes, compile_cut, designs, identity, plan
 from .series import database
@@ -28,11 +30,6 @@ VIEWS = ("front", "side", "back", "reverse", "angle", "face", "turn", "profile",
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def movie_digest(path):
-    with path.open("rb") as movie:
-        return hashlib.file_digest(movie, "sha256").hexdigest()
 
 
 def latest(db, series):
@@ -103,8 +100,10 @@ class Review:
 
     def save_interview(self, interview):
         with self.writing():
+            if "proposal" in self.data:
+                raise ValueError("Apply or discard the pending preview before changing the interview.")
             self.data["interview"] = deepcopy(interview)
-            for key in ("plan", "plan_ok", "board", "cut_ok", "proposal"):
+            for key in ("plan", "plan_ok", "board", "cut_ok"):
                 self.data.pop(key, None)
 
     def prepare(self):
@@ -131,8 +130,10 @@ class Review:
 
     def revise(self, new):
         with self.writing():
+            if "proposal" in self.data:
+                raise ValueError("Apply or discard the pending preview before revising the plan.")
             self.data["plan"] = self.prepared_plan(new)
-            for key in ("plan_ok", "board", "cut_ok", "proposal"):
+            for key in ("plan_ok", "board", "cut_ok"):
                 self.data.pop(key, None)
 
     def import_voice(self, path, shot):
@@ -147,20 +148,25 @@ class Review:
             folder = self.root / "source" / "audio"
             folder.mkdir(parents=True,exist_ok=True)
             target = folder / (key + ".wav")
-            if not target.exists():
+            if not target.is_file() or movie_digest(target) != key:
                 part = target.with_suffix(".part")
                 part.write_bytes(content)
-                if voice_seconds(part,shot["id"]) != seconds:
+                if movie_digest(part) != key or voice_seconds(part,shot["id"]) != seconds:
                     raise ValueError("The recording changed during import.")
                 part.replace(target)
-        return dict(digest=key,actor=shot["focus_on"],frame=0,seconds=seconds)
+        existing = shot.get("voice") or {}
+        if existing.get("digest") == key and existing.get("seconds") == seconds:
+            return deepcopy(existing)
+        return dict(digest=key, actor=existing.get("actor", shot["focus_on"]),
+                    frame=existing.get("frame", 0), seconds=seconds)
 
     def prepare_voices(self, project):
         source = self.root / "source"
         for line in project["lines"]:
             take = line["takes"][0]
             reading = source / take["file"]
-            if not reading.resolve().is_relative_to(source.resolve()) or movie_digest(reading) != reading.stem:
+            if (not reading.resolve().is_relative_to(source.resolve()) or not reading.is_file()
+                    or movie_digest(reading) != reading.stem):
                 raise ValueError(f"{line['id']}: the review recording changed. Attach the original WAV again.")
             if voice_seconds(reading,line["id"]) != take["seconds"]:
                 raise ValueError(f"{line['id']}: the recording duration changed. Attach the WAV again.")
@@ -268,17 +274,41 @@ class Review:
                     raise ValueError("A storyboard drawing is missing. Rebuild the preview.") from exc
         return hashes
 
+    def reports(self, job):
+        reports = []
+        for shot in job["shots"]:
+            folder = self.root / "job" / "out" / "preview" / (shot["id"] + "-" + shot["key"][:10])
+            record = receipt(folder, shot, MOVES_VERSION)
+            if not record:
+                raise ValueError(f"{shot['id']}: storyboard metadata changed. Rebuild the preview.")
+            reports.append(record["checks.json"])
+        return reports
+
     def _cut_key(self, plan, hd_board):
         return digest([RENDER_VERSION, SOUND_VERSION, plan, self.data["past"], hd_board])
 
-    def verify_board(self):
-        proof = self.data.get("board")
-        if (not proof or proof.get("sound_version") != SOUND_VERSION or proof["key"] != self._cut_key(self.data["plan"], proof.get("hd_board", False))
+    def current_final(self):
+        proof = self.data.get("last_final")
+        board = self.data.get("board")
+        return bool(proof and board and self.data.get("cut_ok") == digest(board)
+                    and proof["key"] == self._cut_key(self.data["plan"], board.get("hd_board", False)))
+
+    def verify_board(self, view=None):
+        try:
+            return self._verify_board(view)
+        except (OSError, KeyError, TypeError, IndexError, AttributeError, json.JSONDecodeError) as error:
+            raise ValueError("The storyboard or its manifest is damaged. Rebuild the preview.") from error
+
+    def _verify_board(self, view):
+        view = self.data if view is None else view
+        proof = view.get("board")
+        if (not proof or proof.get("sound_version") != SOUND_VERSION or proof["key"] != self._cut_key(view["plan"], proof.get("hd_board", False))
                 or movie_digest(self.media(proof)) != proof["movie"]):
             raise ValueError("Rebuild and review this storyboard and animatic.")
         job = read(self.media(proof).with_suffix(".json"))
         if (job["frames"] != proof["frames"] or proof["shots"] != [s["id"]+"-"+s["key"][:10] for s in job["shots"]]
-                or proof.get("manifest") != digest(job) or proof.get("panels") != self.panels(job)):
+                or proof.get("manifest") != digest(job) or proof.get("panels") != self.panels(job)
+                or proof.get("reports") != self.reports(job)):
             raise ValueError("Storyboard changed. Rebuild it before continuing.")
         return digest(proof)
 
@@ -287,6 +317,7 @@ class Review:
             self.check()
             if "proposal" in self.data:
                 raise ValueError("Confirm or discard the preview first.")
+            self.prepare_voices(compile_cut(self.data["plan"], self.data["past"])[0])
             self.data["cut_ok"] = self.verify_board()
             write_json(self.media(self.data["board"]).with_name("approval.json"), self.data)
 
@@ -300,6 +331,8 @@ class Review:
                     raise ValueError("Approve the storyboard and animatic before production.")
             if proposal is not None:
                 self.verify_board()
+                if "proposal" in self.data and self.data["proposal"]["plan"] != plan:
+                    raise ValueError("Apply or discard the current preview before replacing it.")
                 affected = changes(original,plan,self.data["past"])
                 if not affected and plan == original:
                     raise ValueError("Edit a shot before previewing.")
@@ -314,15 +347,7 @@ class Review:
             job = build_job(self.root / "source", folder, mode, directions=notes, board=not final,
                             memory=available_mb() if not final else None, hd_board=hd_board and not final)
             draw_captions(job,folder)
-            finished = False
-            def event(item):
-                nonlocal finished
-                if item.get("event") == "film_done":
-                    finished = True
-                progress(item)
-            blender.run(folder,on_event=event)
-            if not finished:
-                raise ValueError("No complete movie was produced. Resume the render.")
+            render_movie(blender, folder, job, progress, previous=bool(self.data.get("last_final")))
             if digest(read(self.file)) != self.basis:
                 raise ValueError("The draft changed during rendering. Refresh before continuing.")
             self.check()
@@ -333,14 +358,23 @@ class Review:
             proof = dict(key=key, renderer=RENDER_VERSION, sound_version=SOUND_VERSION, manifest=digest(job), movie=movie_digest(movie), frames=job["frames"],
                          shots=[s["id"]+"-"+s["key"][:10] for s in job["shots"]])
             if not final:
+                proof["reduced"] = any(s.get("detail") for s in job["shots"])
                 proof["hd_board"] = hd_board
                 proof["panels"] = self.panels(job)
+                proof["reports"] = self.reports(job)
             target = self.media(proof,final)
             target.parent.mkdir(parents=True,exist_ok=True)
-            write_json(target.with_suffix(".json"),job)
             temporary = target.with_suffix(".part")
             shutil.copyfile(movie,temporary)
-            temporary.replace(target)
+            if movie_digest(temporary) != proof["movie"]:
+                raise ValueError("Could not verify the copied film. Check free disk space and resume.")
+            try:
+                if getattr(blender, "stopped", False):
+                    raise BlenderError("Stopped. The saved cut and finished frames are kept.")
+                write_json(target.with_suffix(".json"), job)
+                temporary.replace(target)
+            except PermissionError as error:
+                raise ValueError(f"Close {target.name} in other players and retry. The previous film is safe.") from error
             if final:
                 self.data["last_final"] = proof
             elif proposal is not None:
@@ -349,7 +383,7 @@ class Review:
             else:
                 self.data["board"] = proof
                 self.data.pop("cut_ok",None)
-                self.data.pop("proposal",None)
+                # A repaired base board does not discard a separately staged edit.
             return target
 
     def confirm(self, accept):

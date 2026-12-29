@@ -2,7 +2,7 @@
 import numpy as np
 from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QListWidget,
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QListWidget,
                                QMessageBox, QSpinBox, QVBoxLayout)
 
 from ..shared.sfx import GROUPS, MODES, check_sfx
@@ -38,10 +38,16 @@ class SoundEditor(QDialog):
         layout.addLayout(fields)
         layout.addWidget(label("Anime adds graphic reactions. Natural keeps voices and physical sounds. "
                                "Manual plays only your cues. Dialogue stays on in every mode.", "soft"))
-        layout.addWidget(label("Additional cues", "heading"))
+        workspace = QHBoxLayout()
+        layout.addLayout(workspace, 1)
+        cues = QVBoxLayout()
+        workspace.addLayout(cues, 1)
+        cues.addWidget(label("Additional cues", "heading"))
         self.list = QListWidget()
         self.list.setAccessibleName("Sound cues")
-        layout.addWidget(self.list)
+        cues.addWidget(self.list)
+        tools = QVBoxLayout()
+        workspace.addLayout(tools, 2)
         self.sound = combo([(name,group+"  /  "+name.replace("_"," ").title())
                             for group,names in GROUPS.items() for name in names.split()])
         self.frame = number(0,frames-1,0)
@@ -52,8 +58,8 @@ class SoundEditor(QDialog):
         fields.addRow(f"Frame (0–{frames-1})",self.frame)
         fields.addRow("Cue level",self.gain)
         fields.addRow("Left −100  /  Right +100",self.pan)
-        layout.addLayout(fields)
-        layout.addWidget(row(button("Audition",self.listen),button("Add",self.add),
+        tools.addLayout(fields)
+        tools.addWidget(row(button("Audition",self.listen),button("Add",self.add),
                              button("Replace",self.replace),button("Remove",self.remove)))
         layout.addWidget(label("Use Add or Replace to keep a cue. Audition plays the selected sound alone.", "soft"))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -65,7 +71,7 @@ class SoundEditor(QDialog):
         self.refresh()
         self.original = settings
         self.initial = self._mix()
-        self.resize(500,580)
+        self.resize(748,480)
 
     def _mix(self):
         return dict(mode=self.mode.currentData(), level=self.level.value()/100, cues=list(self.cues))

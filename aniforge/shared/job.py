@@ -23,7 +23,7 @@ from .cues import reading
 from .formats import CATALOGUE, DEFAULT_STYLE, FPS, check_project, chosen_take, full_shot, shot_frames, visible_ids, voice_seconds
 
 MODES = {"still": (640, 360), "preview": (640, 360), "final": (1920, 1080)}
-RENDER_VERSION = 19
+RENDER_VERSION = 22
 
 
 class JobError(ValueError):
@@ -112,7 +112,10 @@ def measured_voices(folder, project):
             shot_id = shots[line["id"]]
             try:
                 audio = _inside(folder, take["file"])
-                _inside(folder, take["mouth"])
+                mouth = _inside(folder, take["mouth"])
+                for path, field in ((audio, "audio_digest"), (mouth, "mouth_digest")):
+                    if field in take and digest(path.read_bytes()) != take[field]:
+                        raise JobError(f"The selected take changed ({path.name})")
             except JobError as error:
                 raise JobError(f"{shot_id}: {error}. Restore the file or choose another take in Shots.") from error
             try:
@@ -130,9 +133,11 @@ def _copy_in(source, job_dir, kind):
     data = source.read_bytes()
     name = f"{kind}/{source.stem}-{digest(data)[:10]}{source.suffix.lower()}"
     target = job_dir / name
-    if not target.exists():
+    if not target.is_file() or digest(target.read_bytes()) != digest(data):
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        part = target.with_suffix(".part")
+        part.write_bytes(data)
+        part.replace(target)
     return name
 
 

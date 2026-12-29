@@ -28,7 +28,8 @@ class Brief(QDialog):
         self.setMinimumWidth(510)
         self.reference = None
         self.variation = None
-        layout = QVBoxLayout(self)
+        workspace = QHBoxLayout(self)
+        layout = QVBoxLayout()
         self.name = QLineEdit(character.get("name", ""))
         self.name.setPlaceholderText("Character name")
         self.name.setAccessibleName("Character name")
@@ -58,7 +59,8 @@ class Brief(QDialog):
         layout.addWidget(self.builder)
         layout.addWidget(self.share)
         layout.addWidget(self.redesign)
-        layout.addWidget(self.preview)
+        workspace.addWidget(self.preview, 1)
+        workspace.addLayout(layout, 2)
         self.notice = label("", "soft")
         layout.addWidget(self.notice)
         layout.addWidget(self.problem)
@@ -152,7 +154,8 @@ class Results(QDialog):
         self.notes = QPlainTextEdit()
         self.notes.setReadOnly(True)
         self.notes.setAccessibleName("Visual review")
-        self.notes.setMinimumWidth(238)
+        self.notes.setMinimumWidth(252)
+        self.resize(840, min(625, self.screen().availableGeometry().height()-50))
         if warning:
             layout.addWidget(label(warning[:240], "warning"))
         detail = QVBoxLayout()

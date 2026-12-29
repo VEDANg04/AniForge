@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from PySide6.QtWidgets import QCheckBox, QFileDialog, QLineEdit
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
 
 from .. import config
 from ..sarvam.budget import Ledger
@@ -59,8 +59,16 @@ class SettingsPage(Page):
         money = Panel("Credits")
         self.money = label()
         money.add(self.money, label("Counted by this app from Sarvam's price list. Compare it with the Sarvam dashboard.", "soft"))
-        for panel in (sarvam, blender, money):
-            column.addWidget(panel)
+        self.path.setAccessibleName("Blender executable")
+        setup = QHBoxLayout()
+        setup.setSpacing(16)
+        resources = QVBoxLayout()
+        resources.addWidget(blender)
+        resources.addWidget(money)
+        resources.addStretch()
+        setup.addLayout(resources, 2)
+        setup.addWidget(sarvam, 3)
+        column.addLayout(setup)
         column.addStretch(1)
 
     def choose_studio(self):
@@ -128,6 +136,7 @@ class SettingsPage(Page):
         if not self.path.hasFocus():
             self.path.setText(settings["blender"])
         self.path_state.setText("Found." if Path(settings["blender"]).is_file() else "Blender is not there. Choose the program, version 5.3.1.")
+        self.path_state.setStyleSheet("color: #8fe0a8" if Path(settings["blender"]).is_file() else "color: #ffab70")
         unpriced = spent["unpriced_characters"]
         self.billing.setText("Uses your Sarvam account credits. Until you enter the price, the local spending limit "
                              "cannot include preview speech. Check the Sarvam dashboard." if self.app.voice.credits is None else "")

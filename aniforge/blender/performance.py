@@ -399,6 +399,8 @@ class Performance:
         self.lead = shot.shot["focus"][0]
         self.cast = list(studio.people.values())
         self.cue = self.notes["performance"]
+        self.conversation = (self.cue == "rest" and len(self.cast) == 2 and self.notes.get("dialogue")
+                             and not shot.shot["actions"] and not self.notes.get("press"))
         self.approach = self.notes.get("approach")
         self.contact = self.notes.get("contact")
         self.slots = [(studio.people[self.contact[key]], self.contact[side]) for key, side in
@@ -500,6 +502,23 @@ class Performance:
     def act(self, name, pose, face, t, frame):
         from business import reaction
         self.base_act(name, pose, face, t, frame)
+        if self.conversation and "pose" not in self.notes.get("locks", ()):
+            # A listening beat follows the speaker, with no invented lip track.
+            start = round(self.shot.shot["line_start"]*24)
+            length = max(map(len, self.shot.mouth.values()), default=self.length-start)
+            age = (frame-start)/max(1, length)
+            if name != self.lead:
+                focus = ease((age+.08)/.24)
+                nod = math.sin(math.pi*ease((age-.42)/.45))
+                face["look"] = -self.notes["gaze"]*(.52+.48*focus)
+                pose["look"] -= self.notes["turn"]*(.4+.48*focus)
+                pose["nod"] += 5*nod
+                pose["lean"] += 2.4*focus
+            else:
+                pulse = math.sin(math.pi*ease(age/.63))
+                pose["nod"] -= 3*pulse
+                pose["lean"] += 3.2*pulse
+                face["brow_bias"] = .32*pulse
         cut = self.inserts.get(frame)
         if cut and name == cut["subject"]:
             reaction(cut, pose, face, frame, self.shot.actors[name] is not self.shot.speaker)
@@ -676,6 +695,11 @@ class Performance:
             return self.rescue.camera(round(t*24), self.shot.shot["camera"], at, target, fov)
         if "view" in self.shot.shot:
             return at, target, fov, getattr(self.shot.look, "roll", 0.)
+        if self.conversation and self.shot.shot["camera"] == "wide_two" and "camera" not in self.notes.get("locks", ()):
+            heads = [p.head_point() for p in self.cast]
+            target = (heads[0]+heads[1])*.5 - Vector((0,0,.23))
+            at = target + Vector((-.24*self.notes["gaze"], -2.9+.19*ease(f), .11))
+            return at, target, 40, 0.
         if self.notes.get("establish") and self.shot.shot["camera"] == "wide_two":
             target = Vector((.29-.41*f,.92,1.03))
             return target+Vector((.64-.35*f,-5.65,.60-.24*f)), target, 49, 0.
@@ -713,8 +737,14 @@ class Performance:
             fov *= 1.08
         elif self.shot.shot["camera"] == "low_side_track" and not self.shot.frame_fight:
             target = sum((p.world.translation for p in self.cast), Vector())/len(self.cast)+Vector((0,0,.84))
-            at = target+Vector((.65,-4.6,-.39))
-            fov, roll = 44, -.09
+            if len(self.cast) > 1:
+                # Leave space ahead of the lead and keep both soles in the travelling frame.
+                target.x += .18
+                at = target+Vector((.82, -5.15, -.24))
+                fov, roll = 45, -.045
+            else:
+                at = target+Vector((.65,-4.6,-.39))
+                fov, roll = 44, -.09
         elif self.shot.shot["camera"] in ("close_up","push_in_slow","drift_slight"):
             target += Vector((.045*(1-2*f),0,.008))
             fov *= .98

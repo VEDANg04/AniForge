@@ -13,14 +13,22 @@ STYLE = """
 * { font-size: 14px; }
 QWidget { background: NIGHT; color: TEXT; }
 QLabel, QCheckBox { background: transparent; }
-QLabel[role=title] { font-family: DISPLAY; font-size: 34px; font-weight: 800; }
+QLabel[role=title] { font-family: DISPLAY; font-size: 28px; font-weight: 800; }
 QLabel[role=hero] { font-family: DISPLAY; font-size: 50px; font-weight: 900; }
 QLabel[role=heading] { font-family: DISPLAY; font-size: 20px; font-weight: 700; }
 QLabel[role=strong] { font-size: 15px; }
 QLabel[role=soft] { color: SOFT; }
 QLabel[role=warning] { color: #ffab70; }
 QLabel[role=good] { color: #8fe0a8; }
-QFrame[role=panel] { background: PANEL; border-radius: 12px; }
+QFrame[role=panel] { background: PANEL; border-radius: 10px; }
+QListWidget { background: RAIL; border: 1px solid FIELD; border-radius: 8px; padding: 3px; }
+QListWidget::item { padding: 4px; border-radius: 6px; }
+QListWidget::item:selected { color: LANTERN; background: FIELD; }
+QListWidget:focus, QToolButton:focus { border: 1px solid LANTERN; }
+QSlider::handle:horizontal:focus { background: LANTERN; }
+QPlainTextEdit[role=code] { font-family: Consolas, monospace; font-size: 13px; }
+QDialogButtonBox QPushButton:default { border-color: LANTERN; }
+QDialog QPlainTextEdit:read-only { background: PANEL; }
 QFrame[role=panel] QWidget { background: PANEL; }
 #sidebar, #sidebar QWidget { background: RAIL; }
 #sidebar QPushButton { text-align: left; padding: 11px 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; }
@@ -33,7 +41,7 @@ QFrame[role=panel] QWidget { background: PANEL; }
 #hero QPushButton { background: rgba(36, 40, 56, 0.92); border: 1px solid #59617f; }
 #hero QPushButton:hover { background: #2f3449; }
 QPushButton, QComboBox, QLineEdit, QPlainTextEdit, QDoubleSpinBox, QSpinBox {
-  background: FIELD; border: 1px solid EDGE; border-radius: 8px; padding: 6px 11px; min-height: 20px; selection-background-color: LANTERN; selection-color: INK; }
+  background: FIELD; border: 1px solid EDGE; border-radius: 8px; padding: 6px 9px; min-height: 20px; selection-background-color: LANTERN; selection-color: INK; }
 QFrame[role=panel] QPushButton, QFrame[role=panel] QComboBox, QFrame[role=panel] QLineEdit, QFrame[role=panel] QPlainTextEdit,
 QFrame[role=panel] QDoubleSpinBox, QFrame[role=panel] QSpinBox { background: FIELD; }
 QPushButton:hover, QFrame[role=panel] QPushButton:hover { background: #2f3449; border-color: #59617f; }
@@ -223,7 +231,7 @@ class Panel(QFrame):
         super().__init__()
         self.setProperty("role", "panel")
         self.box = QVBoxLayout(self)
-        self.box.setContentsMargins(16, 14, 16, 16)
+        self.box.setContentsMargins(14, 12, 14, 14)
         self.box.setSpacing(10)
         if heading:
             self.box.addWidget(label(heading, "heading"))
@@ -285,8 +293,8 @@ class Page(QWidget):
         super().__init__()
         self.app = app
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(28, 24, 28, 20)
-        outer.setSpacing(14)
+        outer.setContentsMargins(18, 14, 18, 14)
+        outer.setSpacing(10)
         if title:
             outer.addWidget(label(title, "title"))
         self.outer = outer

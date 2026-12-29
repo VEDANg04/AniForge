@@ -227,15 +227,18 @@ def cues(shot, reactions, setting=None, spoken=None):
         return (round(drawn(frame/FPS,slow)*FPS) if slow else frame)-late
 
     hits = [round(b["time"]*FPS) for b in blows if b["hit"] and 0 <= b["time"]*FPS < length]
+    actions = sorted(in_order(shot["actions"]),key=lambda a:a["start"])
     def footstep(frame, actor, move, step):
         gain = {"sneak":.37,"run":1.17}.get(move,.84)
+        # A pack of runners shouldn't produce a single overdriven footfall.
+        if move == "run":
+            gain /= max(1, sum(action["move"] == "run" for action in actions)) ** .5
         add(frame,floor,gain*(1 if step%2==0 else .85),actor,"motion")
         if step%2==0:
             add(frame+1,"cloth",gain*.46,actor,"motion")
 
     for frame, actor, move, step in shot.get("footsteps", []):
         footstep(frame,actor,move,step)
-    actions = sorted(in_order(shot["actions"]),key=lambda a:a["start"])
     whole = shot.get("take",{}).get("frames",length)/FPS
     for i,action in enumerate(actions):
         move, actor = action["move"],action["who"]
@@ -328,7 +331,7 @@ def cues(shot, reactions, setting=None, spoken=None):
         accent = {"fear":"heartbeat","sad":"sigh","happy":"sparkle","confused":"doubt",
                   "angry":"gloom","shout":"alarm"}.get(mood)
         if accent:
-            add(length*.28,accent,.65,focus)
+            add(line + 2 if shot.get("audio") else length*.28, accent, .32 if shot.get("audio") else .65, focus)
     return sorted(result,key=lambda c:c.frame)
 
 

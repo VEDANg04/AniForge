@@ -182,6 +182,7 @@ for number, name in enumerate(job["render"], 1):
     print("ANIFORGE " + json.dumps({"event": "shot_done", "shot": name, "reused": False}), flush=True)
 if not check:
     (folder / "out" / job["mode"] / "film.mp4").write_bytes(b"x")
+    print("ANIFORGE " + json.dumps({"event": "film_done"}), flush=True)
 """
 
 

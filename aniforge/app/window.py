@@ -16,7 +16,7 @@ from ..shared.cues import reading
 from ..shared import formats
 from ..shared.job import available_mb
 from . import series
-from .blender import Blender, BlenderError
+from .blender import Blender, BlenderError, memory_error, render_movie
 from .captions import draw_captions
 from .characters import CharactersPage
 from .export import ExportPage
@@ -24,7 +24,7 @@ from .idea import IdeaPage
 from .settings import SettingsPage
 from .scene import BurningButton, Wipe, calm
 from .shots import ShotsPage
-from .steps import done, in_words, next_step, problem_shot
+from .steps import done, local_step, in_words, next_step, problem_shot
 from .store import HOME, Store, recent
 from .ui import STYLE, button, label, step_icon
 from .work import Worker
@@ -38,7 +38,9 @@ class Window(QMainWindow):
         super().__init__()
         self.store, self.home, self._sarvam = store or Store(home=home), home or HOME, None
         self.worker = Worker(self)
-        self.worker.changed.connect(self.refresh)
+        self.director = None
+        self._pending_refresh = False
+        self.worker.changed.connect(self.work_changed)
         self.setStyleSheet(STYLE)
         self.resize(1280, 820)
         self.setMinimumSize(1090, 640)
@@ -50,6 +52,8 @@ class Window(QMainWindow):
         side.addWidget(label("AniForge", "title"))
         side.addSpacing(6)
         self.project_name, self.saved = label("", "strong"), label("", "soft")
+        self.project_name.setMaximumHeight(62)
+        self.project_name.setMinimumWidth(0)
         side.addWidget(self.project_name)
         side.addWidget(self.saved)
         side.addSpacing(14)
@@ -66,11 +70,13 @@ class Window(QMainWindow):
             if name == "Settings":
                 side.addStretch(1)
             side.addWidget(tab)
+        self.screenplay = button("← Screenplay", lambda: self.show_page("Idea"))
+        side.insertWidget(5, self.screenplay)
         self.credits = label("", "soft")
         side.addWidget(self.credits)
         sidebar = QWidget()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(196)
+        sidebar.setFixedWidth(174)
         sidebar.setLayout(side)
 
         # The bar at the bottom. Its burning button always does the next step, whatever screen is open.
@@ -86,12 +92,12 @@ class Window(QMainWindow):
         footer = QFrame()
         footer.setObjectName("footer")
         foot = QHBoxLayout(footer)
-        foot.setContentsMargins(28, 6, 18, 6)
+        foot.setContentsMargins(18, 4, 16, 4)
         foot.setSpacing(14)
         foot.addLayout(words, 1)
         for widget in (self.bar, self.stop_button, self.next_button):
             foot.addWidget(widget)
-        footer.setMinimumHeight(78)
+        footer.setMinimumHeight(64)
         self.wipe = Wipe(self.stack)
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
@@ -121,7 +127,7 @@ class Window(QMainWindow):
         file, edit = self.menuBar().addMenu("File"), self.menuBar().addMenu("Edit")
         action(file, "New project", self.new_project, QKeySequence.StandardKey.New)
         action(file, "Open project...", self.open_dialog, QKeySequence.StandardKey.Open)
-        action(file, "Approve episode version…", self.approve_episode)
+        self.approve_action = action(file, "Approve episode version…", self.approve_episode)
         action(file, "Open approved version as draft…", lambda: self.from_series(False))
         action(file, "New episode from series…", lambda: self.from_series(True))
         self.recent_menu = file.addMenu("Open recent")
@@ -155,6 +161,8 @@ class Window(QMainWindow):
             self.recent_menu.addAction("No other projects yet").setEnabled(False)
 
     def approve_episode(self):
+        if self.director:
+            return self.say("Return to Screenplay to approve a screenplay episode.")
         if self.worker.busy:
             return self.say_busy()
         self.keep()
@@ -188,14 +196,58 @@ class Window(QMainWindow):
         """Our own film, as a copy. It opens without a key."""
         self.open_store(lambda: Store.copy_of(SAMPLES / "last_gate", self.home))
 
+    def open_director(self, review):
+        from .review_dialog import DirectorDialog
+        if self.worker.busy:
+            return self.say_busy()
+        if self.director:
+            return self.director
+        if not self.store.folder or review.root.parent.resolve() != self.store.folder.resolve():
+            raise ValueError("Open this project's local draft first.")
+        self.keep()
+        self.pause_media()
+        editor = DirectorDialog(self, review)
+        self.director = editor
+        self.stack.addWidget(editor)
+        self.stack.setCurrentWidget(editor)
+        self.refresh()
+        editor.focus_task()
+        return editor
+
+    def pause_media(self):
+        page = self.stack.currentWidget()
+        if page is self.pages["Shots"]:
+            page.stage.player.pause()
+            page.player.stop()
+        elif page is self.pages["Export"]:
+            page.player.pause()
+        elif page is self.pages["Characters"]:
+            page.player.stop()
+
+    def leave_director(self, *, confirmed=False):
+        editor = self.director
+        if editor:
+            if not confirmed and not editor.can_leave():
+                return False
+            editor.release()
+            self.director = None
+            self.stack.removeWidget(editor)
+            self.stack.setCurrentWidget(self.pages[self.screen])
+            editor.deleteLater()
+        return True
+
     def open_store(self, make):
         if self.worker.busy:
             return self.say_busy()
+        if self.director and not self.director.can_leave():
+            return
         self.keep()
         try:
             store = make()
         except (OSError, ValueError) as error:
             return self.fail(f"This project could not be opened. {error}")
+        self.leave_director(confirmed=True)
+        self.pause_media()
         self.store = store
         self.pages["Characters"].missing.clear()
         self.pages["Export"].forget()
@@ -213,6 +265,8 @@ class Window(QMainWindow):
             self.focusWidget().clearFocus()
 
     def step(self, undo_or_redo):
+        if self.worker.busy or self.director:
+            return
         self.keep()
         undo_or_redo()
         self.say("Undone." if undo_or_redo == self.store.undo else "Redone.")
@@ -328,33 +382,25 @@ class Window(QMainWindow):
             job["notes"] = notes = {}  # what the renderer had to change, for the Shots screen
 
             def heard(e):
+                if e.get("event") == "retry":
+                    tell(self.progress, e["message"])
+                    return
+                if e.get("event") == "film_done":
+                    job["assembled"] = True
                 if e.get("note"):
                     notes[e["shot"]] = e["note"]
                 tell(lambda e: event(e, job), e)
             draw_captions(job, store.job_folder)
-            for attempt in range(2):
-                try:
-                    previous = store.film(mode) if mode == "final" else None
-                    stamp = previous.stat().st_mtime_ns if previous else None
+            try:
+                if job["mode"] == "still" or shots is not None:
                     blender.run(store.job_folder, on_event=heard)
-                    if mode == "final" and shots is None:
-                        film = store.film(mode)
-                        if not film or not film.stat().st_size or film.stat().st_mtime_ns == stamp:
-                            raise BlenderError("Blender finished without writing a new final.")
-                    break
-                except BlenderError as error:
-                    memory = any(word in str(error).lower() for word in ("memory", "allocation", "vram"))
-                    if mode == "final":
-                        if not attempt and memory:
-                            tell(self.progress, "Restarting Blender once to resume the full-quality final")
-                            continue
-                        saved = " The previous final is still available." if store.film("final") else ""
-                        raise BlenderError(f"{error}\nFinished frames are kept. Retry to resume.{saved}") from error
-                    if job["mode"] != "preview" or not memory:
-                        raise
-                    job = store.build("still", shots, memory=0)
-                    blender.run(store.job_folder)
-                    break
+                else:
+                    render_movie(blender, store.job_folder, job, heard, previous=bool(store.film("final")))
+            except BlenderError as error:
+                if job["mode"] != "preview" or not memory_error(error) or getattr(blender, "stopped", False):
+                    raise
+                job = store.build("still", shots, memory=0)
+                blender.run(store.job_folder)
             return job
 
         def finished(job):
@@ -373,9 +419,15 @@ class Window(QMainWindow):
     # --- the next step ---
 
     def next_step(self):
+        if self.director:
+            return local_step(self.director.review.data, self.director.dirty, self.director.stage)
         return next_step(self.store, bool(self._sarvam or config.api_key()), self.has_blender())
 
     def do_next(self):
+        if self.worker.busy:
+            return self.say_busy()
+        if self.director:
+            return self.director.focus_task()
         self.keep()
         step = self.next_step()
         self.show_page(step.page)
@@ -395,8 +447,8 @@ class Window(QMainWindow):
             self.pages["Export"].play()
 
     def show_next(self):
-        step, busy, finished = self.next_step(), self.worker.busy, done(self.store)
-        here = self.stack.currentWidget() is self.pages[step.page]
+        step, busy, finished = self.next_step(), self.worker.busy, {} if self.director else done(self.store)
+        here = self.stack.currentWidget() is self.pages.get(step.page)
         self.step_text.setText(step.text)
         self.step_text.setVisible(not busy)
         self.message.setVisible(bool(self.message.text()))
@@ -414,11 +466,20 @@ class Window(QMainWindow):
                 state = "next" if step.page == name else ""
                 tab.setIcon(step_icon("!", state) if state else QIcon())
             else:
-                state = "done" if finished[name] else "next" if step.page == name else ""
+                state = "done" if finished.get(name) else "next" if step.page == name else ""
                 tab.setIcon(step_icon(number, state))
             tab.setToolTip({"done": "Done", "next": "The next step is here"}.get(state, ""))
 
     def show_page(self, name):
+        if self.worker.busy:
+            return self.say_busy()
+        if not self.leave_director():
+            self.show_state()
+            return
+        self.screen = name
+        if self.stack.currentWidget() is not self.pages[name]:
+            self.keep()
+            self.pause_media()
         if self.isVisible() and self.stack.currentWidget() is not self.pages[name] and not calm():
             self.wipe.hide()  # otherwise a stroke that is still moving would be part of the picture
             old = self.stack.grab()
@@ -442,20 +503,61 @@ class Window(QMainWindow):
     def fail(self, error):
         box = QMessageBox(QMessageBox.Icon.Warning, "AniForge", "", QMessageBox.StandardButton.Ok, self)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(str(error))
+        if isinstance(error, OSError) and (error.errno == 28 or getattr(error, "winerror", None) == 112):
+            box.setText("The disk is full. Free space and retry. Completed frames and the previous film are kept.")
+        else:
+            box.setText(str(error))
         box.open()
 
     def show_state(self):
-        self.project_name.setText(self.store.project["title"])
-        self.saved.setText("Saved automatically" if self.store.folder else "Nothing to save yet")
+        title = self.store.project["title"]
+        self.project_name.setText(self.project_name.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, 144))
+        self.project_name.setToolTip(title)
+        local = self.director is not None
+        self.screenplay.setVisible(local)
+        self.tabs.setExclusive(False)
+        for name, tab in self.buttons.items():
+            tab.setChecked(not local and name == self.screen)
+        self.tabs.setExclusive(True)
+        self.credits.setVisible(not local)
+        if local:
+            state = "Unsaved edit" if self.director.dirty else "Preview saved" if "proposal" in self.director.review.data else "Saved locally"
+            self.saved.setText("Local director\n" + state)
+        else:
+            self.saved.setText("Saved automatically" if self.store.folder else "Nothing to save yet")
+        self.approve_action.setEnabled(not local and not self.worker.busy)
         self.setWindowTitle(f"{self.store.project['title']} - AniForge")
-        self.undo_action.setEnabled(self.store.can_undo)
-        self.redo_action.setEnabled(self.store.can_redo)
+        self.undo_action.setEnabled(not local and not self.worker.busy and self.store.can_undo)
+        self.redo_action.setEnabled(not local and not self.worker.busy and self.store.can_redo)
         self.show_next()
 
+    def work_changed(self):
+        # Worker signals bracket delivery. Only a committed project change needs a page rebuild.
+        busy = self.worker.busy
+        self.stack.setEnabled(not busy)
+        for name, button in self.buttons.items():
+            button.setEnabled(not busy)
+        self.screenplay.setEnabled(not busy)
+        self.menuBar().setEnabled(not busy)
+        if busy:
+            self.bar.setRange(0, 0)
+            self.say(f"{self.worker.label}...")
+        elif self.message.text().endswith("..."):
+            self.say("")
+        if not busy and self._pending_refresh:
+            self._pending_refresh = False
+            self.refresh()
+        else:
+            self.show_state()
+
     def refresh(self):
-        if not self.worker.busy:
-            self.bar.setRange(0, 0)  # the next task shows only that something is going on, until it can count
+        if self.director:
+            self.show_state()
+            return
+        if self.worker.busy:
+            self._pending_refresh = True
+            return
+        self.bar.setRange(0, 0)  # the next task shows only that something is going on, until it can count
         usage, voice = Ledger().summary(), self.voice
         note = f"{usage['spent']:.2f} credits counted"
         if usage["unpriced_characters"]:
@@ -463,14 +565,20 @@ class Window(QMainWindow):
         if voice.credits is None:
             note += "\nAccount billed. Speech excluded from local limit."
         self.credits.setText(f"{getattr(voice, 'display_name', voice.name)}\n{note}")
-        if self.worker.busy:
-            self.say(f"{self.worker.label}...")
-        elif self.message.text().endswith("..."):
+        if self.message.text().endswith("..."):
             self.say("")
         self.show_state()
         self.stack.currentWidget().refresh()
 
     def closeEvent(self, event):
+        if self.worker.busy:
+            self.worker.stop()
+            self.say("Wait for the current job to finish stopping before closing." if self.worker.can_stop
+                     else "Wait for the current request to finish before closing.")
+            event.ignore()
+            return
+        if not self.leave_director():
+            event.ignore()
+            return
         self.keep()
-        self.worker.stop()
         super().closeEvent(event)

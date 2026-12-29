@@ -15,7 +15,7 @@ from ..shared import cues, formats, continuity
 from ..shared.formats import CATALOGUE, full_shot
 from ..shared.job import together
 from ..shared.layout import free_ground, without_things
-from .client import SarvamError, Unfinished
+from .client import SarvamError, UncertainCharge, Unfinished
 from .staging import plain_light, speaking_seconds
 
 
@@ -374,6 +374,8 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
             return
         try:
             story["setting"], story["notes"] = waiting.result()
+        except UncertainCharge:
+            raise
         except (PlanError, SarvamError) as error:
             story["notes"] = [f"The place could not be described in detail, so it is simple. {'' if isinstance(error, PlanError) else error}".strip()]
             story["setting"] = soften(redesign_location(sarvam, asked), story["style"])
@@ -414,6 +416,8 @@ def write_script(sarvam, idea, max_seconds=None, languages=("hi-IN", "mr-IN"), s
     if direct:
         try:
             made = direct(sarvam, idea, story["story"], characters, lines, max_seconds)
+        except UncertainCharge:
+            raise
         except (PlanError, SarvamError) as error:
             settle_place()
             script["notes"] = [*story.get("notes", []), f"The scene could not be directed action by action, so the film uses the simple moves. {'' if isinstance(error, PlanError) else error}".strip()]

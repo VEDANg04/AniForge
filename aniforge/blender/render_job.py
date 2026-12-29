@@ -24,7 +24,8 @@ from world import check_things  # noqa: E402
 from film import make_film, pictures  # noqa: E402
 from judge import Judge  # noqa: E402
 from sfx import SOUND_VERSION, check_sfx  # noqa: E402
-from timing import rendered_frames, staging_sources  # noqa: E402
+from timing import render_batches, rendered_frames, staging_sources  # noqa: E402
+from render_cache import completed, fingerprint, finish_shot, verified_frames, write_record  # noqa: E402
 from moves import VERSION  # noqa: E402
 from shoot import Shot, Studio, featured  # noqa: E402
 
@@ -82,6 +83,9 @@ def read_job(folder):
 def render_frames(studio, shot, catalogue, place):
     """Every finished frame is kept, so a stopped render goes on where it was."""
     place.mkdir(parents=True, exist_ok=True)
+    images = verified_frames(place, shot, VERSION)
+    index = place / "frames.json"
+    (place / "done.json").unlink(missing_ok=True)
     scene, count = Shot(studio, shot, catalogue), shot["frames"]
     footsteps, positions = scene.footsteps(), scene.end_positions()
     performance = None
@@ -99,16 +103,17 @@ def render_frames(studio, shot, catalogue, place):
             if number + 1 not in wanted:
                 continue
             target = place / f"{number + 1:04d}.png"
-            if not target.exists():
+            if target.name not in images:
                 save(studio, target)
+                images[target.name] = fingerprint(target)
+                write_record(index, dict(key=shot["key"], moves=VERSION, images=images))
             if number % 4 == 3 or number + 1 == count:
                 tell(event="shot", shot=shot["id"], frame=number + 1, frames=count)
         if performance:
             performance.save(place)
     finally:
         scene.remove()
-    (place / "done.json").write_text(json.dumps({"frames": count, "moves": VERSION, "footsteps": footsteps,
-                                                "debris": scene.debris, "positions": positions}) + "\n", encoding="utf-8")
+    finish_shot(place, shot, VERSION, footsteps=footsteps, debris=scene.debris, positions=positions)
     return scene.note
 
 
@@ -129,17 +134,6 @@ def render_still(studio, shot, catalogue, target):
     finally:
         scene.remove()
     return scene.note
-
-
-def outdated(place):
-    """A draft drawn with older moves is drawn again. A final film keeps its pictures, because somebody has approved them."""
-    done = place / "done.json"
-    if not done.exists() or json.loads(done.read_text(encoding="utf-8")).get("moves") == VERSION:
-        return False
-    done.unlink()
-    for picture in place.glob("[0-9][0-9][0-9][0-9].png"):
-        picture.unlink()
-    return True
 
 
 def save(studio, target):
@@ -220,7 +214,7 @@ def check_job(folder):
         tell(event="checked", shot=shot["id"], number=number, of=len(shots), place=place.relative_to(folder).as_posix(), **found)
 
 
-def render_job(folder):
+def render_job(folder, batch=None):
     folder = folder.resolve()
     job = read_job(folder)
     catalogue = words_and_moves()
@@ -232,6 +226,11 @@ def render_job(folder):
     # Include the earlier exchanges that determine a landing. Missing source
     # shots need only a pose solve, even for a flashback edited later.
     requested = set(job["render"])
+    if batch is not None:
+        groups = render_batches(job)
+        if not 0 <= batch < len(groups):
+            raise ValueError("Unknown render batch. Rebuild the job.")
+        requested = groups[batch]
     needed, staged = set(), {}
     order = sorted(job["shots"], key=lambda s: s.get("story_time", 0))
     for shot in reversed(order):
@@ -252,24 +251,22 @@ def render_job(folder):
                      for key, mark in shot["marks"].items()}
             shot = dict(shot, marks=marks)
         target = place[shot["id"]].with_suffix(".png") if still else place[shot["id"]]
-        ready = target.exists() if still else (target / "done.json").exists()
-        if not measure_only and job["mode"] == "preview" and outdated(target):
-            ready = False
+        record = None if still else completed(target, shot, VERSION)
+        ready = record is not None
+        if still and target.is_file():
+            receipt = target.with_suffix(".json")
+            try:
+                ready = json.loads(receipt.read_text(encoding="utf-8")) == dict(
+                    key=shot["key"], moves=VERSION, image=fingerprint(target))
+            except (OSError, ValueError):
+                ready = False
         if name in needed:
-            if ready and not still:
-                record = json.loads((target / "done.json").read_text(encoding="utf-8"))
-                if "debris" in record and "positions" in record and record.get("moves") == VERSION:
-                    staged[name] = record
-                else:
-                    ready = False
+            if record:
+                staged[name] = record
             else:
                 ready = False
         if measure_only and ready:
             continue
-        if ready and not still:
-            ready = all((target / f"{i:04d}.png").is_file() for i in rendered_frames(shot))
-            if "direction_notes" in shot:
-                ready = ready and (target / "take.blend").is_file() and (target / "checks.json").is_file()
         note = None  # what the app tells the user about this shot
         if not ready:
             studio = studio_for(job, shot, catalogue, folder, studio)
@@ -280,15 +277,22 @@ def render_job(folder):
                 if measure_only:
                     continue
             note = (render_still if still else render_frames)(studio, shot, catalogue, target)
+            if still:
+                write_record(target.with_suffix(".json"), dict(key=shot["key"], moves=VERSION, image=fingerprint(target)))
             if name in needed and not still:
                 staged[name] = json.loads((target / "done.json").read_text(encoding="utf-8"))
         tell(event="shot_done", shot=shot["id"], reused=ready, **({"note": note} if note else {}))
-    if not still and all((one / "done.json").exists() for one in place.values()):
-        # Earlier caches have only frame counts. The mixer can reconstruct a default stride.
+    if batch is not None and batch + 1 < len(groups):
+        return
+    if not still:
         for shot in job["shots"]:
-            metadata = json.loads((place[shot["id"]] / "done.json").read_text(encoding="utf-8"))
-            if "footsteps" in metadata:
-                shot["footsteps"] = metadata["footsteps"]
+            metadata = completed(place[shot["id"]], shot, VERSION)
+            if metadata is None:
+                if len(job["render"]) != len(job["shots"]):
+                    return
+                raise ValueError(f"{shot['id']}: incomplete or changed frames. Retry to rebuild this shot before assembly.")
+            shot["footsteps"] = metadata["footsteps"]
+        tell(event="assembly", frames=job["frames"])
         make_film(job, folder, place, out / "film.mp4")
         tell(event="film_done", file=f"out/{job['mode']}/film.mp4")
 
@@ -389,13 +393,18 @@ def main(arguments):
             render_character(Path(arguments[1]), Path(arguments[2]))
         elif len(arguments) == 2 and arguments[0] == "--check":
             check_job(Path(arguments[1]))
+        elif len(arguments) == 3 and arguments[0] == "--batch":
+            render_job(Path(arguments[2]), int(arguments[1]))
         elif len(arguments) == 1:
             render_job(Path(arguments[0]))
         else:
             raise ValueError("Use: render_job.py -- JOB_DIR, -- --check JOB_DIR, or -- --character CHARACTER.json PICTURE.png")
     except (ValueError, OSError) as problem:
         traceback.print_exc()
-        tell(event="error", message=str(problem))
+        if isinstance(problem, OSError) and (problem.errno == 28 or getattr(problem, "winerror", None) == 112):
+            tell(event="error", message="The render disk is full. Free space and resume. Completed frames are kept.")
+        else:
+            tell(event="error", message=str(problem))
         sys.exit(1)
     except Exception as problem:
         traceback.print_exc()

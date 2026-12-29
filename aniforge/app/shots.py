@@ -127,7 +127,7 @@ class ShotsPage(Page):
         left.addWidget(self.stage, 1)
         left.addWidget(row(self.watch, self.draw_one, self.old, stretch=self.old))
         area, self.column = self.scrolling()
-        area.setMinimumWidth(INSPECTOR)
+        area.setFixedWidth(INSPECTOR)
         top = QHBoxLayout()
         top.setSpacing(16)
         top.addLayout(left, 3)
@@ -145,11 +145,11 @@ class ShotsPage(Page):
         self.player.setAudioOutput(self.output)
         self._story_panel()
         self._line_panel()
-        self._ask_panel()
         self._camera_panel()
         self._faces_panel()
         self._light_panel()
         self._picture_panel()
+        self._ask_panel()
         self.column.addStretch(1)
 
     # --- building the editor ---

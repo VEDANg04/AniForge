@@ -1594,7 +1594,7 @@ class Shot:
 
     def _loud(self, t):
         """How far the mouth is open around this moment, 0 to 1, without the flutter of single sounds."""
-        middle, wide = round((t - self.shot["line_start"]) * FPS), range(-4, 5)
+        middle, wide = round(t * FPS) - round(self.shot["line_start"] * FPS), range(-4, 5)
         return min(1, sum(sum(values[middle + n] for values in self.mouth.values() if 0 <= middle + n < len(values)) for n in wide) / len(wide))
 
     # --- what they feel, and where they look ---

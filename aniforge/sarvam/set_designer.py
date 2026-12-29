@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ..shared import effect, formats, place
 from ..shared.formats import _list, _number, _object, _one_of
 from ..shared.layout import belongs
-from .client import SarvamError
+from .client import SarvamError, UncertainCharge
 from .director import PlanError, _ask
 
 AT_ONCE = 3
@@ -26,7 +26,7 @@ def _patient(task):
         try:
             return task()
         except SarvamError as error:
-            if wait is None or "Too many requests" not in str(error):
+            if isinstance(error, UncertainCharge) or wait is None or "Too many requests" not in str(error):
                 raise
             time.sleep(wait)
 
@@ -281,6 +281,8 @@ def _build_all(sarvam, setting, notes, known=()):
             return known[row["name"], row["look"]]
         try:
             return _patient(lambda: build_own(sarvam, row, setting["name"]))
+        except UncertainCharge:
+            raise
         except (PlanError, SarvamError, ValueError):
             notes.append(f"{row['name']} could not be built and is left out.")
             return None

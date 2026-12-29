@@ -12,7 +12,7 @@ from ..shared import effect, face, formats, light, motion, tension, view, world
 from ..shared.formats import CATALOGUE, _list, _number, _object, _one_of
 from ..shared.job import takes, together
 from . import arc, cutting, staging
-from .client import SarvamError
+from .client import SarvamError, UncertainCharge
 from .director import PlanError, _ask, excludes_rain
 from .set_designer import _patient, effect_schema
 
@@ -328,6 +328,8 @@ def direct(sarvam, idea, story, characters, lines, seconds=None, progress=lambda
         def attempt(order):
             try:
                 return build_thing(sarvam, order)
+            except UncertainCharge:
+                raise
             except (PlanError, SarvamError, ValueError):
                 notes.append(f"{order['name']} could not be built as described. A plain one is used.")
                 return {"id": order["id"], "name": order["name"], "because": order["because"], "hold": order["hold"], **PLAIN[order["hold"]]}

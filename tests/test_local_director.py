@@ -104,6 +104,13 @@ class Offline:
                 folder.mkdir(exist_ok=True)
                 for frame in rendered_frames(shot):
                     (folder / f"{frame:04d}.png").write_bytes(b"offline panel")
+                from aniforge.shared.render_cache import finish_shot, write_record, fingerprint
+                from aniforge.blender.moves import VERSION
+                for name in ("checks.json", "take.blend"):
+                    (folder / name).write_bytes(b"{}")
+                images = {p.name: fingerprint(p) for p in folder.glob("*.png")}
+                write_record(folder / "frames.json", dict(images=images, moves=VERSION, key=shot["key"]))
+                finish_shot(folder, shot, VERSION, footsteps=[], debris=[], positions={})
         (dest/"film.mp4").write_bytes(str(job["frames"]).encode())
         on_event({"event":"film_done"})
 
@@ -755,3 +762,119 @@ def test_sound_proposal_reuses_images_requires_review_and_survives_export(tmp_pa
         r.verify_board()
     old = new["shots"][0]["frames"]
     assert retime(new,0,old*2-1,False)["shots"][0]["sfx"]["cues"][0]["frame"] == 14
+
+def test_import_restores_the_approved_recording_and_preserves_its_offset(tmp_path, monkeypatch):
+    from aniforge.app.window import SAMPLES
+    monkeypatch.setattr("aniforge.app.review.draw_captions", lambda *a: None)
+    r = start(tmp_path, "Ari says hello to Mei. Mei smiles.")
+    p = r.prepare()
+    shot = p["shots"][0]
+    source = SAMPLES / "sample_project/audio/line_02_test_tone.wav"
+    take = dict(r.import_voice(source, shot), frame=4)
+    shot.update(dialogue="Test fixture", voice=take, frames=56)
+    r.revise(p)
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    approved = deepcopy(r.data)
+    path = r.root / "source" / "audio" / (take["digest"] + ".wav")
+    for damage in (lambda: path.unlink(), lambda: path.write_bytes(b"broken")):
+        damage()
+        with pytest.raises(ValueError, match="original WAV"):
+            r.render(Offline(), True)
+        assert r.import_voice(source, shot) == take
+        assert path.read_bytes() == source.read_bytes() and r.data == approved
+    other = r.import_voice(source.with_name("line_04_test_tone.wav"), shot)
+    assert other["digest"] != take["digest"] and other["frame"] == 4 and r.data == approved
+    r.render(Offline(), True)
+
+
+def test_damage_needs_fresh_review_even_with_an_old_movie(tmp_path, monkeypatch):
+    monkeypatch.setattr("aniforge.app.review.draw_captions", lambda *a: None)
+    r = start(tmp_path)
+    r.prepare()
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    final = r.render(Offline(), True)
+    contents = final.read_bytes()
+    board = r.media(r.data["board"])
+    first = next((r.root / "job/out/preview").glob("*/0001.png")).parent
+    for target in (board.with_suffix(".json"), board, first / "0001.png", first / "checks.json",
+                   first / "done.json", first / "frames.json", first / "take.blend"):
+        target.write_bytes(b"{")
+        with pytest.raises(ValueError):
+            r.render(Offline(), True)
+        r.render(Offline())
+        assert "cut_ok" not in r.data
+        r.approve_cut()
+        assert contents == final.read_bytes()
+
+
+def test_dialogue_does_not_recast_or_direct_the_words_in_quotes():
+    data = interview('Ren tells Tao "Run now!" then waits. Tao smiles at Ren "I know".', ["en-IN"])
+    data.update(delegated=True)
+    draft = plan(data)
+    a, b = draft["shots"][:2]
+    assert [c["name"] for c in draft["cast"]] == ["Ren", "Tao"]
+    assert not a["actions"] and a["dialogue"] == "Run now!"
+    assert a["marks"] == b["marks"] and a["gaze"] == -b["gaze"]
+    assert a["focus_on"] != b["focus_on"] and a["expressions"][a["focus_on"]] == "neutral"
+
+
+def test_chase_clocks_and_waiting_actor():
+    from aniforge.shared.job import takes
+    data = interview("Ria and Moe run past the gate. Ria and Moe sprint away. Ria runs to Moe.", ["en-IN"])
+    draft = plan(dict(data, delegated=True))
+    a, b, c = draft["shots"][:3]
+    assert b["goes_on"] == 0 and not b["actions"]
+    assert a["marks"] == b["marks"] and min(mark["x"] for mark in a["marks"].values()) > 2
+    assert draft["places"][a["place"]]["kind"] == "gate"
+    assert [it["who"] for it in c["actions"]] == [identity("Ria")]
+    project, notes = compile_cut(draft)
+    assert takes(project["shots"])[b["id"]][1] == a["frames"]
+    revised = deepcopy(draft)
+    revised["shots"][1]["frames"] += 4
+    assert "s01" in changes(draft, revised)
+
+def test_approach_starts_in_the_wide_and_ends_at_the_reaction():
+    data = interview("Ren sees Jo. Ren runs to Jo. Ren offers Jo a lantern. Jo smiles at Ren.", ["en-IN"])
+    draft = plan(dict(data, delegated=True))
+    compile_cut(draft)
+    wide, run, offer, reaction = draft["shots"][:4]
+    actor = run["focus_on"]
+    assert wide["marks"][actor]["x"] == run["marks"][actor]["x"]
+    assert run["marks"][actor]["x"] + run["actions"][0]["how"]["metres"] == pytest.approx(offer["marks"][actor]["x"])
+    assert reaction["marks"] == offer["marks"]
+
+def test_quoted_design_place_weather_and_history_do_not_change_the_stage():
+    data = interview('Ren tells Jo "Her brother waits in the rain at the broken gate." Jo smiles "Take my cape!"', ["en-IN"])
+    assert data["inferred"]["cast"] == "Ren, Jo"
+    assert "place" not in data["inferred"] and "design" not in data["inferred"]
+    assert data["inferred"]["ending"].endswith('cape!"')
+    draft = plan(dict(data, delegated=True))
+    assert not draft["events"] and all("weather" not in shot["local"] for shot in draft["shots"])
+
+def test_repair_retains_proposed_revision_until_review(tmp_path, monkeypatch):
+    monkeypatch.setattr("aniforge.app.review.draw_captions", lambda *a: None)
+    r = start(tmp_path)
+    original = r.prepare()
+    r.approve_plan()
+    r.render(Offline())
+    r.approve_cut()
+    staged = deepcopy(original)
+    staged["shots"][0]["frames"] += 4
+    r.render(Offline(), proposal=staged)
+    pending = deepcopy(r.data["proposal"])
+    r.media(r.data["board"]).write_bytes(b"broken")
+    with pytest.raises(ValueError, match="pending preview"):
+        r.revise(original)
+    with pytest.raises(ValueError, match="pending preview"):
+        r.save_interview(r.data["interview"])
+    r.render(Offline())
+    assert r.data["proposal"] == pending and "cut_ok" not in r.data
+    r = reopen(r)
+    r.confirm(True)
+    assert r.data["plan"] == staged and not r.plan_approved()
+    with pytest.raises(ValueError, match="production plan"):
+        r.render(Offline(), True)

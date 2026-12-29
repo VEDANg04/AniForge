@@ -1,6 +1,6 @@
 {
   "format": "aniforge.job",
-  "sound_version": 3,
+  "sound_version": 4,
   "version": 1,
   "title": "Sample: one shout, one kick",
   "mode": "preview",
@@ -87,7 +87,7 @@
       "direction": "whisper",
       "seed": 3125252193,
       "mouth": "mouth/line_02_test_tone-5d1c188ea9.json",
-      "key": "1ffef3d61d5fe99f3175f854e8120b8d93af26dd8830cd59e71994e0c135a353",
+      "key": "179b469830c17b95fcc78564f0a7909d879244b99843d01c5ec2092faeac0bd5",
       "first_frame": 0,
       "audio": {
         "file": "audio/line_02_test_tone-50bc97d599.wav",
@@ -122,7 +122,7 @@
       "direction": "shout",
       "seed": 1470937689,
       "mouth": "mouth/line_04_test_tone-1ba53ace49.json",
-      "key": "f63a00f0773ef2a2349bf6b04b84dd08f540bf7ac663395e7df253c5b77177b3",
+      "key": "12314e6087e75002681d4f328a8b58aa794dad9219565d5b0d12e919c71a45c7",
       "first_frame": 72,
       "audio": {
         "file": "audio/line_04_test_tone-348711c861.wav",
@@ -159,7 +159,7 @@
       "direction": null,
       "seed": 4085764772,
       "mouth": null,
-      "key": "ffdf3508014c2252a222f1fb24fd08a13fb947a956e33130046f391663aeb089",
+      "key": "b67b4ef8c72d6fc500490a2cf851d6554826eac1c8e418f69c1db0fb840edbeb",
       "first_frame": 144,
       "audio": null,
       "caption": null

@@ -22,11 +22,12 @@ QUESTIONS = {
     "ending": ("What changes at the end?", ["A smile", "A retreat", "A wave"]),
 }
 DEFAULTS = dict(cast="Rei", place="Hill shrine", feeling="Wonder", design="Scarf", ending="A smile")
-PLACES = ("office", "night market", "wind farm", "clock shop", "clock tower", "city gate", "forest", "bridge",
+PLACES = ("office", "night market", "wind farm", "clock shop", "clock tower", "city gate", "gate", "forest", "bridge",
           "theatre", "stage", "river", "port", "shrine", "station", "courtyard", "doorway", "mountain", "street")
-MOODS = {"happy": "smile|relief|joy|happy|grin|laugh|giggl|chuckl", "fear": "fear|nervous|afraid|slip|fall",
-         "angry": "rage|angry|anger|glares?|fury", "sad": "tears|sad|grief", "confused": "suspici|doubt|unsure",
-         "shout": "wonder|surprise|recogniz|shock"}
+MOODS = {"happy": "smile|relief|joy|happy|grin|laugh|giggl|chuckl", "fear": "fear|nervous|afraid|slip|fall|warn",
+         "angry": "rage|angry|anger|glares?|fury", "sad": "tears|sad|grief",
+         "confused": r"suspici|doubt|unsure|wonder|recogniz|surprised?\b|shock(?:ed)?\b",
+         "shout": "shout|yell|scream"}
 MOVES = {"run": "sprint|race|run", "walk": "walk|step", "bow": "bow", "recoil": "retreat|recoil|slip",
          "wave": "wave", "offer": r"offer|(?:lift(?:s|ed|ing)?|rais(?:e[sd]?|ing))\b(?!\s+(?:(?:his|her|their|the)\s+)?guard\b)|reach",
          "think": "suspic|doubt|ponder", "wonder": "wonder|shock", "sway": "dance|sway",
@@ -37,28 +38,38 @@ def match(text, choices, default=None):
     return next((k for k, pattern in choices.items() if re.search(r"\b(?:" + pattern + ")", text, re.I)), default)
 
 
+def unquoted(text):
+    return re.sub(r'["“][^"”]*["”]', ' ', text)
+
+
+def story_beats(text):
+    # Punctuation inside a spoken line belongs to that line.
+    return [s.strip() for s in re.findall(r'(?:["“][^"”]*["”]|[^.!?\n"“])+', text) if s.strip()]
+
+
 def interview(prompt, languages, style=None, limit=None, cast=(), previous=None):
     if not prompt.strip():
         raise ValueError("Describe a scene first.")
     found = {}
-    names = re.findall(r"\b[A-Z][a-z]{1,20}\b", prompt)
+    staging = unquoted(prompt)
+    names = re.findall(r"\b[A-Z][a-z]{1,20}\b", staging)
     names = list(dict.fromkeys(n for n in names if n.lower() not in
                  "the then from on in at after before under two one her his she he they rain as finally and".split()))
-    for role in re.findall(r"\b(?:her|his|their) (brother|sister|friend|father|mother)\b", prompt, re.I):
+    for role in re.findall(r"\b(?:her|his|their) (brother|sister|friend|father|mother)\b", staging, re.I):
         if role.title() not in names:
             names.append(role.title())
     if cast or names:
         found["cast"] = ", ".join(c["name"] for c in cast) or ", ".join(names)
-    if place := next((w for w in PLACES if w in prompt.lower()), None):
+    if place := next((w for w in PLACES if re.search(r"\b"+re.escape(w)+r"\b", staging, re.I)), None):
         found["place"] = place
     features = re.findall(r"\b(?:raincoat|brooch|(?:(?:\d+|two|four|six|eight)[ -])?wings?|scarf|armour|cape|horns?|tail)\b",
-                          prompt.lower())
+                          staging.lower())
     if features:
         found["design"] = " ".join(dict.fromkeys(features))
-    if mood := match(prompt, MOODS):
+    if mood := match(staging, MOODS):
         found["feeling"] = mood
-    if re.search(r"\b(smiles?|waves?|leaves?|finally|escapes?|retreats?|ends?|wins?|catches|returns?)\b", prompt, re.I):
-        found["ending"] = re.split(r"[.!?\n]+", prompt.strip(" .!?\n"))[-1].strip()
+    if re.search(r"\b(smiles?|waves?|leaves?|finally|escapes?|retreats?|ends?|wins?|catches|returns?)\b", staging, re.I):
+        found["ending"] = story_beats(prompt)[-1]
     if previous:
         style = style or previous["style"]
     return dict(prompt=prompt.strip(), languages=languages, style=style, limit=limit, roles=list(cast),
@@ -249,6 +260,8 @@ def direct_reaction(shot, cast):
                           move="push_in" if alone else "drift"),
                 light={"from":"front","focus":"soft" if alone else "deep"})
     if alone:
+        if shot["actions"] and shot["expressions"].get(shot["focus_on"]) == "neutral":
+            shot["expressions"][shot["focus_on"]] = "angry"
         shot["marks"][keys[0]].update(x=-side*.79, yaw=side*38)
         shot.update(gaze=side*.77,turn=side*(24 if shot["performance"]=="turn" else 8))
     else:
@@ -259,6 +272,7 @@ def plan(data, library=None):
     if question(data):
         raise ValueError("Answer the next question or delegate.")
     prompt = data["prompt"]
+    staging = unquoted(prompt)
     chosen = {**data["inferred"], **{k: v for k, v in data["answers"].items() if v}}
     choices = {**DEFAULTS, **chosen}
     names = [s.strip() for s in choices["cast"].split(",") if s.strip()]
@@ -269,22 +283,22 @@ def plan(data, library=None):
     roles = {identity(c["name"]): c for c in data["roles"]}
     library = library or {}
     cast = []
-    look = data["style"] or match(prompt, {k:k for k in formats.CATALOGUE["styles"]})
+    look = data["style"] or match(staging, {k:k for k in formats.CATALOGUE["styles"]})
     if not look:
-        look = match(prompt, {"impact":"run|race|fight", "waterlight":"rain|water",
+        look = match(staging, {"impact":"run|race|fight", "waterlight":"rain|water",
                               "nocturne":"night|dark"}, "jewel")
     # Keep the subject of each clause. A later description of a different actor
     # must not make every actor in the sentence a mechanical animal.
     story = re.sub(r"\bT\.\s*(?=rex\b)", "T ", prompt, flags=re.I)
     split_roles = re.split(r"\b("+"|".join(re.escape(n) for n in sorted(names,key=len,reverse=True))+r")\b",
-                           story, flags=re.I)
+                           unquoted(story), flags=re.I)
     briefs = {n.casefold():[] for n in names}
     for role, clause in zip(split_roles[1::2], split_roles[2::2]):
         briefs[role.casefold()].append(re.split(r"[.!?\n]",clause,maxsplit=1)[0])
     for i, name in enumerate(names):
         lang = data["languages"][min(i, len(data["languages"]) - 1)]
         design = (designs[i] if i < len(designs) else designs[0] if len(designs) == 1 else "").strip()
-        context = story if len(names)==1 else " ".join(briefs[name.casefold()])
+        context = unquoted(story) if len(names)==1 else " ".join(briefs[name.casefold()])
         if not explicit and len(names) > 1 and "design" in chosen:
             design = " ".join(w for w in design.split() if re.search(rf"\b{re.escape(w)}\b", context, re.I))
         person = deepcopy(roles.get(identity(name)) or library.get(identity(name)))
@@ -319,41 +333,44 @@ def plan(data, library=None):
         cast.append(dict(person, language=lang))
     places = {}
     duration = re.match(r"^\s*\[(\d{1,5})s\]\s*", prompt, re.I)
-    beats = [s.strip() for s in re.split(r"[.!?\n]+", story[duration.end() if duration else 0:]) if s.strip()]
-    presses = [press_roles(re.sub(r'["“][^"”]*["”]', "", beat), cast) for beat in beats]
+    beats = story_beats(story[duration.end() if duration else 0:])
+    presses = [press_roles(unquoted(beat), cast) for beat in beats]
     if not beats:
         raise ValueError("Describe the action using words.")
-    fights = [fight_beat(beat, cast) for beat in beats]
-    style = data["style"] or match(prompt, {k: k for k in formats.CATALOGUE["styles"]})
+    fights = [fight_beat(unquoted(beat), cast) for beat in beats]
+    style = data["style"] or match(staging, {k: k for k in formats.CATALOGUE["styles"]})
     if not style:
-        style = "impact" if any(fights) else match(prompt, {"impact": "run|race|fight", "waterlight": "rain|water",
+        style = "impact" if any(fights) else match(staging, {"impact": "run|race|fight", "waterlight": "rain|water",
                                                             "nocturne": "night|dark"}, "jewel")
     solo_guard = (len(beats) == 1 and style == "impact" and not presses[0] and not fights[0]
-                  and match(beats[0], MOVES) == "guard")
-    if len(beats) == 1 and not presses[0] and not fights[0] and not solo_guard:
+                  and match(unquoted(beats[0]), MOVES) == "guard")
+    profile = re.compile(r"\b(?:in profile|side view)\b", re.I)
+    solo_stride = len(beats) == 1 and match(unquoted(beats[0]), MOVES) in ("walk","run") and profile.search(unquoted(beats[0]))
+    if len(beats) == 1 and not presses[0] and not fights[0] and not solo_guard and not solo_stride:
         beats.append(choices["feeling"])
     ending = re.sub(r"^\s*\[\d{1,5}s\]\s*", "", choices["ending"], flags=re.I) if duration else choices["ending"]
-    if ending not in beats and ("ending" in chosen or not (presses[-1] or fights[-1] or solo_guard)):
+    if ending not in beats and ("ending" in chosen or not (presses[-1] or fights[-1] or solo_guard or solo_stride)):
         beats.append(ending)
     shots = []
     events = []
     here = choices["place"]
-    action_cues = cues(beats, cast)
+    action_cues = cues([unquoted(beat) for beat in beats], cast)
     for i, beat in enumerate(beats):
+        staging = unquoted(beat)
         if "place" not in data["answers"]:
-            here = next((w for w in PLACES if w in beat.lower()), here)
+            here = next((w for w in PLACES if re.search(r"\b"+re.escape(w)+r"\b", staging, re.I)), here)
         place = identity(here)
         if place not in places:
             places[place] = deepcopy(library.get("place/" + place) or location(here))
-        if re.search(r"\b(?:broken|ruined|damaged|destroyed|repaired|rebuilt)\s+(?:railing|gate|bridge|wall|floor|ground)\b", beat, re.I):
-            damaged = not re.search(r"\b(?:repaired|rebuilt)\b", beat, re.I)
+        if re.search(r"\b(?:broken|ruined|damaged|destroyed|repaired|rebuilt)\s+(?:railing|gate|bridge|wall|floor|ground)\b", staging, re.I):
+            damaged = not re.search(r"\b(?:repaired|rebuilt)\b", staging, re.I)
             events.append(dict(place=place, time=i+1, change=dict(damage=damaged)))
-        present = [c["id"] for c in cast if re.search(r"\b" + re.escape(c["name"]) + r"\b", beat, re.I)]
-        present.sort(key=lambda key: beat.casefold().index(next(c["name"] for c in cast if c["id"] == key).casefold()))
+        present = [c["id"] for c in cast if re.search(r"\b" + re.escape(c["name"]) + r"\b", staging, re.I)]
+        present.sort(key=lambda key: staging.casefold().index(next(c["name"] for c in cast if c["id"] == key).casefold()))
         visible = present or [c["id"] for c in cast]
         focus = visible[0]
-        move = match(beat, MOVES)
-        gesture = match(beat, {"catch": "catch|grasp|grab|clasp hands", "pin": r"pin(?:s|ned|ning)?\b|fasten",
+        move = match(staging, MOVES)
+        gesture = match(staging, {"catch": "catch|grasp|grab|clasp hands", "pin": r"pin(?:s|ned|ning)?\b|fasten",
                                "turn": "turn|recogniz|glance|look away", "cross": "cross|drift|float"}, "rest")
         contact = action_cues[i]["contact"]
         if contact:
@@ -364,7 +381,7 @@ def plan(data, library=None):
             visible = present[:2] if len(present) > 1 else [focus, next(c["id"] for c in cast if c["id"] != focus)]
         elif gesture == "catch":
             gesture = "rest"
-        mood = match(beat, MOODS, match(choices["feeling"], MOODS, "neutral") if not i else "neutral")
+        mood = match(staging, MOODS, match(choices["feeling"], MOODS, "neutral") if not i and len(beats) == 1 else "neutral")
         if i == 0 and data["answers"].get("feeling"):
             mood = match(choices["feeling"], MOODS, mood)
         camera = "wide_two" if not i else "push_in_slow" if i == len(beats)-1 else "close_up"
@@ -378,17 +395,24 @@ def plan(data, library=None):
         marks = {k: dict(x=(n - (len(visible)-1)/2) * (.65 if gesture == "pin" else .99 if gesture == "catch" else 1.19),
                          y=0, yaw=18 if n == 0 else -25) for n, k in enumerate(visible)}
         actions = []
+        waiting = None
         if move:
-            for n, k in enumerate(visible if move == "run" else [focus]):
-                actions.append(dict(who=k, move=move, start=0))
+            destination = re.search(r"\b(?:runs?|sprints?|races?)\s+(?:to|towards?|past|up to)\s+([\w-]+)", staging, re.I)
+            waiting = next((c["id"] for c in cast if destination and c["name"].casefold() == destination[1].casefold()), None)
+            runners = visible if move == "run" and waiting not in visible else [focus]
+            for n, k in enumerate(runners):
+                actions.append(dict(who=k, move=move, start=min(.16, n*.08)))
                 if move == "run":
-                    marks[k].update(yaw=90, x=1.8 - n * 1.1, y=.36 * n)
+                    if waiting in visible and waiting != k:
+                        marks[k].update(yaw=90)
+                    else:
+                        marks[k].update(yaw=90, x=-n*1.1 if len(runners) > 1 else 1.8, y=.36 * n)
         if gesture == "catch":
             marks[visible[0]]["yaw"] = 58
             marks[visible[-1]]["yaw"] = -58
         if gesture == "pin":
             marks[visible[0]]["yaw"] = 74
-        prop = "lantern" if "lantern" in beat.lower() else None
+        prop = "lantern" if "lantern" in staging.lower() else None
         if prop:
             camera = "orbit"
         frames = 24 + min(24, len(beat.split()) * 2) + (12 if gesture in ("turn", "pin", "cross") else 0)
@@ -403,6 +427,32 @@ def plan(data, library=None):
                           expressions={focus: mood}, actions=actions, dialogue=quote[1] if quote else "",
                           performance=gesture, prop=prop, gaze=.65 if mood != "sad" else -.5, turn=60 if gesture == "turn" else 9,
                           correction=True, effects=[]))
+        if move == "run" and len(visible) == 2 and waiting in visible and waiting != focus:
+            # Start at the established separation and finish on the next two-shot's mark.
+            distance = min(3.2, round(motion.SPEED["run"] * (frames / formats.FPS - .64), 2))
+            marks[focus]["x"] -= distance
+            actions[0]["how"] = dict(metres=distance, seconds=round(frames / formats.FPS, 3))
+            shots[-1]["view"] = dict(show="all", size="whole", side="side", height="level", move="follow")
+            if i:
+                opening = shots[-2]
+                if (opening["place"] == place and set(opening["visible"]) == set(visible)
+                        and not opening["actions"] and not opening["dialogue"] and opening["performance"] == "rest"):
+                    opening.update(marks=deepcopy(marks), view=dict(shots[-1]["view"], move="still"))
+                    opening["marks"][focus]["yaw"] = 62
+        if (i and len(visible) == 2 and not move and not quote and gesture == "rest"
+                and shots[-2]["place"] == place and shots[-2]["visible"] == visible[::-1]
+                and all(a["move"] == "offer" for a in shots[-2]["actions"]) and shots[-2]["performance"] == "rest"
+                and not shots[-2]["dialogue"] and shots[-2]["marks"][focus]["x"] > 0):
+            # A reverse reaction keeps the previous pair on their own sides of the set.
+            shots[-1].update(marks=deepcopy(shots[-2]["marks"]), turn=-9, gaze=-.65)
+        if quote and len(visible) == 2 and not move and gesture == "rest":
+            # Speaker changes do not exchange the actors' floor marks.
+            pair = [c["id"] for c in cast if c["id"] in visible]
+            side = 1 if pair[0] == focus else -1
+            for who, facing in zip(pair, (1, -1)):
+                marks[who].update(x=-.48*facing, yaw=28*facing)
+            shots[-1].update(camera="wide_two" if not i else "push_in_slow",
+                             gaze=.68*side, turn=12*side, light={"from":"front", "focus":"soft"})
         if contact:
             shots[-1]["contact"] = contact
             if contact["kind"] == "wrist":
@@ -412,10 +462,19 @@ def plan(data, library=None):
             target = next(c for c in cast if c["id"] == contact["target"])
             shot["drawing_art"] = fitted_wrist(target, library)
             stage_rescue(shots, action_cues, i, contact)
-    if any(fights) or solo_guard:
-        for key in {s["place"] for s, fight in zip(shots, fights) if fight or solo_guard}:
+    profiles = {}
+    for shot in shots:
+        if (len(shot["actions"]) == 1 and len(shot["visible"]) == 1
+                and shot["actions"][0]["move"] in ("walk", "run")
+                and not any(k in shot for k in ("contact","rescue","establish"))
+                and profile.search(unquoted(shot["beat"]))):
+            profiles[shot["id"]] = shot
+            shot.update(camera="low_side_track", begins={shot["focus_on"]:"stand"},
+                        view=dict(show="one",size="whole",side="side",height="level",move="follow"))
+    if any(fights) or solo_guard or profiles:
+        for key in {s["place"] for s, fight in zip(shots, fights) if fight or solo_guard or s["id"] in profiles}:
             if not library.get("place/" + key):
-                action_stage(places[key], " ".join(s["beat"] for s in shots if s["place"] == key))
+                action_stage(places[key], " ".join(unquoted(s["beat"]) for s in shots if s["place"] == key))
     for shot, press, attack in zip(shots, presses, fights):
         if not any(key in shot for key in ("contact", "rescue", "establish")):
             if attack and not press:
@@ -424,12 +483,12 @@ def plan(data, library=None):
                 stage_business(shot, cast, press)
                 if not press and (any(fights) or solo_guard):
                     direct_reaction(shot, cast)
-                    if re.search(r"\b(?:gets? up|rises?|stands? back up)\b", shot["beat"], re.I) and len(shot["visible"]) == 1:
+                    if re.search(r"\b(?:gets? up|rises?|stands? back up)\b", unquoted(shot["beat"]), re.I) and len(shot["visible"]) == 1:
                         who = shot["focus_on"]
                         shot.update(actions=[dict(who=who,move="rise",how={},start=.08)], frames=82,
                                     begins={who:"lie_back"}, camera="wide_two", performance="rest",
                                     view=dict(show="one",size="whole",side="quarter",height="high",move="follow"))
-        if sounds := sound_events(shot["beat"], shot["frames"]):
+        if sounds := sound_events(unquoted(shot["beat"]), shot["frames"]):
             shot["sfx"] = {"cues": sounds}
     if duration:
         length = int(duration[1])*formats.FPS
@@ -446,7 +505,31 @@ def plan(data, library=None):
         for shot, old in zip(shots, original):
             if not any(a.get("target") for a in shot["actions"]):
                 retime_tracks(shot, old, shot["frames"])
-    if re.search(r"\brain", prompt, re.I):
+    # Group runs arrive on their marks. Use one clock through adjacent cuts,
+    # and centre the full run on the set to leave room beyond the landmark.
+    def running(shot):
+        return (shot["camera"] == "low_side_track" and len(shot["actions"]) > 1
+                and not shot.get("rescue") and all(a["move"] == "run" for a in shot["actions"]))
+
+    for index, first in enumerate(shots):
+        if not running(first):
+            continue
+        end = index + 1
+        while (end < len(shots) and running(shots[end]) and first["place"] == shots[end]["place"]
+               and first["marks"] == shots[end]["marks"]):
+            shots[end].update(goes_on=0, actions=[])
+            end += 1
+        run = shots[index:end]
+        travel = motion.SPEED["run"] * sum(s["frames"] for s in run) / formats.FPS
+        for part in run:
+            for n, who in enumerate(first["visible"]):
+                part["marks"][who]["x"] = round(min(6., travel/2) - n*1.1, 2)
+    for shot in profiles.values():
+        # Unmeasured gait actions arrive on their mark. Centre the track so
+        # the start of a long run stays on the same paving as the finish.
+        speed = motion.SPEED[shot["actions"][0]["move"]]
+        shot["marks"][shot["focus_on"]].update(yaw=90, x=round(min(6., speed*shot["frames"]/(2*formats.FPS)), 2))
+    if re.search(r"\brain", unquoted(prompt), re.I):
         for shot in shots:
             shot["local"]["weather"] = "rain"
     if data["limit"] is not None and sum(s["frames"] for s in shots) > data["limit"] * formats.FPS:
@@ -774,6 +857,12 @@ def changes(old, new, past=()):
     for s in sorted(new["shots"], key=lambda s: s["story_time"]):
         if changed.intersection(staging_sources(after[1][s["id"]])):
             changed.add(s["id"])
+    # Retiming one section of a continuous take also changes its earlier run-up.
+    from ..shared.job import takes
+    for cut in (before[0], after[0]):
+        clocks = takes(cut["shots"])
+        affected = {clock[3] for key, clock in clocks.items() if key in changed and clock[3]}
+        changed.update(key for key, clock in clocks.items() if clock[3] in affected)
     return [k for k in keys if k in changed]
 
 

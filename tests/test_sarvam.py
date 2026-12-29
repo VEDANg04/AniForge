@@ -455,3 +455,12 @@ def test_review_is_one_bounded_glm_request(make):
     with pytest.raises(BudgetError):
         director.review_still(api, data)
     assert len(api._sdk.sent) == 3
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("Too many requests"), ApiError(status_code=504, body={})])
+def test_uncertain_charge_is_never_retried_or_sent_to_a_fallback(make, tmp_path, error):
+    from aniforge.sarvam.client import UncertainCharge
+    from aniforge.sarvam.set_designer import _patient
+    api = make(error=error)
+    with pytest.raises(UncertainCharge, match="account usage"):
+        _patient(lambda: api.speak("Test", "en-IN", "v", "neutral", path=tmp_path/"line.wav"))
+    assert len(api._sdk.sent) == 1

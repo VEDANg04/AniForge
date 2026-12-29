@@ -91,6 +91,32 @@ def write_sound(job, folder, target, strips):
     return files
 
 
+def verify_film(part, job, expect_audio):
+    if job["mode"] in ("preview", "final"):
+        probe = bpy.data.scenes.new("Playback check")
+        try:
+            try:
+                movie = probe.sequence_editor_create().strips.new_movie("Check", str(part), 1, 1)
+            except RuntimeError as error:
+                raise ValueError("Cannot read the encoded movie. Check disk space and resume. The previous film was kept.") from error
+            if not movie.elements or not movie.elements[0].orig_width or not movie.elements[0].orig_height:
+                raise ValueError("Cannot read the encoded movie. Check disk space and resume. The previous film was kept.")
+            if (movie.frame_duration != job["frames"] or abs(movie.fps - job["fps"]) > .001
+                    or [movie.elements[0].orig_width,movie.elements[0].orig_height] != job["resolution"]):
+                raise ValueError("Encoded movie differs from the planned timing or resolution. Resume to reassemble it. The previous film was kept.")
+            if expect_audio:
+                try:
+                    audio = probe.sequence_editor.strips.new_sound("Check sound", str(part), 2, 1)
+                except RuntimeError as error:
+                    raise ValueError("Cannot read the encoded soundtrack. The previous film was kept.") from error
+                if not audio.sound or audio.frame_duration <= 1 and job["frames"] > 2:
+                    raise ValueError("Missing encoded soundtrack. Resume to reassemble it. The previous film was kept.")
+                if audio.frame_duration < job["frames"] - 1:
+                    raise ValueError("Encoded soundtrack ends early. Resume to reassemble it. The previous film was kept.")
+        finally:
+            bpy.data.scenes.remove(probe)
+
+
 def make_film(job, folder, frames, target):
     """frames: {shot id: folder with 0001.png and so on}."""
     drawn = pictures(job, folder)
@@ -135,22 +161,7 @@ def make_film(job, folder, frames, target):
     if "FINISHED" not in bpy.ops.render.render(animation=True, scene=scene.name):
         raise ValueError("Encoding stopped. Check disk space and retry. The previous film was kept.")
     bpy.data.scenes.remove(scene)
-    if job["mode"] == "final" or any("direction_notes" in shot for shot in job["shots"]):
-        probe = bpy.data.scenes.new("Playback check")
-        try:
-            movie = probe.sequence_editor_create().strips.new_movie("Check", str(part), 1, 1)
-            if (movie.frame_duration != job["frames"] or abs(movie.fps - job["fps"]) > .001
-                    or [movie.elements[0].orig_width,movie.elements[0].orig_height] != job["resolution"]):
-                raise ValueError("Encoded film differs from the planned timing or resolution. The previous film was kept.")
-            if sounds or any(shot["audio"] for shot in job["shots"]):
-                try:
-                    audio = probe.sequence_editor.strips.new_sound("Check sound", str(part), 2, 1)
-                except RuntimeError as error:
-                    raise ValueError("Cannot read the encoded soundtrack. The previous film was kept.") from error
-                if audio.frame_duration < job["frames"] - 1:
-                    raise ValueError("Encoded soundtrack ends early. The previous film was kept.")
-        finally:
-            bpy.data.scenes.remove(probe)
+    verify_film(part, job, bool(sounds) or any(shot["audio"] for shot in job["shots"]))
     try:
         part.replace(target)
     except PermissionError as error:

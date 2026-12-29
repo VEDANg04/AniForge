@@ -163,7 +163,7 @@ def test_a_stopped_render_goes_on_and_gives_the_same_pictures(film):
     assert [f.read_bytes() for f in pictures] == before
 
 
-def test_a_draft_with_older_moves_is_drawn_again_and_a_final_film_is_not(film):
+def test_old_drafts_and_preview_frames_cannot_be_used_as_full_resolution_finals(film):
     job, _, _ = film.render()
     pictures = film.frames(job["shots"][1])
     done, kept = pictures[0].parent / "done.json", [f.read_bytes() for f in pictures]
@@ -177,8 +177,8 @@ def test_a_draft_with_older_moves_is_drawn_again_and_a_final_film_is_not(film):
         shutil.copytree(film.frames(draft)[0].parent, place)
         (place / "done.json").write_text(json.dumps({"frames": shot["frames"]}), encoding="utf-8")
     _, reused, _ = film.render("final")
+    assert reused == {"shot_03": False, "shot_08": False}
     shutil.rmtree(film.job_folder / "out/final")
-    assert reused == {"shot_03": True, "shot_08": True}
 
 
 def test_the_check_for_the_other_computer_finds_a_changed_picture(film, tmp_path):

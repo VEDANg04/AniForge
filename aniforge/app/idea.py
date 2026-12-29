@@ -84,8 +84,8 @@ class IdeaPage(Page):
         page.addWidget(self.hero)
 
         column = QVBoxLayout()
-        column.setContentsMargins(28, 4, 18, 0)
-        column.setSpacing(16)
+        column.setContentsMargins(18, 2, 18, 0)
+        column.setSpacing(10)
         page.addLayout(column)
 
         self.cast_rows = QVBoxLayout()
@@ -99,11 +99,11 @@ class IdeaPage(Page):
         self.automatic.setChecked(True)
         self.manual = QCheckBox("If rig checks fail, consult the public Blender Manual using a fixed technical URL")
         self.manual.setToolTip("No story, project or design is sent.")
-        self.direct = button("Direct locally", self.open_director)
+        self.direct = button("Direct locally", self.open_director, main=True)
         self.resume = button("Resume review", lambda: self.open_director(True))
-        column.addWidget(label("Director · offline", "heading"))
-        column.addWidget(row(self.direct, self.resume))
-        column.addWidget(self.manual)
+        entry = Panel()
+        entry.add(row(label("Local director   ·   Offline", "strong"), self.direct, self.resume))
+        column.insertWidget(0, entry)
         self.length = QSpinBox()
         self.length.setRange(1, 2_147_483_647)
         self.length.setDisabled(self.automatic.isChecked())
@@ -113,11 +113,14 @@ class IdeaPage(Page):
         self.style = PictureChoice([(name, style["label"], ART / f"{name}.jpg") for name, style in CATALOGUE["styles"].items()])
         self.style.picked.connect(self.restyle)
         self.write = button("Write a new script", self.start, tip="Replaces the lines and shots of this project")
-        column.addWidget(label("Base look", "heading"))
-        column.addWidget(self.style)
+
         self.auto_style = QCheckBox("Choose the base look from my idea")
         self.auto_style.setToolTip("Describe the palette, lighting, outlines and movement in your idea. Click a look to lock it.")
-        column.addWidget(self.auto_style)
+        column.insertWidget(1, label("Base look", "heading"))
+        column.insertWidget(2, self.style)
+        column.insertWidget(3, self.auto_style)
+        column.addWidget(self.manual)
+        column.addWidget(label("Screenplay   ·   Sarvam credits", "heading"))
         column.addWidget(self.automatic)
         fields = QHBoxLayout()
         fields.setSpacing(16)
@@ -179,14 +182,18 @@ class IdeaPage(Page):
         self.keep()
         review = Review(self.app.home, self.app.store)
         if rewrite and review.data:
-            data["answers"] = dict(review.data["interview"]["answers"])
+            previous = review.data["interview"]
+            data["answers"] = dict(previous["answers"])
+            if "variation" in previous:
+                data["variation"] = previous["variation"]
         data["manual"] = self.manual.isChecked()
         review.start(data, label)
         return review
 
     def open_director(self, resume=False):
         from .review import Review
-        from .review_dialog import DirectorDialog
+        if self.app.worker.busy or self.app.director:
+            return self.app.say_busy()
         try:
             if resume:
                 review = Review(self.app.home, self.app.store)
@@ -196,7 +203,7 @@ class IdeaPage(Page):
                     if QMessageBox.question(self, "Restart interview?", "Rewrite from Idea with your answers? This replaces the working draft. Saved cuts stay available.") != QMessageBox.StandardButton.Yes:
                         return
                 review = self.begin_direction(rewrite=True)
-            DirectorDialog(self.app, review).exec()
+            return self.app.open_director(review)
         except (ValueError, OSError, RuntimeError, sqlite3.Error, KeyError, TypeError, AttributeError) as error:
             self.app.fail(error)
         self.app.refresh()
@@ -351,6 +358,13 @@ class IdeaPage(Page):
             if self.app.store.project is not original:
                 return self.app.fail("The project changed while writing. Generate again to use the latest cast.")
             script, error = answer
+            if script.get("notes"):
+                limitations = "\n".join(script["notes"])
+                if QMessageBox.question(self, "Review production limits",
+                        f"{limitations}\n\nUse this draft with these limitations?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                        QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+                    return self.app.say("Draft declined. The current screenplay and films are unchanged.")
             if chosen_style:
                 script = {**script, "style": chosen_style}
             project = director.apply_script(self.app.store.project, script, idea)
@@ -403,7 +417,7 @@ class IdeaPage(Page):
         self.headline.setTextFormat(Qt.TextFormat.PlainText if written else Qt.TextFormat.RichText)  # a title may come from a model or a file
         self.headline.setText(project["title"] if written else '<p style="line-height: 78%">Speak a scene.<br>Watch it become anime.</p>')
         self.help.setVisible(not written)
-        self.hero.setFixedHeight(300 if written else 380)
+        self.hero.setFixedHeight(292 if written else 368)
         self.hero.feature(next((picture for picture in (self.app.store.picture(s["id"])[0] for s in project["shots"]) if picture), None))
         self.script.setVisible(written)
         self.place.setVisible(written)

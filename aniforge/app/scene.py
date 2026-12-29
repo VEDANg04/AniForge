@@ -170,6 +170,8 @@ class Theatre(QWidget):
         """A new film shows its picture at this place and waits. One that is there already goes on as it was, or from this place."""
         now = (Path(film), Path(film).stat().st_mtime_ns)
         if self.film != now:
+            self.picture = QImage()
+            self.update()
             self.film, self._at = now, at or 0
             self.text = self.count = ""
             self.player.setSource(QUrl())
@@ -331,10 +333,12 @@ class Poster(QWidget):
             size -= 2
         painter.setPen(QColor(TEXT))
         painter.setFont(display(size))
+        text = painter.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, round(room))
         painter.drawText(QRectF(24, 0, room, box.height() - 34), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, text)
         painter.setPen(QColor(TEXT))
         painter.setFont(self.font())
-        painter.drawText(QRectF(24, 0, room, box.height() - 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, self.note)
+        note = painter.fontMetrics().elidedText(self.note, Qt.TextElideMode.ElideRight, round(room))
+        painter.drawText(QRectF(24, 0, room, box.height() - 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, note)
         if self.amount < 1 and not self.old.isNull():
             rest = slash(painter, box, self.amount)
             painter.setClipPath(rest, Qt.ClipOperation.IntersectClip)

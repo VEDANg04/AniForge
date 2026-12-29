@@ -80,6 +80,9 @@ def mouth_track(path, text, fps=FPS):
     speaking = np.flatnonzero(level > 0.12)
     tracks = {shape: np.zeros(len(level)) for shape in SHAPES}
     sounds = visemes(text)
+    # An audible syllable may have no written vowel (an initialism or a different script).
+    if not sounds and len(speaking) and any(char.isalnum() for char in text):
+        sounds = [("aa", .55)]
     if len(speaking) and sounds:
         # Closed lips take less time than a vowel, and a short "a" less than a long one.
         weight = np.array([0.5 if shape == CLOSED else 0.6 if size < 1 else 1.0 for shape, size in sounds])

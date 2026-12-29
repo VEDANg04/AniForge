@@ -50,6 +50,10 @@ class SarvamError(RuntimeError):
     """A message that is safe to show: no key, no request headers, no private model name."""
 
 
+class UncertainCharge(SarvamError):
+    """A disconnected request may still have reached the service."""
+
+
 def _image_uri(picture):
     if not isinstance(picture, bytes) or not picture.startswith(b"\x89PNG\r\n\x1a\n") or picture[12:16] != b"IHDR":
         raise ValueError("Still review requires a PNG.")
@@ -133,9 +137,12 @@ class Sarvam:
             body = error.body if isinstance(error.body, dict) else {}
             detail = body.get("error") if isinstance(body.get("error"), dict) else {}
             message = _MEANING.get(error.status_code, f"Sarvam had a problem (HTTP {error.status_code}). Try again.")
+            if error.status_code in (None, 408) or error.status_code >= 500:
+                raise UncertainCharge(f"Sarvam returned HTTP {error.status_code}. Check account usage before retrying. "
+                                      "This request may have been charged.") from None
             raise SarvamError(self._safe(f"{message} {detail.get('message') or ''}".strip())) from None
         except httpx.HTTPError as error:
-            raise SarvamError(f"Could not reach Sarvam ({type(error).__name__}). Check the internet connection.") from None
+            raise UncertainCharge(f"Could not reach Sarvam ({type(error).__name__}). Check the internet connection and account usage before trying again. This request may have been charged.") from None
 
     # --- Saaras: listening ---
 

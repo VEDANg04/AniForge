@@ -14,6 +14,29 @@ class Step(NamedTuple):
     button: str = ""
 
 
+def local_step(data, dirty=False, stage=None):
+    """Navigation may point to an approval, but must never grant it."""
+    if dirty:
+        text, button = "Unsaved changes in local direction.", "Review edit"
+    elif stage == "repair":
+        text, button = "The board needs rebuilding and review.", "Review repair"
+    elif stage == "plan":
+        text, button = "Review the current cast, staging and timing.", "Review plan"
+    elif "plan" not in data:
+        text, button = "Choose the details or delegate the remaining answers.", "Review answers"
+    elif "proposal" in data:
+        text, button = "Compare both cuts before applying the revision.", "Compare cuts"
+    elif "board" not in data:
+        text, button = "Check cast, timing and staging before drawing the boards.", "Review plan"
+    elif "plan_ok" not in data:
+        text, button = "Review the revised plan before approving the cut.", "Review plan"
+    elif "cut_ok" not in data:
+        text, button = "Check the plan, storyboard and timed animatic.", "Review cut"
+    else:
+        text, button = "The approved cut is ready for full-quality production.", "Review production"
+    return Step("local", "Director", text, button)
+
+
 def without_look(project):
     from ..shared.formats import visible_ids
     needed = {name for shot in project["shots"] for name in visible_ids(shot, project["characters"])}
