@@ -136,16 +136,21 @@ def compile_all(home):
         sys.exit("A Python file could not be compiled.")
 
 
-def check(app, linked, is_outside):
+def check(app, linked=None, is_outside=None):
     """The app may need nothing that others do not have, and it may hold nothing private. Returns what was searched for."""
     files = [file for file in app.rglob("*") if file.is_file() and not file.is_symlink()]
-    outside = [f"{file.name}: {name}" for file in files if is_binary(file) for name in linked(file) if is_outside(name)]
+    # PyInstaller resolves Windows DLLs. On Mac and Linux we check native dependencies here.
+    outside = []
+    if linked is not None:
+        outside = [f"{file.name}: {name}" for file in files if is_binary(file) for name in linked(file) if is_outside(name)]
     private, hits = secret_scan.private_strings(), []
     nowhere = {label: text for label, text in private.items() if label == "API key"}
     if "GITHUB_ACTIONS" not in os.environ:  # there it is the same for everybody, and many public packages were built there
         nowhere["the home folder of this computer"] = str(Path.home())
     for file in files:
         name = file.relative_to(app).as_posix()
+        if file.name.lower() in {".env", "preview.local.json", "ledger.jsonl", "settings.json"}:
+            hits.append(f"{name}: private file")
         ours = f"/{LIB}/" not in name or "/site-packages/aniforge/" in name  # a public package may use a word that we keep to ourselves
         hits += secret_scan.search(name, file.read_bytes(), nowhere | private if ours else nowhere)
     if outside or hits:

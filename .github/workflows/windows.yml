@@ -111,7 +111,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'NuGet push failed' }
           for ($attempt = 1; $attempt -le 6; $attempt++) {
             Start-Sleep -Seconds 10
-            nuget install AniForge.Windows -Version $version -Source GitHub -OutputDirectory verify -NoCache -NonInteractive
+            nuget install AniForge.Windows -Version $version -Source GitHub -OutputDirectory verify -NoHttpCache -DirectDownload -NonInteractive
             if (!$LASTEXITCODE) { break }
           }
           if ((Get-FileHash "verify\AniForge.Windows.$version\tools\$exe").Hash -ne $env:SHA256) { throw 'Published installer checksum mismatch' }

@@ -12,8 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from app_files import CODE_LEFT_OUT, NAME, PARTS, ROOT, VERSION, licences, packages, put, report, run
-import secret_scan
+from app_files import CODE_LEFT_OUT, NAME, PARTS, ROOT, VERSION, check, licences, packages, put, report, run
 
 
 def resources():
@@ -47,22 +46,13 @@ def build(folder, compiler):
             put(ROOT / path, app / "_internal" / path)
         licences(app / "Licences", packages(),
                  "The shared Qt, PySide6 and Shiboken6 libraries in _internal may be replaced by compatible builds.")
-        private = secret_scan.private_strings()
-        private["build user profile"] = str(Path.home())
-        hits = []
-        for path in app.rglob("*"):
-            if path.is_file():
-                if path.name.lower() in {".env", "preview.local.json", "ledger.jsonl", "settings.json"}:
-                    sys.exit(f"Private file in build: {path.name}")
-                hits.extend(secret_scan.search(str(path.relative_to(app)), path.read_bytes(), private))
-        if hits:
-            sys.exit("\n".join(hits))
+        searched = check(app)
         subprocess.run([compiler, "/Qp", f"/DVersion={VERSION}", f"/DBuild={build}", f"/O{folder}",
                         PARTS / "windows.iss"], check=True)
     target = folder / f"{NAME}-{VERSION}-windows-x64.exe"
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_suffix(".exe.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
-    report(target, sorted(private))
+    report(target, searched)
 
 
 if __name__ == "__main__":

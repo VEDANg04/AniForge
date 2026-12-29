@@ -53,6 +53,35 @@ def test_scan_never_prints_the_secret(repo):
     assert hits and key not in str(hits)
 
 
+def test_windows_installer_files():
+    from build_windows import resources
+
+    files = {path.as_posix() for path in resources()}
+    assert {"aniforge/blender/render_job.py", "aniforge/shared/formats.py", "aniforge/shared/catalogue.json",
+            "aniforge/shared/afterglow/project.json", "aniforge/app/art/icon.png"} <= files
+    assert all(name.startswith("aniforge/") and not name.startswith(("aniforge/lab/", "aniforge/assets/")) for name in files)
+
+
+def test_installer_protects_secrets_even_on_a_shared_runner(tmp_path, monkeypatch):
+    from app_files import check
+
+    monkeypatch.setattr(secret_scan, "private_strings", lambda: {"API key": "example-private-value"})
+    binary = tmp_path / "library.pyd"
+    binary.write_bytes(str(Path.home()).encode())
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(SystemExit, match="home folder"):
+        check(tmp_path)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert check(tmp_path) == ["API key"]
+    binary.write_bytes(b"example-private-value")
+    with pytest.raises(SystemExit, match="API key"):
+        check(tmp_path)
+    binary.write_bytes(b"")
+    (tmp_path / "preview.local.json").write_text("{}")
+    with pytest.raises(SystemExit, match="private file"):
+        check(tmp_path)
+
+
 def test_key_file(tmp_path, monkeypatch):
     monkeypatch.delenv(config.KEY_NAME, raising=False)
     monkeypatch.setattr(config, "ENV_FILE", tmp_path / ".env")
