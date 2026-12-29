@@ -411,7 +411,9 @@ class Studio:
         scene.render.resolution_x, scene.render.resolution_y = job["resolution"]
         art = (job.get("setting") or {}).get("art")
         approach = next(iter(job.get("shots", [])), {}).get("direction_notes", {}).get("approach")
-        use_style(job.get("style", "cel"), scene, art, approach, toned="place" in (job.get("setting") or {}) and not job.get("turntable"))
+        place = (job.get("setting") or {}).get("place")
+        use_style(job.get("style", "cel"), scene, art, approach, toned=place is not None and not job.get("turntable"),
+                  painted=bool(place and place.get("painted")))
         STYLE["directed"] = bool(job.get("shots") and job["shots"][0].get("direction_notes"))
         # EEVEE needs a depth pass to composite mesh hands in front of drawn faces.
         if STYLE["directed"] and STYLE["name"] == "impact" and approach in ("drawn", "hybrid"):
@@ -747,9 +749,10 @@ class Shot:
         reveal = isinstance(self.look, Framing) or (self.directed_fight and isinstance(self.look, View)
                   and self.look.view["show"] == "all" and self.look.view["size"] == "whole")
         self.landing = breaks[-1] if breaks and self.frame_fight and reveal and breaks[-1][0] > moment else None
+        shine = shot.get("shine", False)
         if studio.place:
             self.moon = self._moon()
-            studio.place.dress(*self._for_the_set(), shot["seed"], self.moon)
+            studio.place.dress(*self._for_the_set(), shot["seed"], self.moon, beams=not studio.place.plan.get("painted") or shine)
             self._light()
         dark = bool(studio.place and studio.place.dark)
         self.effects = Effects({**shot, "effects": [] if bare else names}, self.where, self._felt(self.hits), lead.root(0) + Vector((0, 0, .9)),
@@ -757,7 +760,7 @@ class Shot:
                                dry=layout.dry(studio.place.plan) if studio.place else None, breaks=self._felt(breaks))
         self.swarms = self._swarms(dusty, waves) if (studio.place or shot.get("shows")) and not bare else []
         self.around = [thing for thing in self.where.objects if thing not in there]  # what was made for this way to film it
-        set_tone(studio.scene, (shot.get("light") or {}).get("tone", "none"), dark)
+        set_tone(studio.scene, (shot.get("light") or {}).get("tone", "none"), dark, shine)
         chance = random.Random(shot["seed"])
         self.blinks = {name: [t for t in np.cumsum([chance.uniform(1.2, 3.8) for _ in range(12)])] for name in self.actors}
 

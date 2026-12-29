@@ -182,7 +182,7 @@ def _check_action(action, where, seconds, characters, problems, known, room):
                 problems.append(f"{where}: {action['move']} would land after the shot has ended.")
 
 
-SHOT_FIELDS = ("sfx", "visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins", "view", "light", "shows", "tension", "faces")
+SHOT_FIELDS = ("sfx", "visible", "marks", "focus_on", "story_time", "exchange", "expressions", "cinematic", "look", "holds", "goes_on", "begins", "view", "light", "shows", "tension", "faces", "shine")
 
 
 def visible_ids(shot, characters):
@@ -234,6 +234,8 @@ def _check_stage(shot, characters, problems, things=()):
             problems.append(f"{where}: a camera in words needs begins, how everybody is at the start.")
     if "light" in shot:
         problems += [f"{where}: {problem}" for problem in check_light(shot["light"])]
+    if "shine" in shot and type(shot["shine"]) is not bool:
+        problems.append(f"{where}: shine must be true or false.")
     if "shows" in shot:
         problems += [f"{where}: {problem}" for problem in check_shown(shot["shows"], cast)]
     if "faces" in shot:

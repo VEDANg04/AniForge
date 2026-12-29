@@ -293,7 +293,7 @@ class Place:
 
     # --- one shot ---
 
-    def dress(self, eyes, looks, spots, paths, fov, aspect, seed=0, moon=None):
+    def dress(self, eyes, looks, spots, paths, fov, aspect, seed=0, moon=None, beams=True):
         """Makes room for one shot. moon: (way, degrees) if the actors are only shapes in front of a large moon or sun, which nothing may cover.
         eyes: places of the camera, looks: (right, up, ahead) for each, spots: for each the points of the actors that must be seen,
         paths: where bodies are during the shot (points), fov: degrees. Returns what has been carried away."""
@@ -309,7 +309,7 @@ class Place:
                     if item.what == "far":  # low hills below a large moon
                         thing.scale[2] = .34 if moon else 1.0
                     elif thing.name.startswith("beam"):
-                        thing.hide_render = moon is not None
+                        thing.hide_render = moon is not None or not beams
                 continue
             away = self._in_the_way(item, eyes, spots, paths) or self._in_front(item, eyes, looks, spots, fov, aspect) or moon is not None and self._covers(item, eyes[len(eyes) // 2], *moon)
             item.show(not away)

@@ -6,6 +6,7 @@
 - grass hides nobody, and grows only where the camera looks.
 
     blender --background --python tests/probe_place.py -- words | places PLACES.json
+    blender --background --python tests/probe_place.py -- paint JOB_DIR
 """
 
 import json
@@ -88,7 +89,7 @@ def every_word():
 def one_place(name, setting):
     """One place with two people in it, from many cameras."""
     global built
-    look.use_style("cel", bpy.context.scene, setting["art"])
+    look.use_style("cel", bpy.context.scene, setting["art"], toned=True, painted=setting["place"].get("painted", False))
     where = bpy.data.collections.new(name)
     bpy.context.scene.collection.children.link(where)
     here = scenery.Place(where, setting)
@@ -133,8 +134,53 @@ def one_place(name, setting):
         problems.append(f"{name}: something did not come back after the shot")
 
 
+def paint(folder):
+    """Draw one frame in a reused studio and measure the visible actor against the unfiltered render."""
+    from render_job import Shot, read_job, save, studio_for, words_and_moves
+    job, catalogue = read_job(folder), words_and_moves()
+    shot = job["shots"][0]
+    studio = studio_for(job, shot, catalogue, folder, None)
+    tree = studio.scene.compositing_node_group
+    raw = next(n for n in tree.nodes if n.bl_idname == "CompositorNodeRLayers")
+    wash = next(n for n in tree.nodes if n.bl_idname == "CompositorNodeKuwahara")
+    output = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
+    beams = [o for o in studio.scenery.objects if o.name.startswith("beam")]
+    assert beams
+
+    def draw(name, shine=False):
+        path = folder / (name + ".png")
+        play = Shot(studio, dict(shot, shine=shine), catalogue)
+        try:
+            play.frame(0)
+            assert all(beam.hide_render != shine for beam in beams)
+            assert tree.nodes["tone glow"].mute != shine
+            save(studio, path)
+        finally:
+            play.remove()
+        image = bpy.data.images.load(str(path))
+        pixels = np.empty(len(image.pixels), np.float32)
+        image.pixels.foreach_get(pixels)
+        bpy.data.images.remove(image)
+        return pixels.reshape(-1, 4)[:, :3]
+
+    calm = draw("calm")
+    bright = draw("bright", True)
+    assert not np.array_equal(calm, bright)
+    assert np.array_equal(calm, draw("reset"))
+    wash.mute = True
+    original = draw("original")
+    tree.links.new(raw.outputs[look.SET_MASK], output.inputs[0])
+    actor = draw("mask")[:, 0] < .01
+    delta = np.abs(calm - original).max(axis=1)
+    assert 1000 < actor.sum() < len(actor) // 2
+    assert delta[actor].max() < .005 and (delta[~actor] > .01).sum() > 1000
+    print("PAINT CHECKED", actor.sum(), "foreground pixels, max change", delta[actor].max())
+
+
 if what == "words":
     every_word()
+elif what == "paint":
+    paint(Path(more[0]))
 else:
     for name, setting in json.loads(Path(more[0]).read_text(encoding="utf-8")).items():
         one_place(name, setting)

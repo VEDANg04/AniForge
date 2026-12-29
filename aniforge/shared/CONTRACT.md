@@ -22,6 +22,7 @@ job/
 | `mode`, `resolution`, `fps` | `still` is one picture per shot, `preview` is small, `final` is 1920×1080 |
 | `style` | One name from `styles` in `catalogue.json`: how the whole film is drawn. Without it: `cel` |
 | `setting` | Optional location plan with `layers` or with `place`, and optional `art`. Validate with `check_setting` |
+| `setting.place.painted` | Optional boolean. New word-based places opt in to painted scenery. False or absent keeps the earlier set, beams and bloom. Editing an existing place preserves its choice. |
 | `render` | The shot IDs to render in this run. Other shots are only listed for timing |
 | `characters[].source` | `{"type": "maker", "parts": {...}}`, `{"type": "design", "design": {...}}`, `{"type": "build", "plan": {...}}` or `{"type": "vrm", "file": "characters/..."}` |
 | `shots[].frames`, `first_frame` | Shot length, and its place in the film |
@@ -37,6 +38,7 @@ job/
 | `shots[].begins` | Only in a directed shot, see below: the posture in which everybody in the picture starts |
 | `shots[].view` | Optional, only with `begins`: how the shot is filmed, in words, see below. It counts instead of `camera`, which stays the nearest of the 12 simple cameras |
 | `shots[].light` | Optional: from where the light comes, the mood of the colours and what the focus does, in words, see below. Only what differs from the light of the place |
+| `shots[].shine` | Optional boolean. In a painted place, true permits beams where the set supports them and enables background bloom. False or absent leaves them off. The director picks at most one wider view per peak after cutting. The flag is part of the shot key. |
 | `shots[].shows` | Optional: up to 3 effects that were made for this film, each with its whole description, the character it belongs to and when it begins, see below |
 | `shots[].tension` | Optional: how much is at stake, `calm`, `rising`, `peak` or `release`. The pictures do not depend on it, so it is not part of `key`. The sound has two heartbeats and hardly any noise of the place at the start of a `peak` |
 | `shots[].faces` | Optional: what everybody in the picture feels, and from when on, see below. A shot without it keeps the faces and eyes of earlier versions |
@@ -53,6 +55,8 @@ A mouth file is `{"fps": 24, "shapes": {"aa": [...], "ih": [...], "ou": [...], "
 Each list has one value from 0 to 1 per frame. All zero means closed.
 
 Projects without a setting retain the original courtyard. With a setting, the renderer builds the location from validated layers, lighting, ground and sky. Each shot key includes the complete setting. A solo actor faces toward the camera on a directed set.
+
+Both flags are local renderer decisions, outside the model's answer schema. The renderer reads the saved flags directly. Changing `tension` on a finished shot does not change its lighting. The manga halftone style keeps its own finish without the paint filter or bloom. Both computers need a version that understands the new fields before exchanging painted jobs.
 
 A `platform` landmark builds a train, platform edge and overhead lines. A location can have 1 to 12 layers. A `profile` landmark stores 2 to 12 width fractions from 0.01 to 1, sampled from its base to its top. Peaks and crystals may also use these widths. Optional `art` specifies outline and rim colours, saturation, shadow threshold, bloom and an integer pose hold of 1 to 3 frames. Combat retains its two-frame hold. The camera updates at 24 fps.
 

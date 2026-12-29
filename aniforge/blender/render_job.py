@@ -60,6 +60,8 @@ def read_job(folder):
         raise ValueError("Rebuild the job in AniForge at 24 fps.")
     first = 0
     for shot in job["shots"]:  # these become names of folders
+        if "shine" in shot and type(shot["shine"]) is not bool:
+            raise ValueError("The shot's shine flag must be true or false.")
         if not re.fullmatch(r"[\w-]{1,64}", shot["id"]) or not re.fullmatch(r"[0-9a-f]{64}", shot["key"]):
             raise ValueError("The job file is damaged. Start the render again from the app.")
         for file in (shot["mouth"], shot["audio"] and shot["audio"]["file"]):

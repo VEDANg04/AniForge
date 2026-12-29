@@ -33,6 +33,7 @@ STYLES.update({
                   lift=(.014, .006, .017), bloom=.24, bounce=(.63, .40, .56, 1), edge=(1.6, 1.2, .76, 1)),
 })
 STYLE = dict(CEL)
+SET_MASK = "AniForge scenery"
 
 
 # What a word for the colours of a shot does to the finished picture: saturation, gain and lift for red, green and blue, more glow, and how dark its edges get.
@@ -43,7 +44,7 @@ TONES = {
 }
 
 
-def set_tone(scene, name, night=False):
+def set_tone(scene, name, night=False, shine=False):
     """The colours of one shot. Only works for a project whose pictures are finished with `toned`. night: a dark place needs hardly less light."""
     tree = scene.compositing_node_group
     if tree is None or "tone strong" not in tree.nodes:
@@ -51,11 +52,16 @@ def set_tone(scene, name, night=False):
     strong, gain, lift, more, edges = TONES[name] if name != "dark" or not night else (.88, (.92, .92, .97), (-.010, -.010, .0), 0, .40)
     tree.nodes["tone strong"].inputs["Saturation"].default_value = strong
     tree.nodes["tone gain"].inputs[1].default_value, tree.nodes["tone gain"].inputs[2].default_value = gain, lift
-    tree.nodes["tone glow"].inputs["Strength"].default_value = STYLE["bloom"] + more
+    glow = STYLE["bloom"] + more
+    if STYLE["painted"]:
+        glow = min(.38, .16 + glow) if shine else 0.0
+        tree.nodes["tone glow"].mute = not shine
+        tree.nodes["tone glow"].inputs["Threshold"].default_value = .35 if night else .72
+    tree.nodes["tone glow"].inputs["Strength"].default_value = glow
     tree.nodes["tone edges"].inputs[1].default_value = edges
 
 
-def use_style(name, scene, art=None, approach=None, toned=False):
+def use_style(name, scene, art=None, approach=None, toned=False, painted=False):
     """Call it once the size of the picture is set, and before anything is drawn, because the materials read STYLE. toned: every shot can have its own colours."""
     if name not in STYLES:
         raise ValueError(f"The style {name!r} is not known. This job was made by another version of AniForge.")
@@ -82,6 +88,12 @@ def use_style(name, scene, art=None, approach=None, toned=False):
     else:
         STYLE.pop("rim", None)
     STYLE["toned"] = toned and not STYLE["dots"]
+    STYLE["painted"] = painted and STYLE["toned"]
+    if STYLE["painted"]:
+        layer = scene.view_layers[0]
+        mask = layer.aovs.get(SET_MASK) or layer.aovs.add()
+        mask.name, mask.type = SET_MASK, "VALUE"
+        layer.update_render_passes()
     if STYLE["toned"] or any(STYLE[part] != CEL[part] for part in ("colour", "gain", "lift", "bloom", "dots")):
         scene.compositing_node_group = _finished_picture(scene.render.resolution_x)
 
@@ -93,6 +105,18 @@ def _finished_picture(wide):
     nodes = Nodes(tree)
     raw = tree.nodes.new("CompositorNodeRLayers")
     picture = raw.outputs["Image"]
+    if STYLE["painted"]:
+        # Only set materials write this pass. Keep partially covered pixels and a
+        # narrow strip along the silhouettes in the original ink.
+        mask = tree.nodes.new("CompositorNodeDilateErode")
+        nodes.set(mask.inputs["Mask"], nodes.math("GREATER_THAN", raw.outputs[SET_MASK], .995))
+        mask.inputs["Size"].default_value = -max(1, round(wide / 960))
+        wash = tree.nodes.new("CompositorNodeKuwahara")
+        wash.inputs["Type"].default_value = "Classic"
+        # At 1080p larger radii gave noisy edges on the skyline and railings.
+        wash.inputs["Size"].default_value = min(4, max(2, round(wide / 320)))
+        nodes.set(wash.inputs["Image"], picture)
+        picture = wash.outputs["Image"]
     if STYLE["bloom"] or STYLE["toned"]:
         glare = tree.nodes.new("CompositorNodeGlare")
         glare.name = "tone glow"
@@ -101,6 +125,8 @@ def _finished_picture(wide):
         glare.inputs["Threshold"].default_value, glare.inputs["Strength"].default_value = threshold, STYLE["bloom"]
         nodes.set(glare.inputs["Image"], picture)
         picture = glare.outputs["Image"]
+    if STYLE["painted"]:
+        picture = nodes.mix(nodes.math("MULTIPLY", mask.outputs["Mask"], .68), raw.outputs["Image"], picture)
     if not STYLE["colour"]:  # weighed for the eye: without this, a dark red would become white
         grey = tree.nodes.new("CompositorNodeRGBToBW")
         nodes.set(grey.inputs[0], picture)

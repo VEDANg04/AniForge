@@ -80,7 +80,7 @@ PROJECT = {
                "visible?": [is_id], "marks?": lambda marks: isinstance(marks, dict) and all(
                    is_id(i) and _wrong(m, {"x": _number, "y": _number, "yaw": _number, "look?": (is_id,)}) is None
                    for i, m in marks.items()),
-               "cinematic?": lambda value: type(value) is bool, "look?": _text, "expressions?": {},
+               "cinematic?": lambda value: type(value) is bool, "shine?": lambda value: type(value) is bool, "look?": _text, "expressions?": {},
                "exchange?": ({"giver": is_id, "receiver": is_id},), "focus_on?": (_text,), "story_time?": _number,
                "actions?": [_ACTION], "effects?": [_text], "goes_on?": (_number,), "view?": lambda view: not check_view(view), "light?": lambda words: not light.check_light(words), "faces?": _faces, "shows?": lambda rows: _effects(rows), "tension?": lambda word: not tension.check_tension(word), **dict.fromkeys(("holds?", "begins?"), lambda h: isinstance(h, dict) and all(is_id(a) and is_id(b) for a, b in h.items()))}],
     "things?": lambda things: not world.check_things(things),
@@ -522,7 +522,12 @@ class Store:
         """{shot ID: a short name for how a shot is filmed and what happens in it}. Its length and its voice do not count."""
         shots, looks = [formats.full_shot(shot) for shot in project["shots"]], {c["id"]: c.get("source") for c in project["characters"]}
         played, place = takes(shots), design_inputs(project)
-        return {shot["id"]: digest([{key: shot.get(key) for key in (*Store.FILMED, "begins", "marks", "visible", "holds", "effects")}, played[shot["id"]][2],
+        def framing(shot):
+            words = {key: shot.get(key) for key in (*Store.FILMED, "begins", "marks", "visible", "holds", "effects")}
+            if shot.get("shine"):  # keep the review records of older films valid
+                words["shine"] = True
+            return words
+        return {shot["id"]: digest([framing(shot), played[shot["id"]][2],
                                     [looks.get(i) for i in formats.visible_ids(shot, project["characters"])], place, made_for(project, shot)])[:16] for shot in shots}
 
     def to_check(self):

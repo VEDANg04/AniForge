@@ -138,7 +138,9 @@ def check_place(place):
         problems.append("Place: the description must be a text.")
     if not isinstance(place.get("seed", ""), str) or len(place.get("seed", "")) > 200:
         problems.append("Place: the seed must be a text.")
-    if set(place) - set(WHOLE) - set(FIELDS) - {"free", "made", "picture", "seed", "air"}:
+    if "painted" in place and type(place["painted"]) is not bool:
+        problems.append("Place: painted must be true or false.")
+    if set(place) - set(WHOLE) - set(FIELDS) - {"free", "made", "picture", "seed", "air", "painted"}:
         problems.append("Place: there is a field that does not belong there.")
     if "air" in place:
         wrong = check_effects(place["air"], "Place: what is in the air", MOST_AIR)

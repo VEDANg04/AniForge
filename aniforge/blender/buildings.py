@@ -9,6 +9,7 @@ import math
 import numpy as np
 
 from kit import Kit, arc, ball, blend, box, lathe, many_boxes, outline, placed, plain_box, rgb, sheet, tube
+from look import STYLE
 
 STOREY = 3.0
 GLOW = "#ffcf7a"
@@ -524,6 +525,47 @@ def _lights(kit, w, d, high, bays, lit, rng, wide, tall):
                     kit.add(many_boxes(share, (min(wide, w / bays * .62), .04, tall * .7) if not along else (.04, min(wide, d / deep * .62), tall * .7)), paint, line=0)
 
 
+def _distant(kit, plan, w, d, floors, lit, rng):
+    """Break up a skyline with vertical washes and short runs of windows on each visible wall."""
+    high = floors * STOREY + .1
+    glass = plan["windows"] == "grid" or plan["walls"] == "glass"
+    wall = blend(plan["colour"], "#657ca4", .52 if glass else .18)
+    body = plain_box((0, d / 2, high / 2), (w, d, high))
+    # Air collects between the buildings. Leave the cornices in the clear.
+    colours = np.tile(wall, (8, 1))
+    colours[:4] = blend(wall, "#9b9bb5", .55)
+    kit.add(body, colours, shade=[.82] * 4 + [1.18] * 4)
+    if plan["windows"] == "none":
+        return
+    for span, at, turn in ((w, (0, 0, 0), 0), (d, (w / 2, d / 2, 0), 90), (d, (-w / 2, d / 2, 0), -90)):
+        side = Kit()
+        edge = rng.choice([-1, 1])
+        side.add(plain_box((edge * span * .32, -.018, high / 2), (span * .23, .04, high)),
+                 blend(wall, plan["trim"], .65))
+        width = span * rng.uniform(.62, .82)
+        middle = -edge * span * .06
+        height = 1.68 if glass else rng.uniform(.84, 1.28)
+        bays = max(2, round(width / rng.uniform(1.4, 2.3)))
+        step = width / bays
+        for k in range(floors):
+            if floors > 2 and rng.random() < .12:
+                continue
+            z = (k + .53) * STOREY
+            tint = blend(wall, "#212843", rng.uniform(.36, .68))
+            side.add(plain_box((middle, -.055, z), (width, .04, height)), tint)
+            first = rng.integers(bays)
+            count = rng.integers(1, bays - first + 1)
+            x = middle - width / 2 + (first + count / 2) * step
+            glint = blend(tint, "#ffdcc0", rng.uniform(.07, .23))
+            if rng.random() < lit:
+                glint = blend(GLOW, "#ffedd0", rng.random())
+                glint[3] = .85
+            side.add(plain_box((x, -.09, z), (step * count - .14, .04, height)), glint)
+        bars = [(middle - width / 2 + b * step, -.12, high / 2) for b in range(1, bays)]
+        side.add(many_boxes(bars, (.12 if glass else .24, .04, high)), wall)
+        kit.join(side, at, turn)
+
+
 def raise_building(plan, seed, detail=2, lit=0.0):
     """One house. detail: 2 for a street, 1 for a few steps away, 0 for the distance. lit: the share of windows in which light burns."""
     rng, kit = np.random.default_rng(seed), Kit(.0045 if detail > 1 else 0)
@@ -534,6 +576,13 @@ def raise_building(plan, seed, detail=2, lit=0.0):
     wall = rgb(plan["colour"]) * np.array([*(rng.uniform(.93, 1.06),) * 3, 1])
     plan = {**plan, "colour": wall}
     kit.size = w, d
+    if not detail and STYLE.get("painted"):
+        _distant(kit, plan, w, d, floors, lit, rng)
+        kit.top = _roof(kit, plan, w, d, high, rng, detail, lit)
+        skyline = [e for e in plan["extras"] if e in ("towers", "tank", "chimney", "antenna")]
+        if skyline:
+            _extras(kit, {**plan, "extras": skyline}, w, d, kit.top, floors, rng, detail, lit)
+        return kit
     if plan["windows"] == "grid" or plan["walls"] == "glass":
         _glass_front(kit, plan, w, d, high, rng, detail, lit)
         top = _roof(kit, {**plan, "roof": plan["roof"] if plan["roof"] in ("flat", "parapet", "spire", "dome") else "flat"}, w, d, high, rng, min(detail, 1), lit)

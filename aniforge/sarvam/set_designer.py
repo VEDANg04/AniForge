@@ -219,6 +219,8 @@ def settle(answer, text, whole=True):
 
     text: everything that the user and the story say. whole: add what the scene names and the model has left out. Not after a change, or what the user has just taken away would come back."""
     made = {key: answer[key] for key in (*place.WHOLE, *place.FIELDS)}
+    if whole:
+        made["painted"] = True
     fits = lambda name: (name not in ONLY_FOR or bool(re.search(ONLY_FOR[name], text, re.I))) and not (old and name in place.MODERN and not re.search(rf"\b{name.replace('_', '.?')}", text, re.I))
     old, indoors = made["age"] == "old", made["space"] in place.INDOORS
     things = [{**row, "count": max(1, round(row["count"]))} for row in [*(_forgotten(answer, made["things"], text) if whole else ()), *made["things"]][:place.MOST["things"]] if fits(row["what"])]
@@ -306,7 +308,7 @@ def design(sarvam, description, text=None):
 
 def as_answer(setting):
     """A setting in the form in which the model has written it, so that it can change it."""
-    made = {key: value for key, value in setting["place"].items() if key not in ("free", "made", "picture", "seed")}
+    made = {key: value for key, value in setting["place"].items() if key not in ("free", "made", "picture", "seed", "painted")}
     made.setdefault("air", [])
     return {"picture": setting["place"].get("picture", setting["name"]), "named": [], "name": setting["name"], "top": setting["sky"], "low": setting["horizon"], "floor": setting["surface"], "ground": setting["ground"], "sun": setting["sun"], "art": setting["art"], **made}
 
@@ -318,8 +320,9 @@ def change(sarvam, setting, wish, text):
     def build(answer):
         new = settle(answer, f"{text}\n{wish}", whole=False)
         new["place"]["seed"] = setting["place"].get("seed", setting["name"])  # everything that stays keeps its spot
-        if "free" in setting["place"]:
-            new["place"]["free"] = setting["place"]["free"]
+        for key in ("free", "painted"):
+            if key in setting["place"]:
+                new["place"][key] = setting["place"][key]
         plain = lambda one: {**one, "place": {key: value for key, value in one["place"].items() if key not in ("made", "seed")}}
         return new, formats.check_setting(new) or ([] if plain(new) != plain(setting) else ["Nothing has changed. Do what the user asks for."])
     new = _patient(lambda: _ask(sarvam, "set", schema(), [{"role": "system", "content": RULES + "\n\nYou now change a place that is there already. Do what the user asks for, everywhere where it shows: autumn changes the leaves, the light and the ground. Copy everything else exactly as it is."},

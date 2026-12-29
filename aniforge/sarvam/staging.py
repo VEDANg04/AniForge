@@ -4,6 +4,8 @@ The director names actions in their order, and says what happens at the same tim
 actions: a duck is down when the blade passes, a fall starts when the kick lands, and whoever lies on the ground gets up before running.
 """
 
+from itertools import groupby
+
 from ..shared import formats, motion
 from ..shared.motion import ACTIONS, ANIMAL, FLAT, LOW, NEAREST
 from ..shared.effect import MOST_SHOWN
@@ -451,6 +453,8 @@ def stage(score, lines, characters, things, animals=(), begins=None, holds=None,
 
 def plain_light(shots, setting):
     """A colour mood that the place has already says nothing if it is in many shots. Without it the few shots with another mood stand out."""
+    if setting.get("place", {}).get("painted"):
+        shots = highlights(shots)
     light = setting.get("place", {}).get("light")
     if not light:
         return shots
@@ -465,6 +469,22 @@ def plain_light(shots, setting):
             lit = {name: word for name, word in shot["light"].items() if name != "tone"}
             shot = {**{key: value for key, value in shot.items() if key != "light"}, **({"light": lit} if lit else {})}
         out.append(shot)
+    return out
+
+
+def highlights(shots):
+    """Choose one wider view per peak after the cuts. A close-up keeps its ink."""
+    def wide(shot):
+        view = shot.get("view", {})
+        return (view.get("size") in ("far", "whole", "half") and view.get("show") in ("one", "all", "partner")
+                and (shot.get("light") or {}).get("from") != "silhouette")
+
+    out = [{k: v for k, v in shot.items() if k != "shine"} for shot in shots]
+    for peak, run in groupby(out, key=lambda shot: shot.get("tension") == "peak"):
+        if peak:
+            chosen = max(filter(wide, run), key=lambda shot: shot["seconds"], default=None)
+            if chosen:
+                chosen["shine"] = True
     return out
 
 

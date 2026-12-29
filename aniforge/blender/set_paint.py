@@ -117,6 +117,9 @@ def _shining(nodes, colour, paint):
 
 def _new(out, name):
     material, nodes, end = look._material(f"set {name}")
+    if STYLE.get("painted") and name not in ("beam", "patch"):
+        mask = nodes.add("OutputAOV", aov_name=look.SET_MASK)
+        mask.inputs["Value"].default_value = 1
     out[name] = material
     return material, nodes, end
 
@@ -320,6 +323,16 @@ def ground(kind, colour, second, mood, snow=0.0, wet=False, slope=False):
         paint = nodes.mix(_step(nodes, steep, .30, .06), paint, nodes.mix(.5, second, (.22, .20, .19, 1)))
     if snow > .02 and kind != "snow":
         paint = nodes.mix(_step(nodes, noise(.8, 4), 1.0 - .85 * snow, .04), paint, (.90, .94, 1.0, 1))
+    if STYLE.get("painted"):
+        # Broad pools of cool shade broken by dry strokes. Use the surface,
+        # never the camera, as the paper so the marks stay put during a pan.
+        along = nodes.add("VectorMath", place, (.6, 3.5, 1), operation="MULTIPLY").outputs[0]
+        pool = _step(nodes, noise(.21, 2, distort=.24), .48, .09)
+        stroke = _step(nodes, noise(1.65, 2, along, .34), .55, .035)
+        shade = nodes.mix(.54, (.62, .70, .84, 1), mood.shade)
+        wash = nodes.mix(pool, shade, (1.12, 1.07, .98, 1))
+        paint = _times(nodes, paint, wash)
+        paint = nodes.mix(nodes.math("MULTIPLY", stroke, .17), paint, _times(nodes, light, mood.sun))
     light_ = _light(nodes)
     done, lit = _shaded(nodes, paint, light_, mood)
     done = _times(nodes, done, _corner(nodes, mood, .55))
@@ -407,6 +420,19 @@ def sky(mood):
         colour = nodes.mix(disc, colour, face)
     white = mood.cloud
     shade = tuple(.52 * a + .48 * b * .78 for a, b in zip(white[:3], mood.top[:3])) + (1,)
+    if STYLE.get("painted") and mood.clouds != "none":
+        # Long ribbons low on the dome carry the horizon colour up into the
+        # cooler shade of the large clouds. Keep cover and storm skies heavy.
+        shade = nodes.mix(.32, shade, _times(nodes, mood.top, mood.shade))
+        if mood.clouds not in ("storm", "cover"):
+            stretch = nodes.add("VectorMath", way, (2.2, 2.2, 16), operation="MULTIPLY").outputs[0]
+            streak = nodes.add("TexNoise", stretch)
+            streak.inputs["Scale"].default_value, streak.inputs["Detail"].default_value = 1.4, 3
+            ridge = _step(nodes, streak.outputs[0], .555, .038)
+            edge = _step(nodes, streak.outputs[0], .63, .018)
+            bank = nodes.mix(edge, nodes.mix(.45, shade, mood.low), white)
+            band = nodes.add("MapRange", up, .04, .48, .68, 0, interpolation_type="SMOOTHSTEP").outputs[0]
+            colour = nodes.mix(nodes.math("MULTIPLY", ridge, band), colour, bank)
     side = nodes.add("VectorMath", tuple(v * .055 for v in (mood.way[0], mood.way[1], max(.35, mood.way[2]))), (0, 0, .0), operation="ADD").outputs[0]
     if mood.clouds == "heaps":
         # Towers that stand on the horizon, and some smaller ones above them.
@@ -418,10 +444,15 @@ def sky(mood):
             above = _puffs(nodes, nodes.add("VectorMath", place, side, operation="ADD").outputs[0])
             level = nodes.math("SUBTRACT", dense, nodes.math("MULTIPLY", nodes.math("MAXIMUM", nodes.math("SUBTRACT", up, .02), 0), lift * .62))
             level = nodes.math("ADD", level, .085 if lift > .5 else -.01)
+            if STYLE.get("painted"):
+                level = nodes.math("ADD", level, .055 if lift > .5 else .085)
             mask = nodes.math("MULTIPLY", _step(nodes, level, cut, .010), _step(nodes, up, .005 if lift > .5 else .22, .02))
             bright = _step(nodes, nodes.math("SUBTRACT", dense, above), -.012, .028)
             inside = _step(nodes, level, cut + .10, .10)
             tone = nodes.mix(bright, nodes.mix(nodes.math("MULTIPLY", inside, .35), shade, white), white)
+            if STYLE.get("painted"):
+                rim = nodes.math("SUBTRACT", 1, _step(nodes, level, cut + .025, .018))
+                tone = nodes.mix(nodes.math("MULTIPLY", rim, bright), tone, nodes.mix(.28, white, mood.glow))
             tone = nodes.mix(nodes.math("MULTIPLY", nodes.add("MapRange", up, .0, .16, .72, 0).outputs[0], 1), tone, mood.low)
             colour = nodes.mix(mask, colour, tone)
     elif mood.clouds in ("banks", "storm", "cover"):

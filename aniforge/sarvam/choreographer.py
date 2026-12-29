@@ -398,6 +398,8 @@ def redirect(sarvam, project, shot, wish):
             names.append(next(name for name in (f"shot_{n:02}" for n in range(1, 1000)) if name not in taken and name not in names))
         stays = {key: first[key] for key in ("look", "cinematic", "story_time", "expressions") if key in first}
         shots = [{"id": name, **stays, **one} for name, one in zip(names, shots)]
+        if any(one.get("shine") for one in run):
+            shots = staging.highlights(shots)
         if not any("faces" in one for one in project["shots"]):  # a film from before keeps its faces, or this shot would look like another film
             shots = [{key: value for key, value in one.items() if key != "faces"} for one in shots]
         return (answer["summary"], shots), problems or formats.check_shots(shots, [line["id"]] if line else [], everybody, None, things)

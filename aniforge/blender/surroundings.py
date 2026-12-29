@@ -15,6 +15,7 @@ import layout
 import plants
 import set_paint
 from kit import Kit, arc, blend, box, lathe, lump, many_boxes, outline, pierced, placed, plain_box, put, rgb, sheet, tube
+from look import STYLE
 from place import DARK, DENSITIES, INDOORS
 
 ROUND = 170.0  # metres to the sky
@@ -795,7 +796,13 @@ def _far(place):
             for k in range(count):
                 plan_ = style[int(rng.integers(len(style)))]
                 variant = k % 4
-                parts = place.bake((f"far house {n} {style.index(plan_)}", variant, 0), lambda: buildings.raise_building({**plan_, "extras": [e for e in plan_["extras"] if e in ("towers", "tank", "chimney")]}, 300 + variant, 0, .55 if place.dark else 0))
+                house = {**plan_, "extras": [e for e in plan_["extras"] if e in ("towers", "tank", "chimney")]}
+                if STYLE.get("painted") and what == "city":
+                    # Leave gaps between the towers for the sky. Reuse the
+                    # four silhouettes without disturbing the placement RNG.
+                    house["storeys"] = max(1, round(plan_["storeys"] * (.40, .62, .85, .53)[variant]))
+                    house["colour"] = _hex(blend(plan_["colour"], place.mood.top, (.24, .15, .04, .12)[variant]))
+                parts = place.bake((f"far house {n} {style.index(plan_)}", variant, 0), lambda: buildings.raise_building(house, 300 + variant, 0, .55 if place.dark else 0))
                 angle = rng.uniform(-1.9, 1.9)
                 far = rng.uniform(58, 100) if what == "city" else rng.uniform(42, 62)
                 place.add("far house", parts, (math.sin(angle) * far, math.cos(angle) * far, base), math.degrees(-angle) + rng.choice([0, 0, 90]) + rng.uniform(-8, 8), rng.uniform(.9, 1.25) * big ** .4, "far", fixed=True, shadow=False)
