@@ -1,0 +1,118 @@
+name: Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: "Leave blank to build. To publish, enter a successful Windows build run ID."
+        type: string
+        required: false
+      sha256:
+        description: "For publication only, enter the tested installer's SHA-256."
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && !inputs.build_run
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install the build tools
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP inno.exe
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Inno Setup checksum mismatch' }
+          $result = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$env:RUNNER_TEMP\Inno" -Wait -PassThru -WindowStyle Hidden
+          if ($result.ExitCode) { throw "Inno Setup returned $($result.ExitCode)" }
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install . pyinstaller==6.22.3 Pillow==13.0.0
+      - name: Build Windows x64
+        run: .\.venv\Scripts\python.exe tools/build_windows.py dist "$env:RUNNER_TEMP\Inno\ISCC.exe"
+      - name: Install, open the editor and uninstall
+        run: |
+          $dir = "$env:RUNNER_TEMP\Installed AniForge"
+          $exe = (Get-Item dist\*.exe).FullName
+          $install = Start-Process $exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=""$dir""" -Wait -PassThru -WindowStyle Hidden
+          if ($install.ExitCode) { throw "Installer returned $($install.ExitCode)" }
+          foreach ($file in 'blender\render_job.py','shared\afterglow\project.json','app\art\icon.png') {
+            if (!(Test-Path "$dir\_internal\aniforge\$file")) { throw "Missing $file" }
+          }
+          $app = Start-Process "$dir\AniForge.exe" -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          $limit = (Get-Date).AddSeconds(90)
+          do {
+            Start-Sleep -Milliseconds 500
+            $app.Refresh()
+            if ($app.HasExited) { throw "App exited early with $($app.ExitCode)" }
+            if ((Get-Date) -gt $limit) { throw "No editor window. Title was $($app.MainWindowTitle)" }
+          } until ($app.MainWindowTitle -like '* - AniForge' -and $app.Responding)
+          if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000) -or $app.ExitCode) { throw 'Editor failed to close cleanly' }
+          $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru -WindowStyle Hidden
+          if ($remove.ExitCode -or (Test-Path "$dir\AniForge.exe")) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: |
+            dist/*.exe
+            dist/*.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.build_run
+    runs-on: windows-2025
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      BUILD_RUN: ${{ inputs.build_run }}
+      SHA256: ${{ inputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the same commit and a successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:BUILD_RUN -notmatch '^\d+$' -or $env:SHA256 -notmatch '^[0-9a-f]{64}$') { throw 'Invalid run ID or SHA-256' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
+          if ($run.head_sha -ne $env:GITHUB_SHA -or $run.head_branch -ne 'main' -or $run.path -ne '.github/workflows/windows.yml' -or $run.conclusion -ne 'success') { throw 'Not a successful build of this main commit' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+          name: windows-x64
+          path: dist
+      - name: Publish the tested bytes to GitHub Packages and verify the download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          $exe = "AniForge-$version-windows-x64.exe"
+          if ((Get-FileHash "dist\$exe").Hash -ne $env:SHA256 -or (Get-Content "dist\$exe.sha256" -Raw).Trim() -ne "$env:SHA256  $exe") { throw 'Installer checksum mismatch' }
+          nuget pack tools\installer\AniForge.Windows.nuspec -BasePath dist -Properties "version=$version;commit=$env:GITHUB_SHA" -NonInteractive
+          if ($LASTEXITCODE) { throw 'NuGet pack failed' }
+          $feed = "https://nuget.pkg.github.com/$env:GITHUB_REPOSITORY_OWNER/index.json"
+          nuget sources Add -Name GitHub -Source $feed -Username $env:GITHUB_ACTOR -Password $env:GH_TOKEN -NonInteractive
+          if ($LASTEXITCODE) { throw 'NuGet authentication failed' }
+          nuget push "AniForge.Windows.$version.nupkg" -Source GitHub -ApiKey $env:GH_TOKEN -NonInteractive
+          if ($LASTEXITCODE) { throw 'NuGet push failed' }
+          for ($attempt = 1; $attempt -le 6; $attempt++) {
+            Start-Sleep -Seconds 10
+            nuget install AniForge.Windows -Version $version -Source GitHub -OutputDirectory verify -NoCache -NonInteractive
+            if (!$LASTEXITCODE) { break }
+          }
+          if ((Get-FileHash "verify\AniForge.Windows.$version\tools\$exe").Hash -ne $env:SHA256) { throw 'Published installer checksum mismatch' }
+          Write-Output "Verified AniForge.Windows $version at $env:GITHUB_SHA with SHA-256 $env:SHA256"

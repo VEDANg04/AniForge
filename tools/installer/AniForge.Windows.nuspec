@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package>
+  <metadata>
+    <id>AniForge.Windows</id>
+    <version>$version$</version>
+    <authors>byte-banditt</authors>
+    <projectUrl>https://github.com/byte-banditt/AniForge</projectUrl>
+    <repository type="git" url="https://github.com/byte-banditt/AniForge" commit="$commit$" />
+    <description>AniForge desktop animation editor for Windows x64. Extract the installer from tools and run it. Install Blender 5.3.1 separately for rendering.</description>
+  </metadata>
+  <files>
+    <file src="AniForge-$version$-windows-x64.exe" target="tools" />
+    <file src="AniForge-$version$-windows-x64.exe.sha256" target="tools" />
+  </files>
+</package>

@@ -32,9 +32,12 @@ Download AniForge from the [website](https://aniforge-app.vercel.app) or from [t
 
 | System | File | Blender |
 | --- | --- | --- |
+| Windows 10 or 11, x64 | `AniForge-…-windows-x64.exe` in [GitHub Packages](https://github.com/byte-banditt/AniForge/packages) | [5.3.1](https://download.blender.org/release/Blender5.3/) |
 | Mac with Apple silicon, macOS 14.4 or later | `…-mac-apple-silicon.dmg` | [5.3.1](https://download.blender.org/release/Blender5.3/) in Applications |
 | Mac with an Intel processor, macOS 14.4 or later | `…-mac-intel.dmg` | [4.5 LTS](https://download.blender.org/release/Blender4.5/) in Applications. Newer versions do not run on these Macs |
 | 64-bit Linux, Ubuntu 22.04 or of the same age | `…-linux-x86_64.AppImage` | [5.3.1](https://download.blender.org/release/Blender5.3/), unpacked in the home folder, in Downloads or in `/opt` |
+
+**Windows.** Get `AniForge.Windows` from the [GitHub NuGet registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry) for `byte-banditt`. GitHub requires sign-in and package read access. Open the `.nupkg` as a ZIP and extract `tools`. Check the installer with `Get-FileHash .\AniForge-…-windows-x64.exe` against the adjacent `.sha256` file. Run the installer and open AniForge from Start. Windows may flag the unsigned installer. Python and Qt are included. Settings and the optional API key stay in `%LOCALAPPDATA%\AniForge`, outside the program directory.
 
 **Mac.** Drag AniForge into **Applications**. Apple has not checked this version, so macOS stops it the first time. Choose **Done**, open **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. The app keeps the API key and the settings in `~/Library/Application Support/AniForge`.
 
@@ -176,9 +179,12 @@ Run `python tools/secret_scan.py` before sharing changes. To enable the reposito
 | --- | --- |
 | `python tools/pack_mac.py` | The Mac app and its disk image, for the kind of Mac on which it runs. Nothing is downloaded. The virtual environment has to be made with the Python from python.org, and the command line tools of Xcode have to be installed |
 | `python tools/pack_linux.py` | The AppImage, on Ubuntu 22.04 |
+| `python tools/build_windows.py dist "PATH\TO\ISCC.exe"` | Windows x64 installer. Use a clean checkout with the dependencies in [windows.yml](.github/workflows/windows.yml) and Inno Setup 6. The older `pack_windows.py` creates a render job for another computer. |
 | `tools/try_app.py` | Runs inside an installed app, opens every screen, draws the sample film with Blender and plays it |
 
-GitHub builds all of them and tries each one on a fresh computer when a pull request changes these tools, see [installers.yml](.github/workflows/installers.yml). For a new version, raise `version` in `pyproject.toml` and push a tag such as `v0.2.0`. The installers then lie in the draft of a release, which somebody checks and publishes. The website links to that release. It is hosted on Vercel and is not part of this repository.
+For Windows, run [Windows installer](.github/workflows/windows.yml) on `main` with both inputs empty. It installs the build on a fresh runner, opens and closes the editor, uninstalls it and saves the installer as a workflow artifact. After testing that file, run the same workflow on the same commit with the build run ID and the installer's SHA-256. This publishes the checked file to GitHub Packages and verifies the downloaded copy. Each NuGet version is unique.
+
+GitHub builds and tests the Mac and Linux installers when a pull request changes their tools, see [installers.yml](.github/workflows/installers.yml). For a new version, raise `version` in `pyproject.toml` and push a tag such as `v0.2.0`. The installers then lie in the draft of a release, which somebody checks and publishes. The website links to that release. It is hosted on Vercel and is not part of this repository.
 
 [Windows verification](windows-handoff/README.md) · [Platform and model test history](STATUS.md) · [Test suite](tests/)
 

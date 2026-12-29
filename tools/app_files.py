@@ -1,4 +1,4 @@
-"""What an installed AniForge holds on every system. pack_mac.py and pack_linux.py make their installers out of it.
+"""What an installed AniForge holds on every system. Shared by the Mac, Linux and Windows builders.
 
 That is the tracked files of the program, Python, the packages that pyproject.toml asks for, and of Qt only the parts in
 use. Everybody installs Blender on their own.
@@ -114,7 +114,7 @@ def copy_everything(home, plugins, linked):
 def licences(folder, everything, replace):
     """`replace` says where the libraries of Qt lie, and how somebody puts others in their place."""
     folder.mkdir()
-    put(PYTHON / LIB / "LICENSE.txt", folder / "Python.txt")
+    put((PYTHON if sys.platform == "win32" else PYTHON / LIB) / "LICENSE.txt", folder / "Python.txt")
     for text in (PARTS / "licences").iterdir():
         put(text, folder / text.name)
     others = []
