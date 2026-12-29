@@ -2,15 +2,19 @@
 
 import sys
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
+from .scene import ART
 from .window import Window
 
 
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("AniForge")
-    app.setStyle("Fusion")  # the same look on Mac and Windows
+    app.setStyle("Fusion")  # the same look on every system
+    if sys.platform != "darwin":  # a Mac takes the picture from the installed app
+        app.setWindowIcon(QIcon(str(ART / "icon.png")))
     window = Window()
     window.show()
 

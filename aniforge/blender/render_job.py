@@ -18,6 +18,17 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "shared"))
 sys.dont_write_bytecode = True
 
+import compat  # noqa: E402
+
+
+def tell(**event):
+    print("ANIFORGE " + json.dumps(event, ensure_ascii=False), flush=True)
+
+
+if compat.TOO_OLD:  # before anything else, because the Python inside an old Blender may not understand the other files
+    tell(event="error", message=compat.TOO_OLD)
+    sys.exit(1)
+
 from camera import View  # noqa: E402
 from formats import FPS, check_setting, check_generated, menu, speech_frames, voice_seconds  # noqa: E402
 from world import check_models, check_things  # noqa: E402
@@ -28,10 +39,6 @@ from timing import render_batches, rendered_frames, staging_sources  # noqa: E40
 from render_cache import completed, fingerprint, finish_shot, verified_frames, write_record  # noqa: E402
 from moves import VERSION  # noqa: E402
 from shoot import Shot, Studio, featured  # noqa: E402
-
-
-def tell(**event):
-    print("ANIFORGE " + json.dumps(event, ensure_ascii=False), flush=True)
 
 
 def read_job(folder):

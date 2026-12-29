@@ -185,7 +185,7 @@ def test_export_detects_replaced_audio_before_start_and_can_recover(qt, window, 
 @pytest.mark.skipif(not os.path.isfile(config.settings()["blender"]), reason="Blender is not installed")
 def test_auto_extend_renders_the_old_rounding_failure_from_export(qt, window):
     import wave
-    config.save_settings(blender=config.DEFAULT_BLENDER.get(sys.platform, "blender"))
+    config.save_settings(blender=config.find_blender())
     store = window.store
     line = store.line("line_02")
     take = formats.chosen_take(line)
@@ -329,7 +329,7 @@ def test_without_the_renderer_the_reason_is_shown(qt, window, monkeypatch, tmp_p
 @pytest.mark.blender
 @pytest.mark.skipif(not os.path.isfile(config.settings()["blender"]), reason="Blender is not installed")
 def test_the_real_renderer_from_the_real_window(qt, window, monkeypatch):
-    config.save_settings(blender=config.DEFAULT_BLENDER.get(sys.platform, "blender"))
+    config.save_settings(blender=config.find_blender())
     opened = []
     monkeypatch.setattr("aniforge.app.export.QDesktopServices.openUrl", lambda url: opened.append(url.toLocalFile()))
     page = shots(window, "shot_08")

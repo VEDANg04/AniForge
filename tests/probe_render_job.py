@@ -9,9 +9,11 @@ from pathlib import Path
 
 import bpy
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from aniforge.blender.look import render_path  # noqa: E402
-from aniforge.shared.formats import CATALOGUE  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "aniforge" / "blender"), str(ROOT / "aniforge" / "shared")]
+import compat  # noqa: E402
+from formats import CATALOGUE  # noqa: E402
+from look import render_path  # noqa: E402
 
 
 def tell(**event):
@@ -26,7 +28,7 @@ if job["title"] == "break":
 assert not bpy.context.preferences.filepaths.use_scripts_auto_execute
 
 scene = bpy.context.scene
-scene.render.engine = "BLENDER_EEVEE"
+compat.use_eevee(scene)
 scene.render.resolution_x, scene.render.resolution_y = 160, 90
 scene.render.image_settings.file_format = "PNG"
 for shot in job["shots"]:

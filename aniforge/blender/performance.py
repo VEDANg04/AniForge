@@ -4,11 +4,11 @@ import math
 import random
 
 import bpy
-import gpu
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 
+import compat
 from look import STYLE, flat, glow, lantern_spill, light_faces, linear, mesh_object, move_points, painted, paper_light, toon
 from people import ball, join, tube, reach
 from stage import box
@@ -367,12 +367,13 @@ def grip(person, side, reach=.058):
 
 
 def ink(where, name, colour):
-    data = bpy.data.grease_pencils.new(name)
+    data = compat.new_ink(name)
     obj = bpy.data.objects.new(name, data)
     where.objects.link(obj)
     mat = bpy.data.materials.new(name)
     bpy.data.materials.create_gpencil_data(mat)
     mat.grease_pencil.color = linear(colour)
+    compat.ink_kind(mat.grease_pencil, False)
     data.materials.append(mat)
     layer = data.layers.new(name, set_active=True)
     layer.use_lights = False
@@ -967,8 +968,7 @@ class Performance:
         bpy.context.view_layer.objects.active = scene.camera
         bpy.context.preferences.filepaths.save_version = 0
         bpy.ops.wm.save_as_mainfile(filepath=str(folder/"take.blend"), compress=True, copy=True)
-        gpu.init()
-        report = dict(gpu=gpu.platform.renderer_get(), engine=scene.render.engine,
+        report = dict(gpu=compat.graphics(), engine=scene.render.engine,
                       wings=len(self.panels), contact=self.metrics, projected=self.eyes, drawings=len(self.lines.frames),
                       approach=self.approach, drawing_layers=sum(len(d.geometry.layers) + (len(d.portrait.layers) if d.portrait else 0)
                                          for d in self.drawings))

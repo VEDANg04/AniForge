@@ -117,9 +117,25 @@ def test_an_installed_app_writes_nothing_inside_itself(tmp_path):
     assert os.name == "nt" or (home / ".env").stat().st_mode & 0o777 == 0o600
 
 
+def test_blender_is_found_where_it_was_unpacked_also_after_the_app_was_set_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(config, "UNPACKED", [tmp_path, tmp_path / "Downloads"])
+    monkeypatch.setitem(config.DEFAULT_BLENDER, "linux", "/usr/bin/blender")
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "settings.json")
+    config.save_settings(voice_model="flash")
+    assert config.settings()["blender"] == "/usr/bin/blender"
+    for place in ("blender-4.5.18-linux-x64", "Downloads/blender-5.10.0-linux-x64", "blender-5.9.1-linux-x64", "Downloads/blender-5.3.1-linux-x64"):
+        (tmp_path / place).mkdir(parents=True)
+        (tmp_path / place / "blender").touch()
+        assert "5.9" not in config.settings()["blender"] and Path(config.settings()["blender"]).is_file()
+    assert config.settings()["blender"] == str(tmp_path / "Downloads/blender-5.3.1-linux-x64/blender")
+    config.save_settings(blender="/somewhere/blender")
+    assert config.settings()["blender"] == "/somewhere/blender"
+
+
 def test_the_window_of_the_mac_installer():
     """Reads the file as the Finder does: the header, the list of blocks, the start of the tree and its page."""
-    sys.path.insert(0, str(ROOT / "tools/mac"))
+    sys.path.insert(0, str(ROOT / "tools/installer"))
     import finder_window
     records = [(".", b"icvp", b"blob", b"look"), (".", b"vSrn", b"long", struct.pack(">I", 1)), ("AniForge.app", b"Iloc", b"blob", b"x" * 16)]
     data = finder_window.ds_store(records[::-1])[4:]

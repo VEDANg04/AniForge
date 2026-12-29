@@ -2,6 +2,9 @@
 
 import json
 import os
+import platform
+import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -17,7 +20,19 @@ KEY_NAME = "SARVAM_API_KEY"
 DEFAULT_BLENDER = {
     "darwin": "/Applications/Blender.app/Contents/MacOS/Blender",
     "win32": r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe",
+    "linux": shutil.which("blender") or "/usr/bin/blender",
 }
+BLENDER_VERSION = "4.5 LTS" if sys.platform == "darwin" and platform.machine() == "x86_64" else "5.3"  # there is no newer one for a Mac with an Intel processor
+UNPACKED = [Path.home(), Path.home() / "Downloads", Path.home() / "Applications", Path("/opt")]  # on Linux, Blender from blender.org is a folder that lies where somebody unpacked it
+
+
+def find_blender():
+    """On Linux a Blender from blender.org goes before the one of the system, which is often too old: 5.3, or else the newest."""
+    usual = DEFAULT_BLENDER.get(sys.platform, "blender")
+    if sys.platform != "linux":
+        return usual
+    found = {file: [int(n) for n in re.findall(r"\d+", file.parent.name)[:3]] for folder in UNPACKED for file in folder.glob("blender-[0-9]*/blender")}
+    return str(max(found, key=lambda file: (found[file][:2] == [5, 3], found[file]))) if found else usual
 
 
 def write_json(path, data):
@@ -55,10 +70,14 @@ def save_api_key(key):
         handle.write("\n".join([*kept, f"{KEY_NAME}={key}"]) + "\n")
 
 
+def _saved():
+    return json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.exists() else {}
+
+
 def settings():
-    saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8")) if SETTINGS_FILE.exists() else {}
-    return {"blender": DEFAULT_BLENDER.get(sys.platform, "blender"), "voice_model": "flash", **saved}
+    return {"blender": find_blender(), "voice_model": "flash", **_saved()}
 
 
 def save_settings(**changes):
-    write_json(SETTINGS_FILE, {**settings(), **changes})
+    """Only what somebody chose is kept. So a Blender that is installed later is still found."""
+    write_json(SETTINGS_FILE, {**_saved(), **changes})

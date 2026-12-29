@@ -7,6 +7,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 
+import compat
 from look import no_notes, render_path
 from sounds import RATE, mix_down, mix_windows, read_voice, voices
 from timing import rendered_frames
@@ -152,7 +153,7 @@ def make_film(job, folder, frames, target):
             words.blend_type, words.frame_final_duration = "ALPHA_OVER", end - spoken
     sounds = write_sound(job, folder, target, strips)
     video = scene.render.ffmpeg
-    scene.render.image_settings.media_type, scene.render.image_settings.file_format = "VIDEO", "FFMPEG"
+    compat.save_as_video(scene)
     video.format, video.codec, video.constant_rate_factor, video.gopsize = "MPEG4", "H264", "HIGH", 24
     video.audio_codec, video.audio_bitrate, video.audio_mixrate = "AAC", 192, RATE
     scene.render.use_sequencer, scene.render.use_file_extension = True, False

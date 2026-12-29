@@ -18,6 +18,7 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
 
+import compat  # noqa: E402
 import effect  # noqa: E402
 import flying  # noqa: E402
 import light as words  # noqa: E402
@@ -115,7 +116,7 @@ def every_word_for_the_light():
             seen = set()
             for tone in words.TONE:
                 look.set_tone(scene, tone)
-                nodes = scene.compositing_node_group.nodes
+                nodes = compat.finish(scene).nodes
                 seen.add((nodes["tone strong"].inputs["Saturation"].default_value, *nodes["tone gain"].inputs[1].default_value, nodes["tone edges"].inputs[1].default_value))
             if len(seen) != len(words.TONE):
                 problems.append(f"{style}: two words for the colours do the same")
