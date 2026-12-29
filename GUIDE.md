@@ -87,10 +87,13 @@ Free shapes supports up to 24 bones and 48 forms. A focus joint allows a headles
 
 ## Sarvam models
 
+**Settings → Dialogue translation** selects the translator for new screenplays and **Characters → Translate lines**. Mayura v1 is the default. It translates each distinct spoken English line once per character into colloquial native script. The actor confirmation shows the estimated cost before sending. English and standalone cues stay local. Check the words and the speaker's intended meaning on **Shots** before creating a take. When a translation changes, the earlier recording remains playable. Select **Sarvam 105B** for translation with story context. A failed request never switches providers automatically. See the [Mayura translation guide](MAYURA.md).
+
 | Model | Job |
 |---|---|
 | Saaras v4 | Writes down spoken ideas and changes, and checks the words of every made voice |
-| Sarvam 105B | Writes the script, translates lines and casts voices |
+| Mayura v1 | Translates spoken English to the selected Indian language, billed at ₹2 per 1,000 characters at pay-as-you-go rates |
+| Sarvam 105B | Writes the script, casts voices and optionally translates with context |
 | GLM-5.3 Flash | Interprets briefs and reference images, designs characters, sets and lighting, reviews character views and individual stills |
 | DeepSeek V4.1 Flash | Plans mesh geometry, joints and corrections, stages actions and camera moves, proposes edits |
 | Bulbul v4 Flash, or Sarvam's latest TTS model | Speaks the lines |

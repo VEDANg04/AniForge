@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QV
 
 from .. import config
 from ..sarvam.budget import Ledger
+from ..sarvam.client import MAYURA, TRANSLATORS, TRANSLATE_PER_1000
 from ..sarvam.voices import load_voice_model
 from .ui import Page, Panel, button, choose, combo, form, label, row
 
@@ -37,6 +38,11 @@ class SettingsPage(Page):
         fields.addRow("", label("Sarvam 105B writes and casts. GLM-5.3 Flash designs sets and characters. "
                                 "DeepSeek V4.1 Flash plans and edits shots. Turn off to use 105B alone for planning. "
                                 "Optional interviews, checks, searches and video reviews use credits only when sent.", "soft"))
+        self.translator = combo(TRANSLATORS.items(), self.pick_translator)
+        self.translator.setAccessibleName("Dialogue translation")
+        fields.addRow("Dialogue translation", self.translator)
+        fields.addRow("", label(f"Mayura translates spoken English into colloquial native script at ₹{TRANSLATE_PER_1000:g} per 1,000 characters. "
+                                "Choose Sarvam 105B for translation with story context. Applies to new scripts and Translate lines.", "soft"))
         fields.addRow("Voice model", self.voice)
         self.rate = QLineEdit()
         self.rate.setPlaceholderText("Credits per 1,000 characters")
@@ -70,6 +76,11 @@ class SettingsPage(Page):
         setup.addWidget(sarvam, 3)
         column.addLayout(setup)
         column.addStretch(1)
+
+    def pick_translator(self):
+        config.save_settings(translator=self.translator.currentData())
+        self.app.forget_sarvam()
+        self.app.refresh()
 
     def choose_studio(self):
         config.save_settings(studio_models=self.studio.isChecked())
@@ -126,6 +137,8 @@ class SettingsPage(Page):
         self.studio.setChecked(settings.get("studio_models", True))
         self.studio.setEnabled(not self.app.worker.busy)
         self.voice.setEnabled(not self.app.worker.busy)
+        self.translator.setEnabled(not self.app.worker.busy)
+        choose(self.translator, settings.get("translator", MAYURA))
         choose(self.voice, settings["voice_model"])
         if not self.rate.hasFocus():
             try:
