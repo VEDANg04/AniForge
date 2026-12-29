@@ -1,0 +1,45 @@
+name: Report a problem
+description: Something is broken, looks wrong or stops halfway.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove API keys, private names and personal pictures before you send this. Issues are public.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did you see? Quote the message of the app if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it again
+      placeholder: |
+        1. File → Open Afterglow
+        2. Shots → …
+        3. Render a preview
+      description: It helps a lot if it also happens with the sample film Afterglow.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: ["Mac, Apple silicon", "Mac, Intel", Windows, Linux]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: AniForge, Blender and your system.
+      placeholder: AniForge 0.2.0, Blender 5.3.1, macOS 26
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Pictures or a short clip
+      description: Drag them in here.

@@ -76,7 +76,7 @@ class Fake:
         if name == "shots":
             return {slot: {"seconds": 2, "camera": "close_up", "actions": [{"who": "asha", "move": "punch_jab" if "fight" in slot else "guard", "start": 0}], "effects": [], "strength": .5} for slot in schema["properties"]}
         found = self.answers[name]
-        found = found.pop(0) if isinstance(found, list) else found
+        found = found.pop(0) if isinstance(found, list) else found(messages[-1]["content"]) if callable(found) else found
         if isinstance(found, Exception):
             raise found
         return copy.deepcopy(found)
