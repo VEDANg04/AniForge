@@ -293,6 +293,29 @@ def test_a_feeling_keeps_its_moment_when_a_cut_moves():
     assert all("faces" not in shot_ for shot_ in old)  # and an older film gets none
 
 
+def test_moving_a_cut_keeps_feelings_that_ended_before_the_old_cut():
+    one = {"seconds": 4.0, "faces": [row("asha", "calm", -1), row("asha", "shocked", 1.5, "sweat"), row("asha", "sad", 3)]}
+    two = {"seconds": 2.0, "goes_on": 0.0, "faces": [row("asha", "sad", -1)]}
+    first, second = store._move_cut(one, two, 1.0)
+    assert first["faces"] == [row("asha", "calm", -1)]
+    assert second["faces"] == [row("asha", "calm", -2), row("asha", "shocked", .5, "sweat"), row("asha", "sad", 2)]
+    restored = store._move_cut(first, second, 4.0)
+    assert [shot["faces"] for shot in restored] == [one["faces"], two["faces"]]
+
+
+def test_adding_an_initial_feeling_keeps_later_changes(tmp_path):
+    film = store.Store(home=tmp_path)
+    film.apply_shots([
+        {"id": "shot_01", "seconds": 2.0, "camera": "fixed", "faces": []},
+        {"id": "shot_02", "seconds": 2.0, "camera": "fixed", "goes_on": .5, "faces": [row("asha", "sad", 1, "tears")]},
+        {"id": "shot_03", "seconds": 2.0, "camera": "fixed", "goes_on": 0.0, "faces": [row("asha", "sad", -1, "tears")]},
+    ])
+    film.feel("shot_01", "asha", "calm")
+    assert film.shot("shot_01")["faces"] == [row("asha", "calm", -1)]
+    assert film.shot("shot_02")["faces"] == [row("asha", "calm", -2.5), row("asha", "sad", 1, "tears")]
+    assert film.shot("shot_03")["faces"] == [row("asha", "sad", -1, "tears")]
+
+
 def test_a_project_with_feelings_is_opened_and_a_damaged_one_is_not(tmp_path):
     project = _project(tmp_path)
     folder = tmp_path / "film"

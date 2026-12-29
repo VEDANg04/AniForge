@@ -205,18 +205,19 @@ def _move_cut(one, two, seconds):
     more = round(more * FPS) / FPS - one["seconds"]  # a cut is between two frames
     shift = one["seconds"] - two["goes_on"]
     cues = [*_cues(one), *_cues(two, formats.shot_frames(one))]
-    acts = [*one.get("actions", []), *_later(two, shift)["actions"]]
+    following = _later(two, shift)
+    acts = [*one.get("actions", []), *following["actions"]]
     one = {**one, "seconds": round(one["seconds"] + more, 4), "actions": [a for a in acts if a["start"] < one["seconds"] + more]}
     mine = [a for a in acts if a not in one["actions"]]
-    one = _feels_too(_flies_too(one, _later(two, shift).get("shows", [])), _later(two, shift).get("faces", []))
-    felt = [{**row, "start": round(row["start"] + shift, 4)} for row in two.get("faces", [])]  # on the clock of the first picture
+    felt = [*one.get("faces", []), *following.get("faces", [])]  # on the clock of the first picture
+    one = _feels_too(_flies_too(one, following.get("shows", [])), following.get("faces", []))
     two = {**_later({**two, "actions": mine}, -shift - more), "seconds": round(two["seconds"] - more, 4)}
     if two.get("line") and "line_start" in two:
         two["line_start"] = round(two["line_start"] + shift, 4)
     if two.get("shows"):
         two["shows"] = [{**row, "start": round(row["start"] + shift, 4)} for row in two["shows"]]
     if "faces" in two:  # what somebody feels keeps its moment, and the first picture may know a feeling that was over before the second one
-        two = _feels_too({**two, "faces": []}, _later({"faces": [*one.get("faces", []), *felt]}, -shift - more).get("faces", []))
+        two = _feels_too({**two, "faces": []}, _later({"faces": felt}, -shift - more)["faces"])
     cut = formats.shot_frames(one)  # a cue keeps its moment in the film as well
     return _cued(one, [row for row in cues if row[0] < cut]), _cued(two, [(frame - cut, cue) for frame, cue in cues if frame >= cut])
 
@@ -339,11 +340,14 @@ class Store:
         moment = begins[shot_id] + since if since is not None else -1.0
 
         def felt(shot):
+            if "faces" not in shot:
+                return shot
             begin = begins[shot["id"]]
-            new = {"who": who, "feels": feels, "start": round(moment - begin, 3), "more": list(more)}
-            others = [row for row in shot.get("faces", []) if row["who"] != who or since is not None and abs(row["start"] + begin - moment) > .06]
-            known = since is None or len(others) < len(shot.get("faces", []))
-            return {**shot, "faces": sorted([*others, new] if known else others, key=lambda row: row["start"])[-MOST_FACES:]}
+            if since is None:
+                new = {"who": who, "feels": feels, "start": round(moment - begin, 3), "more": list(more)}
+                return _feels_too(shot, [new])
+            rows = [{**row, "feels": feels, "more": list(more)} if row["who"] == who and abs(row["start"] + begin - moment) <= .06 else row for row in shot["faces"]]
+            return {**shot, "faces": rows}
         return self.apply({**self.project, "shots": [felt(shot) if shot["id"] in same else shot for shot in self.project["shots"]]})
 
     def without_effect(self, shot_id, number):
